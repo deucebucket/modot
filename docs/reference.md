@@ -215,6 +215,22 @@ them. `ok` is true when all passed, and `tests` has each result: `said`, the las
 anything but 0, logs an error, gets stuck after a script error, or passes the `--limit`. See
 [writing tests](fitting-a-game.md#tests).
 
+## doc
+
+`modot doc <class, member or words> [--all]`
+
+Looks things up in the class reference of Godot 4.8, which comes with modot. It needs no project and no network.
+
+| Example | Gives |
+| --- | --- |
+| `modot doc Timer` | What it is, what it inherits, and all its properties, methods and signals. `--all` adds inherited ones |
+| `modot doc Timer.start` | One member in full. Inherited ones are found too |
+| `modot doc lerp`, `modot doc @export` | Global functions and annotations |
+| `modot doc Timer.TimerProcessCallback` | The values of an enum |
+| `modot doc rounded corners` | A search, best matches first |
+
+In standalone modot, a `note` marks classes that its trimmed Godot leaves out.
+
 ## new, edit, project, move, uses, unused, import
 
 See [Making a game from the command line](making.md).

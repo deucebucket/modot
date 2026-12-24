@@ -18,6 +18,7 @@ class Ear extends Logger:
 var _ear := Ear.new()
 var _base: SceneState  # the scene this one inherits
 var _doubled := []  # connections that must not be saved
+var _buses_changed := false
 var _touched := []  # [object, property] that were set
 
 var _path := ""
@@ -529,6 +530,159 @@ func _step_call(step: Dictionary) -> void:
 		_results.append(_plain(result))
 
 
+# --- sheets, tiles and sound ---
+
+func _picture(path: String) -> Image:
+	if not ResourceLoader.exists(path, "Texture2D"):
+		_fail("No picture %s." % path)
+		return null
+	return Image.load_from_file(ProjectSettings.globalize_path(path))
+
+
+## Frames of an animation from one picture that holds them in a grid, left to right and top to bottom.
+func _step_frames(step: Dictionary) -> void:
+	if not _thing is SpriteFrames:
+		_fail("This file is not a SpriteFrames. Start one with \"new SpriteFrames\".")
+		return
+	var picture := _picture(step["file"])
+	if picture == null:
+		return
+	var columns := int(step["columns"])
+	var rows := int(step["rows"])
+	if columns < 1 or rows < 1 or picture.get_width() % columns or picture.get_height() % rows:
+		_fail("%s is %d x %d pixels, which doesn't divide into %d x %d frames." % [step["file"], picture.get_width(), picture.get_height(), columns, rows])
+		return
+	var first := int(step["first"]) if step["first"] != null else 0
+	var last := int(step["last"]) if step["last"] != null else columns * rows - 1
+	if last >= columns * rows or first > last:
+		_fail("There are only frames 0 to %d." % (columns * rows - 1))
+		return
+	var name: String = step["name"]
+	if _thing.has_animation(name):
+		_thing.clear(name)
+	else:
+		_thing.add_animation(name)
+	_thing.set_animation_speed(name, float(step["fps"]) if step["fps"] != null else 10.0)
+	_thing.set_animation_loop(name, step["once"] == null)
+	var size := Vector2(picture.get_width() / columns, picture.get_height() / rows)
+	for i in range(first, last + 1):
+		var part := AtlasTexture.new()
+		part.atlas = load(step["file"])
+		part.region = Rect2(Vector2(i % columns, i / columns) * size, size)
+		_thing.add_frame(name, part)
+	if name != "default" and _thing.has_animation("default") and _thing.get_frame_count("default") == 0:
+		_thing.remove_animation("default")  # every new SpriteFrames has this empty one
+	_results.append("%s: %d frames of %d x %d" % [name, last - first + 1, size.x, size.y])
+
+
+## Every tile of a picture that has something on it. "solid" gives each a full collision box.
+func _step_tiles(step: Dictionary) -> void:
+	if not _thing is TileSet:
+		_fail("This file is not a TileSet. Start one with \"new TileSet\".")
+		return
+	var picture := _picture(step["file"])
+	if picture == null:
+		return
+	if picture.is_compressed():
+		picture.decompress()
+	var size := Vector2i(int(step["width"]), int(step["height"]))
+	var grid := Vector2i(picture.get_width() / size.x, picture.get_height() / size.y) if size.x > 0 and size.y > 0 else Vector2i.ZERO
+	if grid.x < 1 or grid.y < 1:
+		_fail("%s is %d x %d pixels, too small for such tiles." % [step["file"], picture.get_width(), picture.get_height()])
+		return
+	if _thing.get_source_count() == 0:
+		_thing.tile_size = size
+	elif _thing.tile_size != size:
+		_fail("This tile set has tiles of %d x %d." % [_thing.tile_size.x, _thing.tile_size.y])
+		return
+	if step["solid"] != null and _thing.get_physics_layers_count() == 0:
+		_thing.add_physics_layer()
+	var source := TileSetAtlasSource.new()
+	source.texture = load(step["file"])
+	source.texture_region_size = size
+	var number: int = _thing.add_source(source)
+	var half := Vector2(size) / 2.0
+	var made := 0
+	for y in grid.y:
+		for x in grid.x:
+			if picture.get_region(Rect2i(Vector2i(x, y) * size, size)).is_invisible():
+				continue
+			source.create_tile(Vector2i(x, y))
+			made += 1
+			if step["solid"] != null:
+				var tile := source.get_tile_data(Vector2i(x, y), 0)
+				tile.add_collision_polygon(0)
+				tile.set_collision_polygon_points(0, 0, PackedVector2Array([-half, Vector2(half.x, -half.y), half, Vector2(-half.x, half.y)]))
+	_results.append("source %d: %d tiles, from 0,0 to %d,%d" % [number, made, grid.x - 1, grid.y - 1])
+
+
+## Puts one tile, or none, on every cell of a rectangle.
+func _step_paint(step: Dictionary) -> void:
+	var map := _kept_node(step["node"])
+	if map == null:
+		return
+	if not map is TileMapLayer or map.tile_set == null:
+		_fail("'%s' is not a TileMapLayer with a tile_set." % step["node"])
+		return
+	var from := Vector2i(int(step["x"]), int(step["y"]))
+	var to := Vector2i(int(step["x2"]), int(step["y2"])) if step["x2"] != null else from
+	var area := Rect2i(from, Vector2i.ZERO).expand(to)
+	if (area.size.x + 1) * (area.size.y + 1) > 250000:
+		_fail("That is more than 250000 cells.")
+		return
+	var source := int(step["source"]) if step["source"] != null else 0
+	var tile := Vector2i(-1, -1)
+	if step["tx"] != null:
+		tile = Vector2i(int(step["tx"]), int(step["ty"]))
+		if not map.tile_set.has_source(source) or not map.tile_set.get_source(source) is TileSetAtlasSource or not map.tile_set.get_source(source).has_tile(tile):
+			_fail("The tile set has no tile %d,%d in source %d." % [tile.x, tile.y, source])
+			return
+	for y in range(area.position.y, area.end.y + 1):
+		for x in range(area.position.x, area.end.x + 1):
+			if step["tx"] == null:
+				map.erase_cell(Vector2i(x, y))
+			else:
+				map.set_cell(Vector2i(x, y), source, tile)
+	_results.append("%d cells, %d used in all" % [(area.size.x + 1) * (area.size.y + 1), map.get_used_cells().size()])
+
+
+func _project_bus(step: Dictionary) -> void:
+	var index := AudioServer.get_bus_index(step["name"])
+	if index == -1:
+		AudioServer.add_bus()
+		index = AudioServer.bus_count - 1
+		AudioServer.set_bus_name(index, step["name"])
+	if step["volume"] != null:
+		AudioServer.set_bus_volume_db(index, float(step["volume"]))
+	if step["to"] != null:
+		if AudioServer.get_bus_index(step["to"]) == -1:
+			_fail("There is no bus '%s'." % step["to"])
+			return
+		if AudioServer.get_bus_index(step["to"]) >= index:
+			_fail("A bus can only send to one that was made before it.")
+			return
+		AudioServer.set_bus_send(index, step["to"])
+	_buses_changed = true
+
+
+func _project_unbus(step: Dictionary) -> void:
+	var index := AudioServer.get_bus_index(step["name"])
+	if index < 1:
+		_fail("There is no bus '%s' to remove." % step["name"])
+		return
+	AudioServer.remove_bus(index)
+	_buses_changed = true
+
+
+func _save_buses() -> void:
+	var path: String = ProjectSettings.get_setting("audio/buses/default_bus_layout")
+	var error := ResourceSaver.save(AudioServer.generate_bus_layout(), path)
+	if error != OK:
+		_fail("Could not save %s: %s" % [path, error_string(error)])
+	for i in AudioServer.bus_count:
+		_results.append("%s: %s dB%s" % [AudioServer.get_bus_name(i), snappedf(AudioServer.get_bus_volume_db(i), 0.1), " to " + AudioServer.get_bus_send(i) if i else ""])
+
+
 # --- finding things ---
 
 func _node(path: String) -> Node:
@@ -946,6 +1100,10 @@ func _project(request: Dictionary) -> Dictionary:
 		if _problem:
 			_more["step"] = step["text"]
 			_more["saved"] = false
+			return {}
+	if _buses_changed:
+		_save_buses()
+		if _problem:
 			return {}
 	var error := ProjectSettings.save()
 	if error != OK:

@@ -15,6 +15,7 @@ from unittest import mock
 
 from modot import filing, make, package, trial
 from modot.cli import differences, film, parse_moves, shorten
+from modot.doc import doc
 from modot.platform import ModotError, drawing_mode, find_godot, start_display
 from modot.ready import import_new, refuse_broken
 from modot.session import Session, check, dotnet_missing, read_errors
@@ -316,6 +317,25 @@ def read_png(path):
     return width, height, lambda x, y: tuple(rows[y][x * size:x * size + 3])
 
 
+class Docs(unittest.TestCase):
+    def test_looking_things_up(self):
+        self.assertIn("start(time_sec: float = -1) -> void", doc(["Timer.start"])["found"][0]["is"])
+        self.assertEqual(doc(["characterbody2d.position"])["found"][0]["in"], "Node2D")
+        self.assertIn("Supported types: int, float", doc(["lerp"])["found"][0]["about"])
+        self.assertEqual(doc(["@export"])["found"][0]["kind"], "annotation")
+        self.assertEqual(len(doc(["Timer.TimerProcessCallback"])["found"][0]["values"]), 2)
+        self.assertIn("signals", doc(["Timer"]))
+        self.assertIn("from Node", doc(["Timer"], everything=True))
+        with self.assertRaises(ModotError) as caught:
+            doc(["Timer.strat"])
+        self.assertIn("start", caught.exception.extra["alike"])
+
+    def test_searching(self):
+        names = lambda words: [hit["name"] for hit in doc(words.split())["search"]]
+        self.assertEqual(names("move and slide")[0], "CharacterBody2D.move_and_slide")
+        self.assertIn("StyleBoxFlat.corner_radius_top_left", names("rounded corners"))
+
+
 class Making(unittest.TestCase):
     """New projects, and changes to scenes, resources, settings and files."""
 
@@ -390,6 +410,31 @@ class Making(unittest.TestCase):
         with self.assertRaises(ModotError) as caught:
             self.edit('call Runner.sprite_frames.add_animation("jump")')
         self.assertIn("run.tres", str(caught.exception))  # it would not have been saved
+
+    def test_sheets_tiles_and_sound(self):
+        (self.game / "sheet.png").write_bytes(tiny_png())  # 4 x 4 pixels
+        import_new(self.game)
+        self.edit("new SpriteFrames", "frames run from res://sheet.png 2x2 at 12", "frames hit from res://sheet.png 2x2 only 1-2 once",
+                  file="hero.tres")
+        frames = {a["name"]: a for a in self.edit(file="hero.tres")["set"]["animations"]}
+        self.assertEqual({n: (len(a["frames"]), a["speed"]) for n, a in frames.items()}, {'&"run"': (4, 12), '&"hit"': (2, 10)})
+        self.edit("new TileSet", "tiles res://sheet.png 2x2 solid", file="walls.tres")
+        self.edit("add TileMapLayer Map", "set Map.tile_set = res://walls.tres", "paint Map 0,300 to 400,302 with 1,1",
+                  "paint Map 0,300 with nothing", "set Map.position = Vector2(0, 0)", "add RigidBody2D Ball",
+                  "set Ball.position = Vector2(100, 500)", "add CollisionShape2D Round in Ball", "set Ball/Round.shape = new CircleShape2D")
+        session = Session(self.game, self.game.parent / "session")
+        self.addCleanup(session.stop)
+        session.start()
+        session.ask({"cmd": "play", "ticks": 120})
+        self.assertAlmostEqual(session.ask({"cmd": "feel", "node": "Ball"})["position"][1], 590, delta=1.5)  # landed on it
+        for wrong in ("frames run from res://sheet.png 3x1", "frames run from res://sheet.png 2x2 only 2-9"):
+            with self.assertRaises(ModotError):
+                self.edit(wrong, file="hero.tres")
+        with self.assertRaises(ModotError):
+            self.edit("paint Map 0,0 with 7,7")
+        made = make.settings(self.game, ["bus Music -6 to Master", "bus Drums to Music"])["results"]
+        self.assertEqual(made, ["Master: 0.0 dB", "Music: -6.0 dB to Master", "Drums: 0.0 dB to Music"])
+        self.assertEqual(len(make.settings(self.game, ["unbus Drums"])["results"]), 2)
 
     def test_settings(self):
         make.settings(self.game, ["set display/window/size/viewport_width = 640", "action jump key:Space pad:a stick:left_y-",

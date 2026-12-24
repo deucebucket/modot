@@ -8,8 +8,10 @@ What is planned is in the [milestones](https://github.com/deucebucket/modot/mile
 - **`modot new`** makes a project that already runs.
 - **`modot edit`** makes and changes scenes and resources with Godot's own checks. All steps are saved, or none,
   and it refuses to save anything Godot would drop.
-- **`modot project`** changes settings, input actions and autoloads.
+  Steps for sprite sheets, tile sets and painting tile maps.
+- **`modot project`** changes settings, input actions, autoloads and audio buses.
 - **`modot move`**, **`uses`**, **`unused`** and **`import`** do what the editor's FileSystem and Import docks do.
+- **`modot doc`** looks up or searches Godot 4.8's whole class reference, without a network.
 - A game without a main scene says so at once.
 
 ## 0.4.0

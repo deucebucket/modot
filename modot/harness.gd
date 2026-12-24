@@ -23,6 +23,10 @@ var _held := {}
 var _tick_usec := PackedInt64Array()
 var _last_usec := 0
 
+var _eye: RefCounted  # only when the game was started able to draw
+var _film := {}
+var _busy := false
+
 
 func _initialize() -> void:
 	for arg in OS.get_cmdline_user_args():
@@ -33,6 +37,11 @@ func _initialize() -> void:
 	_last_command_ms = Time.get_ticks_msec()
 	if _args.has("check"):
 		return
+	if _args.has("draw"):
+		_eye = load(get_script().resource_path.get_base_dir().path_join("eye.gd")).new()
+		_eye.tree = self
+		if _args["draw"] == "window":  # stay out of the way of whoever is at the screen
+			root.unfocusable = true
 	var error := _server.listen(0, "127.0.0.1")
 	if error != OK:
 		push_error("modot: cannot listen: %s" % error_string(error))
@@ -47,6 +56,8 @@ func _physics_process(_delta: float) -> bool:
 		return true
 	if _running:
 		_advance()
+		return false
+	if _busy:
 		return false
 	if not _announced and current_scene != null:
 		_announced = true
@@ -80,11 +91,14 @@ func _listen() -> void:
 		_peer.disconnect_from_host()
 		_peer = null
 		return
-	_last_command_ms = Time.get_ticks_msec()
+	if request["cmd"] != "ping":
+		_last_command_ms = Time.get_ticks_msec()
 	match request["cmd"]:
 		"play": _play(request)
 		"feel": _reply(_feel(request.get("node", "")))
+		"look": _look(request)
 		"do": _reply(_do(request["name"], request.get("args", [])))
+		"ping": _reply({"ok": true})
 		"quit":
 			_reply({"ok": true})
 			quit()
@@ -115,6 +129,12 @@ func _play(request: Dictionary) -> void:
 		_bot = script.new()
 	_ticks_done = 0
 	_ticks_wanted = int(request["ticks"])
+	_film = request.get("film", {})
+	if _film:
+		if _eye == null:
+			_reply({"error": "cannot draw"})
+			return
+		_eye.film_start(_film["dir"])
 	_tick_usec.clear()
 	_last_usec = 0
 	_running = true
@@ -127,6 +147,8 @@ func _advance() -> void:
 	if _last_usec > 0:
 		_tick_usec.append(now - _last_usec)
 	_last_usec = now
+	if _film and _ticks_done % int(_film["every"]) == 0:
+		_eye.film_frame()
 	if _ticks_done >= _ticks_wanted or _is_over():
 		_finish()
 		return
@@ -156,13 +178,17 @@ func _finish() -> void:
 	for usec in sorted:
 		total += usec
 	var n := maxi(sorted.size(), 1)
-	_reply({
+	var result := {
 		"ticks": _ticks_done, "seconds": float(_ticks_done) / Engine.physics_ticks_per_second,
 		"over": _is_over(), "state": _feel(""),
 		"tick_ms": {"avg": snappedf(total / 1000.0 / n, 0.01),
 			"p95": snappedf(sorted[int((n - 1) * 0.95)] / 1000.0, 0.01) if sorted else 0.0,
 			"max": snappedf(sorted[-1] / 1000.0, 0.01) if sorted else 0.0},
-	})
+	}
+	if _film:
+		result.erase("tick_ms")  # taking pictures would distort it
+		result["sheet_frames"] = _eye.film_sheet(_film["sheet"])
+	_reply(result)
 
 
 func _hold(action: String, down: bool) -> void:
@@ -193,6 +219,48 @@ func _own_actions() -> Array:
 	var all := InputMap.get_actions()
 	var own := all.filter(func(a: StringName) -> bool: return not a.begins_with("ui_"))
 	return own if own else all
+
+
+# --- look ---
+
+func _look(request: Dictionary) -> void:
+	if _eye == null:
+		_reply({"error": "cannot draw"})
+		return
+	_busy = true
+	var found: Array[Dictionary] = _eye.survey(_contract())
+	var target: String = request.get("node", "")
+	var focus := Rect2()
+	if target != "":
+		var matches := found.filter(func(item: Dictionary) -> bool:
+			return item["name"] == target or item["name"].get_file() == target)
+		if matches.is_empty():
+			_busy = false
+			_reply({"error": "nothing visible is called '%s'" % target,
+				"visible": found.slice(0, 40).map(func(item: Dictionary) -> String: return item["name"])})
+			return
+		focus = matches[0]["rect"]
+	var overlay: CanvasLayer = _eye.overlay(found) if request.get("marks", false) else null
+	await process_frame  # lets new drawing reach the renderer; the game itself is paused
+	await process_frame
+	var image: Image = _eye.shoot()
+	if overlay != null:
+		overlay.queue_free()
+	var result: Dictionary = _eye.report(found, image.get_size())
+	if target != "":
+		var part: Dictionary = _eye.crop(image, focus)
+		if part.is_empty():
+			_busy = false
+			_reply({"error": "'%s' is off screen" % target, "rect": _eye.plain(focus), "size": result["size"]})
+			return
+		image = part["image"]
+		result["crop"] = part["crop"]
+		result["zoom"] = part["zoom"]
+	image.save_png(request["path"])
+	result["image"] = request["path"]
+	_last_command_ms = Time.get_ticks_msec()
+	_busy = false
+	_reply(result)
 
 
 # --- feel / do ---

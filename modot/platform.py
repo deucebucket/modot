@@ -1,0 +1,137 @@
+"""Everything that differs between computers: finding programs, folders, and invisible displays."""
+
+import getpass
+import hashlib
+import os
+import re
+import select
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+WINDOWS = sys.platform == "win32"
+MAC = sys.platform == "darwin"
+
+NO_DRAWING = (
+    "This needs a game that can draw. `modot start --draw window` works on any computer with a screen"
+    + ("" if WINDOWS or MAC else "; installing Xvfb lets modot draw invisibly instead")
+    + ". Then play to this point again. See docs/reference.md#pictures")
+
+
+class ModotError(Exception):
+    """A problem worth telling the agent about. `extra` is merged into the JSON output."""
+
+    def __init__(self, message, **extra):
+        super().__init__(message)
+        self.extra = extra
+
+
+def runnable(path):
+    return path and os.path.isfile(path) and os.access(path, os.X_OK)
+
+
+def data_folder():
+    """Where people can put Godot and Xvfb if they are not installed system-wide."""
+    if WINDOWS:
+        return Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData/Local") / "modot"
+    if MAC:
+        return Path.home() / "Library/Application Support/modot"
+    return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "modot"
+
+
+def picture_folder():
+    if WINDOWS:
+        return data_folder() / "pictures"
+    if MAC:
+        return Path.home() / "Library/Caches/modot"
+    return Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "modot"
+
+
+def session_folder(project):
+    """A private folder for one project's running game."""
+    base = os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()
+    user = re.sub(r"\W+", "_", getpass.getuser())
+    digest = hashlib.sha256(str(project).encode()).hexdigest()[:8]
+    return Path(base) / f"modot-{user}" / f"{re.sub(r'[^A-Za-z0-9]+', '-', project.name)}-{digest}"
+
+
+def find_godot():
+    chosen = os.environ.get("MODOT_GODOT")
+    if chosen and not runnable(chosen):
+        raise ModotError(f"MODOT_GODOT is set to {chosen}, which is not a program that can be run.")
+    candidates = [chosen, shutil.which("godot"), shutil.which("godot4")]
+    if MAC:
+        candidates += [str(root / "Applications/Godot.app/Contents/MacOS/Godot") for root in (Path("/"), Path.home())]
+    # On Windows the _console build sorts last, and it is the one that can print errors.
+    candidates += map(str, reversed(sorted((data_folder() / "godot").glob("Godot_v4*"))))
+    for candidate in candidates:
+        if runnable(candidate):
+            return candidate
+    raise ModotError("Godot not found. Put `godot` on PATH or set MODOT_GODOT to the program. "
+                     "Download: https://godotengine.org/download")
+
+
+def find_xvfb():
+    """The invisible display for Linux, or None."""
+    if WINDOWS or MAC:
+        return None
+    for candidate in [os.environ.get("MODOT_XVFB"), shutil.which("Xvfb"),
+                      str(data_folder() / "xvfb/usr/bin/Xvfb")]:
+        if runnable(candidate):
+            return candidate
+    return None
+
+
+def drawing_mode(asked):
+    """Settles 'auto': invisible drawing if possible, otherwise none. Never a surprise window."""
+    asked = asked or os.environ.get("MODOT_DRAW") or "auto"
+    if asked not in ("auto", "hidden", "window", "off"):
+        raise ModotError(f"Can't draw with '{asked}'.", options=["auto", "hidden", "window", "off"])
+    if asked == "auto":
+        return "hidden" if find_xvfb() else "off"
+    if asked == "hidden" and not find_xvfb():
+        raise ModotError("Invisible drawing needs Xvfb, which is only for Linux. Use --draw window instead.")
+    return asked
+
+
+def drawing_options(mode, renderer):
+    """Godot options for a drawing mode."""
+    if mode == "off":
+        return ["--headless"]
+    # Drawing only when asked keeps play fast.
+    options = ["--audio-driver", "Dummy", "--disable-render-loop", "--disable-vsync"]
+    if mode == "hidden":
+        options += ["--display-driver", "x11"]
+    # An invisible display has no graphics card behind it, and OpenGL is what works everywhere there.
+    # A window uses the game's own renderer, so it looks the way players see it.
+    if renderer == "compatibility" or (renderer == "auto" and mode == "hidden"):
+        options += ["--rendering-method", "gl_compatibility", "--rendering-driver", "opengl3"]
+    return options
+
+
+def start_display(log):
+    """Starts an invisible display and returns (process, name). It closes itself after the game."""
+    read_end, write_end = os.pipe()
+    with open(log, "w") as out:
+        process = subprocess.Popen(
+            [find_xvfb(), "-displayfd", str(write_end), "-screen", "0", "2560x1440x24",
+             "-nolisten", "tcp", "-terminate"],
+            pass_fds=[write_end], stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
+            start_new_session=True)
+    os.close(write_end)
+    with os.fdopen(read_end) as pipe:
+        number = pipe.readline().strip() if select.select([pipe], [], [], 15)[0] else ""
+    if not number:
+        process.kill()
+        process.wait()
+        raise ModotError(f"The invisible display did not start. Its log is {log}")
+    return process, f":{number}"
+
+
+def detached():
+    """Popen options that let the game outlive this command."""
+    if WINDOWS:
+        return {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW}
+    return {"start_new_session": True}

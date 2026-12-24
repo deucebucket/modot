@@ -8,7 +8,8 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from .session import ModotError, Session
+from .platform import ModotError
+from .session import Session
 
 CHANGE = re.compile(r"^(?P<file>[^:]+\.json):(?P<path>[^=*+]+?)(?P<op>[*+]?=)(?P<value>.+)$")
 

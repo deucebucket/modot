@@ -1,0 +1,53 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux, os: ubuntu-latest, python: "3.11", build: linux.x86_64, draw: hidden }
+          - { name: Linux ARM, os: ubuntu-24.04-arm, python: "3.13", build: linux.arm64, draw: hidden }
+          - { name: macOS, os: macos-latest, python: "3.13", build: macos.universal, draw: window }
+          - { name: Windows, os: windows-latest, python: "3.13", build: win64.exe, draw: window }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install Xvfb and ffmpeg
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -yq xvfb ffmpeg
+      - name: Install Godot where modot looks for it
+        run: |
+          curl -fsSLo godot.zip "https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_${{ matrix.build }}.zip"
+          case "$RUNNER_OS" in
+            Linux) folder="$HOME/.local/share/modot/godot" ;;
+            macOS) folder="/Applications" ;;
+            Windows) folder="$(cygpath "$LOCALAPPDATA")/modot/godot" ;;
+          esac
+          mkdir -p "$folder"
+          unzip -q godot.zip -d "$folder"
+          rm godot.zip
+      - name: Install modot
+        run: python -m pip install .
+      - run: modot --version
+      - name: Play without drawing
+        run: python -W ignore -m unittest -v tests.test_modot.Moves tests.test_modot.Playing
+      - name: Pictures
+        env:
+          MODOT_TEST_DRAW: ${{ matrix.draw }}
+        run: python -W ignore -m unittest -v tests.test_modot.Pictures

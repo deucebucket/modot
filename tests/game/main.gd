@@ -28,3 +28,7 @@ func modot_over() -> bool:
 func modot_break() -> void:
 	var nothing: Node = null
 	nothing.queue_free()
+
+
+func modot_leave() -> void:
+	position.x = -500.0

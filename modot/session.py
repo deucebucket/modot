@@ -4,7 +4,6 @@ import json
 import os
 import re
 import secrets
-import shutil
 import signal
 import socket
 import subprocess
@@ -12,29 +11,10 @@ import tempfile
 import time
 from pathlib import Path
 
+from .platform import (NO_DRAWING, ModotError, detached, drawing_options, find_godot, session_folder,
+                       start_display)
+
 HARNESS = Path(__file__).with_name("harness.gd")
-STATE_ROOT = Path(os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()) / f"modot-{os.getuid()}"
-
-
-class ModotError(Exception):
-    """A problem worth telling the agent about. `extra` is merged into the JSON output."""
-
-    def __init__(self, message, **extra):
-        super().__init__(message)
-        self.extra = extra
-
-
-def find_godot():
-    chosen = os.environ.get("MODOT_GODOT")
-    if chosen and not os.access(chosen, os.X_OK):
-        raise ModotError(f"MODOT_GODOT is set to {chosen}, which is not a program that can be run.")
-    local = sorted((Path.home() / ".local/share/modot/godot").glob("Godot_v4*"))
-    for candidate in [chosen, shutil.which("godot"), shutil.which("godot4"),
-                      str(local[-1]) if local else None]:
-        if candidate and os.access(candidate, os.X_OK):
-            return candidate
-    raise ModotError("Godot not found. Put `godot` on PATH or set MODOT_GODOT to the binary. "
-                     "Download: https://godotengine.org/download")
 
 
 def find_project(start):
@@ -48,7 +28,7 @@ def find_project(start):
 def read_errors(log, offset=0):
     """Engine errors from the log, each with its script location, repeats folded together."""
     try:
-        with open(log, errors="replace") as handle:
+        with open(log, encoding="utf-8", errors="replace") as handle:
             handle.seek(offset)
             lines = re.sub(r"\x1b\[[0-9;]*m", "", handle.read()).splitlines()
     except FileNotFoundError:
@@ -68,9 +48,9 @@ def read_errors(log, offset=0):
     return [text + (f"  x{n}" if n > 1 else "") for text, n in list(found.items())[:15]]
 
 
-def godot_command(project, *user_args):
+def godot_command(project, *user_args, draw="off", renderer="auto"):
     # --fixed-fps makes every loop exactly one tick and lets the game run faster than real time.
-    return [find_godot(), "--headless", "--path", str(project), "--fixed-fps", "60",
+    return [find_godot(), *drawing_options(draw, renderer), "--path", str(project), "--fixed-fps", "60",
             "--script", str(HARNESS), "--", *user_args]
 
 
@@ -82,51 +62,67 @@ class Session:
         self.folder = folder
         self.info_file = folder / "session.json"
         self.log = folder / "game.log"
+        self._process = None  # set when this very command started the game
 
     @classmethod
     def for_project(cls, project):
-        name = re.sub(r"\W+", "_", str(project)).strip("_")
-        return cls(project, STATE_ROOT / name)
+        return cls(project, session_folder(project))
 
     def info(self):
+        """Details of the running game, or None. Asking the game itself works on every system."""
         try:
             info = json.loads(self.info_file.read_text())
         except (FileNotFoundError, json.JSONDecodeError):
             return None
-        try:  # make sure the pid is still our game and not something that reused the number
-            command = Path(f"/proc/{info['pid']}/cmdline").read_bytes()
-            alive = str(HARNESS).encode() in command
-        except FileNotFoundError:
-            alive = False
-        return info if alive else None
+        try:
+            reply = self._send(info, {"cmd": "ping"}, timeout=3)
+        except TimeoutError:
+            return info  # it accepted the connection but is busy playing
+        except OSError:
+            return None
+        return info if reply else None
 
-    def start(self, seed=None, scene=None, game_args=()):
+    def start(self, seed=None, scene=None, game_args=(), draw="off", renderer="auto"):
         self.stop()
         self.folder.mkdir(parents=True, exist_ok=True, mode=0o700)
         os.chmod(self.folder, 0o700)
         ready = self.folder / "ready"
         ready.unlink(missing_ok=True)
         token = secrets.token_hex(16)
-        args = [f"--modot-ready={ready}", f"--modot-token={token}"]
+        args = [f"--modot-ready={ready.as_posix()}", f"--modot-token={token}"]
         if scene:
             args.append(f"--modot-scene={scene}")
         if seed is not None:
             args.append(f"--seed={seed}")
         args.extend(game_args)
+        if draw != "off":
+            args.append(f"--modot-draw={draw}")
+        command = godot_command(self.project, *args, draw=draw, renderer=renderer)
+        env, display = dict(os.environ), None
+        if draw == "hidden":
+            display, env["DISPLAY"] = start_display(self.folder / "display.log")
         with open(self.log, "w") as log:
-            process = subprocess.Popen(godot_command(self.project, *args), stdin=subprocess.DEVNULL,
-                                       stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
-        deadline = time.time() + 30
+            process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log,
+                                       stderr=subprocess.STDOUT, env=env, **detached())
+        deadline = time.time() + 60
         while not (ready.exists() and ready.read_text().strip()):
             if process.poll() is not None or time.time() > deadline:
-                process.kill()
-                process.wait()
-                raise ModotError("The game did not start.", errors=read_errors(self.log))
+                for started in filter(None, (process, display)):
+                    started.kill()
+                    started.wait()
+                raise ModotError("The game did not start.", errors=read_errors(self.log), log=str(self.log))
             time.sleep(0.02)
-        info = {"pid": process.pid, "port": int(ready.read_text()), "token": token, "seed": seed}
+        info = {"pid": process.pid, "port": int(ready.read_text()), "token": token, "seed": seed, "draw": draw}
         self.info_file.touch(mode=0o600)
         self.info_file.write_text(json.dumps(info))
+        self._process = process
         return info
+
+    def _send(self, info, request, timeout):
+        with socket.create_connection(("127.0.0.1", info["port"]), timeout=timeout) as link:
+            link.sendall((json.dumps({**request, "token": info["token"]}) + "\n").encode())
+            with link.makefile(encoding="utf-8") as stream:
+                return stream.readline()
 
     def ask(self, request, timeout=600):
         info = self.info()
@@ -134,16 +130,15 @@ class Session:
             raise ModotError("No game is running. Use `modot start`.")
         offset = self.log.stat().st_size
         try:
-            with socket.create_connection(("127.0.0.1", info["port"]), timeout=timeout) as link:
-                link.sendall((json.dumps({**request, "token": info["token"]}) + "\n").encode())
-                with link.makefile() as stream:
-                    line = stream.readline()
+            line = self._send(info, request, timeout)
         except OSError as error:
             raise ModotError(f"Lost the game: {error}", errors=read_errors(self.log, offset)) from error
         if not line:
             raise ModotError("The game closed mid-command.", errors=read_errors(self.log, offset))
         answer = json.loads(line)
         if "error" in answer:
+            if answer["error"] == "cannot draw":
+                answer["error"] = NO_DRAWING
             raise ModotError(answer.pop("error"), **answer)
         errors = read_errors(self.log, offset)
         if errors:
@@ -153,22 +148,29 @@ class Session:
     def stop(self):
         info = self.info()
         if info is None:
+            self.info_file.unlink(missing_ok=True)
             return False
         try:
-            self.ask({"cmd": "quit"}, timeout=5)
-        except ModotError:
+            self._send(info, {"cmd": "quit"}, timeout=5)
+        except OSError:
             pass
-        for _ in range(50):
-            try:  # reaps the process when we are its parent
-                os.waitpid(info["pid"], os.WNOHANG)
-            except ChildProcessError:
-                pass
-            if self.info() is None:
+        for _ in range(100):
+            if not self._listening(info):
                 break
             time.sleep(0.05)
         else:
-            os.kill(info["pid"], signal.SIGKILL)
+            os.kill(info["pid"], getattr(signal, "SIGKILL", signal.SIGTERM))
+        if self._process and self._process.pid == info["pid"]:
+            self._process.wait(timeout=30)
         self.info_file.unlink(missing_ok=True)
+        return True
+
+    @staticmethod
+    def _listening(info):
+        try:
+            socket.create_connection(("127.0.0.1", info["port"]), timeout=1).close()
+        except OSError:
+            return False
         return True
 
 
@@ -177,7 +179,7 @@ def check(project):
     with tempfile.TemporaryDirectory(prefix="modot-check-") as folder:
         report, log = Path(folder) / "report.json", Path(folder) / "log"
         with open(log, "w") as out:
-            subprocess.run(godot_command(project, f"--modot-check={report}"), stdin=subprocess.DEVNULL,
+            subprocess.run(godot_command(project, f"--modot-check={report.as_posix()}"), stdin=subprocess.DEVNULL,
                            stdout=out, stderr=subprocess.STDOUT, timeout=120)
         errors = read_errors(log)
         if not report.exists():

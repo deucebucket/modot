@@ -3,10 +3,16 @@
 import argparse
 import json
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
+import time
+from pathlib import Path
 
 from . import __version__, trial
-from .session import ModotError, Session, check, find_project
+from .platform import ModotError, drawing_mode, picture_folder
+from .session import Session, check, find_project
 
 TICKS = 60
 DEFAULT_BOT = "res://modot/bot.gd"
@@ -63,6 +69,39 @@ def differences(before, after, path=""):
     return {} if before == after else {path: [before, after]}
 
 
+def picture_path(session, kind, suffix, out=None):
+    """Where a picture goes. Never inside the project, where Godot would import it as an asset."""
+    if out:
+        return Path(out).resolve()
+    folder = picture_folder() / session.folder.name
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder / f"{kind}-{time.strftime('%Y%m%d-%H%M%S')}-{time.time_ns() // 10**6 % 1000:03d}{suffix}"
+
+
+def film(session, request, fps, out):
+    """Plays while recording. Makes a video for people and a sheet of stills for agents."""
+    every = max(round(TICKS / fps), 1)
+    video = picture_path(session, "film", ".mp4", out)
+    sheet = video.with_name(video.stem + "-sheet.png")
+    with tempfile.TemporaryDirectory(prefix="modot-film-") as frames:
+        request["film"] = {"dir": frames, "every": every, "sheet": str(sheet)}
+        result = session.ask(request)
+        result["sheet"] = str(sheet)
+        result["sheet_seconds"] = [round(f * every / TICKS, 2) for f in result.pop("sheet_frames")]
+        if shutil.which("ffmpeg") is None:
+            result["note"] = "No video: ffmpeg is not installed. The sheet has the stills."
+            return result
+        made = subprocess.run(
+            ["ffmpeg", "-y", "-loglevel", "error", "-framerate", str(TICKS / every),
+             "-i", f"{frames}/frame_%05d.jpg", "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", "-pix_fmt", "yuv420p",
+             "-movflags", "+faststart", str(video)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        if made.returncode:
+            result["note"] = f"No video: {made.stderr.strip()[:300]}"
+        else:
+            result["video"] = str(video)
+    return result
+
+
 def run(args):
     project = find_project(args.project)
     if args.command == "check":
@@ -76,12 +115,16 @@ def run(args):
                            round(seconds(args.slice) * TICKS), args.show, args.jobs, args.arg)
     session = Session.for_project(project)
     if args.command == "start":
-        session.start(seed=args.seed, scene=args.scene, game_args=args.arg)
+        session.start(seed=args.seed, scene=args.scene, game_args=args.arg,
+                      draw=drawing_mode(args.draw), renderer=args.renderer)
         return {"started": str(project), "state": session.ask({"cmd": "feel"})}
     if args.command == "stop":
         return {"stopped": session.stop()}
     if session.info() is None:
-        session.start()
+        session.start(draw=drawing_mode(None))
+    if args.command == "look":
+        return session.ask({"cmd": "look", "node": args.node, "marks": args.marks,
+                            "path": str(picture_path(session, "look", ".png", args.out))})
     if args.command == "feel":
         return session.ask({"cmd": "feel", "node": args.node})
     if args.command == "do":
@@ -102,7 +145,10 @@ def run(args):
     if args.bot:
         request["bot"] = args.bot
     before = session.ask({"cmd": "feel"})
-    result = session.ask(request)
+    if args.command == "film":
+        result = film(session, request, args.fps, args.out)
+    else:
+        result = session.ask(request)
     after = result.pop("state")
     result["changed"] = differences(before, after)
     return result
@@ -116,12 +162,25 @@ def build_parser():
 
     start = commands.add_parser("start", help="start or restart the game, frozen on its first tick")
     start.add_argument("--seed", type=int)
+    start.add_argument("--draw", choices=["auto", "hidden", "window", "off"],
+                       help="how look and film can draw (default: $MODOT_DRAW, or auto: hidden if possible, else off)")
+    start.add_argument("--renderer", choices=["auto", "project", "compatibility"], default="auto",
+                       help="auto: the game's own in a window, OpenGL when hidden")
     start.add_argument("--scene", help="res:// path of a scene other than the main one")
 
     play = commands.add_parser("play", help="advance the game with inputs, then report what changed")
-    play.add_argument("moves", nargs="?", help="e.g. 'hold right 2s, tap jump, wait 1s'")
-    play.add_argument("--bot", nargs="?", const=DEFAULT_BOT, help=f"let a bot play (default {DEFAULT_BOT})")
-    play.add_argument("--for", dest="time", help="how long to play, e.g. 30s or 2m")
+    movie = commands.add_parser("film", help="like play, but also makes a video and a sheet of stills")
+    for command in (play, movie):
+        command.add_argument("moves", nargs="?", help="e.g. 'hold right 2s, tap jump, wait 1s'")
+        command.add_argument("--bot", nargs="?", const=DEFAULT_BOT, help=f"let a bot play (default {DEFAULT_BOT})")
+        command.add_argument("--for", dest="time", help="how long to play, e.g. 30s or 2m")
+    movie.add_argument("--fps", type=float, default=15, help="pictures per second of play (default 15)")
+    movie.add_argument("--out", help="where to save the .mp4")
+
+    look = commands.add_parser("look", help="take a picture of this moment, and list what is where")
+    look.add_argument("node", nargs="?", default="", help="zoom in on one thing")
+    look.add_argument("--marks", action="store_true", help="draw a named box around everything")
+    look.add_argument("--out", help="where to save the .png")
 
     feel = commands.add_parser("feel", help="the game's state, or one node's")
     feel.add_argument("node", nargs="?", default="")

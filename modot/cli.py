@@ -163,6 +163,8 @@ def perform(args, project, session):
         session.start(seed=args.seed, scene=args.scene, game_args=args.arg,
                       draw=drawing_mode(args.draw), renderer=args.renderer)
         result = {"started": str(project), "state": session.ask({"cmd": "feel"})}
+        if session.info()["draw"] != "off":
+            result["drawing"] = session.ask({"cmd": "screen"})
         errors = read_errors(session.log)
         return {**result, "errors": errors} if errors else result
     if args.command == "stop":
@@ -217,7 +219,8 @@ def build_parser():
     start.add_argument("--draw", choices=["auto", "hidden", "window", "off"],
                        help="how look and film can draw (default: $MODOT_DRAW, or auto: hidden if possible, else off)")
     start.add_argument("--renderer", choices=["auto", "project", "compatibility"], default="auto",
-                       help="auto: the game's own in a window, OpenGL when hidden")
+                       help="auto: the game's own in a window, OpenGL when hidden; project: the game's own, "
+                            "which uses the graphics card even when hidden")
     start.add_argument("--scene", help="res:// path of a scene other than the main one")
 
     start.add_argument("--anyway", action="store_true", help="start even when some scripts are broken")

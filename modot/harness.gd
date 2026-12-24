@@ -98,6 +98,7 @@ func _listen() -> void:
 		"play": _play(request)
 		"feel": _reply(_feel(request.get("node", "")))
 		"look": _look(request)
+		"screen": _reply(_eye.screen() if _eye != null else {"error": "cannot draw"})
 		"do": _reply(_do(request["name"], request.get("args", [])))
 		"ping": _reply({"ok": true})
 		"quit":

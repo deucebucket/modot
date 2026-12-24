@@ -8,7 +8,7 @@ from pathlib import Path
 
 from .make import resource_path
 from .platform import ModotError
-from .ready import IMPORTED, files, import_new
+from .ready import IMPORTED, files, import_new, links_out
 
 TEXT = {".tscn", ".tres", ".gd", ".godot", ".cfg", ".import", ".json", ".gdshader", ".gdshaderinc", ".csv", ".txt", ".cs"}
 BINARY = {".scn", ".res"}
@@ -76,6 +76,16 @@ def _generated(project, note):
             raise ModotError(f"{resource_path(project, str(note))} says the import made res://{path}, which is not where "
                              "Godot puts what it imports. Nothing was changed. Delete the .import file to import again.")
     return made
+
+
+def _warned(project, result):
+    """Says so when links lead out of the project: modot leaves what is there alone, but Godot's own import doesn't."""
+    out = links_out(project)
+    if out:
+        result["links_out"] = out
+        result["warning"] = ("These links lead out of the project. modot doesn't follow them, but Godot's import does, "
+                             "and may write .uid or .import files there.")
+    return result
 
 
 def _texts(project):
@@ -173,7 +183,7 @@ def move(project, old, new):
         result["note"] = "These binary files name the old path and could not be changed. Open and save them again as text."
         result["binary"] = unread
     import_new(project, everything=True)  # also tells Godot where its ids point now
-    return result
+    return _warned(project, result)
 
 
 def _beside(script, near):
@@ -206,14 +216,15 @@ def _users(project, path):
 def uses(project, name):
     path = resource_path(project, name)
     _on_disk(project, path)
-    return {"file": path, "used_by": _users(project, path)}
+    return _warned(project, {"file": path, "used_by": _users(project, path)})
 
 
 def unused(project):
     kinds = IMPORTED | {".tscn", ".tres", ".gd", ".gdshader", ".scn", ".res"}
     found = [path for f in files(project) if f.suffix.lower() in kinds and f.relative_to(project).parts[0] not in
              ("addons", "modot", "tests", "test") and not _users(project, path := resource_path(project, str(f)))]
-    return {"unused": found, "note": "Files a script finds by building the path itself can't be seen here. Check before deleting."}
+    return _warned(project, {"unused": found, "note": "Files a script finds by building the path itself can't be seen here. "
+                                                      "Check before deleting."})
 
 
 def _forget(project, note):
@@ -254,7 +265,7 @@ def imports(project, words):
     settings = {f: dict(re.findall(r"^([\w/]+)=(.*)$", _read(n).partition("[params]")[2], re.M)) for f, n in notes.items()}
     if not changes:
         shown = {resource_path(project, str(f)): s for f, s in settings.items()}
-        return {"import_settings": shown}
+        return _warned(project, {"import_settings": shown})
     for file, known in settings.items():
         wrong = [k for k in changes if k not in known]
         if wrong:
@@ -294,4 +305,4 @@ def imports(project, words):
         _put_back(project, before)
         raise ModotError("Godot could not import these with the new settings, so the old ones are back.",
                          files=[resource_path(project, str(f)) for f, n in notes.items() if n in broken])
-    return {"changed": changes, "files": [resource_path(project, str(f)) for f in notes]}
+    return _warned(project, {"changed": changes, "files": [resource_path(project, str(f)) for f in notes]})

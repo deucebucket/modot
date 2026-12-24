@@ -13,7 +13,7 @@ import zlib
 from pathlib import Path
 from unittest import mock
 
-from modot import filing, make, package, trial
+from modot import filing, make, package, ready, trial
 from modot.cli import differences, film, parse_moves, shorten
 from modot.doc import doc
 from modot.platform import ModotError, drawing_mode, find_godot, start_display
@@ -615,7 +615,8 @@ class Keeping(unittest.TestCase):
             (self.game / "trap.gd").symlink_to(outside / "x.gd")  # a file of its own outside
         except OSError:
             self.skipTest("this system can't make links here")
-        filing.move(self.game, "a.png", "b.png")
+        moved = filing.move(self.game, "a.png", "b.png")
+        self.assertEqual(moved["links_out"], ["res://link", "res://trap.gd"])  # Godot's own import does follow them
         self.assertEqual((outside / "x.gd").read_text(), 'extends Node\nvar art := "res://a.png"\n')
         self.assertTrue((self.game / "b.png").is_file())
         filing.imports(self.game, ["b.png", "mipmaps/generate=true"])  # the link round in a circle is read once
@@ -633,6 +634,23 @@ class Keeping(unittest.TestCase):
             filing.move(self.game, "b.png", "d.png")
         self.assertEqual({f: f.read_bytes() for f in before}, before)
         self.assertFalse((self.game / "d.png").exists())
+
+    def test_a_link_to_the_folder_that_moves(self):
+        (self.game / "sub").mkdir()
+        (self.game / "sub/y.gd").write_text("extends Node\n")
+        (self.game / "sub/x.gd").write_text('extends "res://sub/y.gd"\n')
+        (self.game / "other.gd").write_text('extends "res://sub/y.gd"\n')
+        try:
+            (self.game / "ln").symlink_to(self.game / "sub", target_is_directory=True)  # sorts before sub
+        except OSError:
+            self.skipTest("this system can't make links here")
+        listed = [f.relative_to(self.game).as_posix() for f in ready.files(self.game)]
+        self.assertIn("sub/x.gd", listed)
+        self.assertFalse(any(name.startswith("ln/") for name in listed), listed)  # each file once, by its own path
+        filing.move(self.game, "sub", "sub2")
+        self.assertFalse((self.game / "sub").exists())
+        for name in ("sub2/x.gd", "other.gd"):
+            self.assertEqual(self.text(name), 'extends "res://sub2/y.gd"\n', name)
 
     def test_links_dont_move(self):
         (self.game / "sub/lib").mkdir(parents=True)

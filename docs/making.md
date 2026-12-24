@@ -108,3 +108,7 @@ modot edit ui.tres "new Theme" 'call .set_color("font_color", "Label", Color(1, 
 Files are named from the top of the project, as `art/a.png` or `res://art/a.png`. Names with `..`, and names that
 lead out of the project through a link, are refused. An import note that names a file outside the project or outside
 `.godot/imported` is refused too, before anything is deleted.
+
+modot never follows a link out of the project, and won't move a link. Godot's own import does follow links, and
+may write `.uid` and `.import` files where they lead, so `move`, `uses`, `unused` and `import` warn with `links_out` when
+the project holds such a link.

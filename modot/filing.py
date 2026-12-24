@@ -1,8 +1,10 @@
 """`modot move`, `uses`, `unused` and `import`: what the editor's FileSystem and Import docks do."""
 
 import json
+import os
 import re
 import shutil
+from pathlib import Path
 
 from .make import resource_path
 from .platform import ModotError
@@ -11,11 +13,13 @@ from .ready import IMPORTED, files, import_new
 TEXT = {".tscn", ".tres", ".gd", ".godot", ".cfg", ".import", ".json", ".gdshader", ".gdshaderinc", ".csv", ".txt", ".cs"}
 BINARY = {".scn", ".res"}
 SIDECARS = (".import", ".uid")
-NEAR = re.compile(r"""\b(?:preload|load)\(\s*["'](?!res://|uid://|user://)([^"']+)["']""")  # paths relative to the script
+# Paths relative to the file they are written in.
+NEAR = re.compile(r"""(?:\b(?:preload|load)\(\s*|^\s*extends\s+|^\s*class_name\s+\w+\s+extends\s+|^\s*#include\s+)["'](?!res://|uid://|user://)([^"']+)["']""", re.M)
 
 
 def _read(file):
-    return file.read_text(encoding="utf-8", errors="surrogateescape")
+    with open(file, encoding="utf-8", errors="surrogateescape", newline="") as text:
+        return text.read()
 
 
 def _write(file, text):
@@ -35,7 +39,24 @@ def _uid(file):
 
 def _pattern(path, is_folder):
     # The name must end there: res://a.png must not match res://a.png2 or res://a.png/b.
-    return re.compile(re.escape(path) + ("(?=/)" if is_folder else r"(?![\w/-]|\.\w)"))
+    return re.compile(re.escape(path) + (r"""(?=/|["'])""" if is_folder else r"(?![\w/-]|\.\w)"))
+
+
+def _on_disk(project, path):
+    """Checks the spelling too, which Windows and macOS don't, though the finished game will."""
+    folder = project
+    for part in filter(None, path[6:].split("/")):
+        there = os.listdir(folder) if folder.is_dir() else []
+        if part not in there:
+            alike = [name for name in there if name.lower() == part.lower()]
+            raise ModotError(f"No file {path}.", **({"alike": alike} if alike else {}))
+        folder = folder / part
+    return folder
+
+
+def _generated(note):
+    """What Godot made from an imported file: hidden copies, and translations beside a .csv."""
+    return re.findall(r'"res://([^"]+)"', "".join(re.findall(r"^(?:dest_files|files)=.*$", _read(note), re.M)))
 
 
 def _texts(project):
@@ -43,13 +64,13 @@ def _texts(project):
 
 
 def move(project, old, new):
+    into_folder = new.endswith(("/", "\\"))
     old, new = resource_path(project, old), resource_path(project, new)
-    source, target = project / old[6:], project / new[6:]
-    if not source.exists():
-        raise ModotError(f"No file {old}.")
-    if target.is_dir() and not source.is_dir():
+    source, target = _on_disk(project, old), project / new[6:]
+    only_case = target.exists() and target.samefile(source) and new != old  # Windows and macOS see one file
+    if (target.is_dir() or into_folder) and not source.is_dir():
         target, new = target / source.name, f"{new}/{source.name}"
-    if target.exists():
+    if target.exists() and not only_case:
         raise ModotError(f"{new} already exists.")
     if source.is_dir() and target.is_relative_to(source):
         raise ModotError("A folder can't move into itself.")
@@ -57,20 +78,29 @@ def move(project, old, new):
         raise ModotError("project.godot marks where the project is, and has to stay.")
     is_folder = source.is_dir()
     inside = set(files(source)) if is_folder else {source}
-    odd = []
-    for script in (f for f in _texts(project) if f.suffix == ".gd"):
+    odd, renamed = [], {}
+    for script in (f for f in _texts(project) if f.suffix in (".gd", ".gdshader", ".gdshaderinc")):
         for near in NEAR.findall(_read(script)):
-            if script in inside or (script.parent / near).resolve() in inside:
+            if (script in inside) != ((script.parent / near).resolve() in inside):
                 odd.append(f"{resource_path(project, str(script))}: {near}")
     if odd:
         raise ModotError("These scripts load files by a path relative to themselves, which would break. "
                          "Write them as res:// paths first.", relative=odd)
     # What Godot made from the art is named after its old place, so it has to be made again.
     for note in (f for f in inside | {source.with_name(source.name + ".import")} if f.suffix == ".import" and f.is_file()):
-        for made in re.findall(r'"res://(\.godot/imported/[^"]+)"', _read(note)):
+        for made in _generated(note):
             (project / made).unlink(missing_ok=True)
+            if not made.startswith(".godot/"):  # text.en.translation, made from text.csv
+                beside, stem = Path(made), Path(note.name[:-len(".import")]).stem
+                name = beside.name.replace(stem, target.stem, 1) if not is_folder else beside.name
+                where = target / note.parent.relative_to(source) if is_folder else target.parent
+                renamed[f"res://{made}"] = "res://" + (where / name).relative_to(project).as_posix()
     target.parent.mkdir(parents=True, exist_ok=True)
-    shutil.move(source, target)
+    if only_case:  # in two steps, or nothing happens
+        shutil.move(source, source.with_name(source.name + ".moving"))
+        shutil.move(source.with_name(source.name + ".moving"), target)
+    else:
+        shutil.move(source, target)
     for end in SIDECARS if not is_folder else ():
         beside = source.with_name(source.name + end)
         if beside.is_file():
@@ -79,6 +109,8 @@ def move(project, old, new):
     for file in _texts(project):
         text = _read(file)
         fixed = pattern.sub(lambda _: new, text)
+        for before, after in renamed.items():
+            fixed = fixed.replace(before, after)
         if fixed != text:
             _write(file, fixed)
             if file.suffix != ".import":
@@ -104,15 +136,19 @@ def _users(project, path):
         name = re.search(r"^class_name\s+(\w+)", _read(file), re.M) if file.suffix == ".gd" and file.is_file() else None
         if pattern.search(text) or uid and re.search(re.escape(uid) + r"\b", text) \
                 or name and re.search(rf"\b{name[1]}\b", text) \
-                or other.suffix == ".gd" and any((other.parent / n).resolve() == file for n in NEAR.findall(text)):
+                or other.suffix in (".gd", ".gdshader", ".gdshaderinc") and any((other.parent / n).resolve() == file for n in NEAR.findall(text)):
             found.append(resource_path(project, str(other)))
+    for other in files(project):
+        if other.suffix in BINARY and other != file:
+            held = other.read_bytes()
+            if path.encode() in held or uid and uid.encode() in held:
+                found.append(resource_path(project, str(other)))
     return found
 
 
 def uses(project, name):
     path = resource_path(project, name)
-    if not (project / path[6:]).exists():
-        raise ModotError(f"No file {path}.")
+    _on_disk(project, path)
     return {"file": path, "used_by": _users(project, path)}
 
 
@@ -121,6 +157,13 @@ def unused(project):
     found = [path for f in files(project) if f.suffix.lower() in kinds and f.relative_to(project).parts[0] not in
              ("addons", "modot", "tests", "test") and not _users(project, path := resource_path(project, str(f)))]
     return {"unused": found, "note": "Files a script finds by building the path itself can't be seen here. Check before deleting."}
+
+
+def _forget(project, note):
+    """Makes Godot import the file again."""
+    for made in _generated(note):
+        if made.startswith(".godot/"):
+            (project / made).unlink(missing_ok=True)
 
 
 def imports(project, words):
@@ -148,6 +191,8 @@ def imports(project, words):
         wrong = [k for k in changes if k not in known]
         if wrong:
             raise ModotError(f"{resource_path(project, str(file))} has no import setting '{wrong[0]}'.", settings=known)
+    before = {note: _read(note) for note in notes.values()}
+    wanted, texts = {}, {}
     for file, note in notes.items():
         head, mark, tail = _read(note).partition("[params]")
         for key, value in changes.items():
@@ -156,12 +201,26 @@ def imports(project, words):
                 value = json.dumps(value)
             if (old in ("true", "false")) != (value in ("true", "false")):
                 raise ModotError(f"{key} is {old} now, so it can't become {value}.")
+            number = r"-?\d+(\.\d+)?"
+            if re.fullmatch(number, old) and not re.fullmatch(number, value):
+                raise ModotError(f"{key} is a number, so it can't become {value}.")
+            wanted[note, key] = value
             tail = re.sub(rf"^{re.escape(key)}=.*$", lambda _: f"{key}={value}", tail, flags=re.M)
-        _write(note, head + mark + tail)
-        for made in re.findall(r'"res://(\.godot/imported/[^"]+)"', head):
-            (project / made).unlink(missing_ok=True)
+        texts[note] = head + mark + tail
+    for note, text in texts.items():  # only once all of them are known to be good
+        _write(note, text)
+        _forget(project, note)
     import_new(project)
-    broken = [resource_path(project, str(f)) for f, n in notes.items() if "valid=false" in _read(n)]
+    broken = {n for n in before if "valid=false" in _read(n)}
+    for (note, key), value in wanted.items():
+        now = dict(re.findall(r"^([\w/]+)=(.*)$", _read(note).partition("[params]")[2], re.M)).get(key)
+        if now != value and not (now and re.fullmatch(r"-?[\d.]+", now) and float(now) == float(value)):
+            broken.add(note)
     if broken:
-        raise ModotError("Godot could not import these with the new settings.", files=broken)
+        for note, text in before.items():
+            _write(note, text)
+            _forget(project, note)
+        import_new(project)
+        raise ModotError("Godot could not import these with the new settings, so the old ones are back.",
+                         files=[resource_path(project, str(f)) for f, n in notes.items() if n in broken])
     return {"changed": changes, "files": [resource_path(project, str(f)) for f in notes]}

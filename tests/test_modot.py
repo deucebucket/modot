@@ -217,6 +217,18 @@ class Playing(unittest.TestCase):
         self.assertEqual(report["bots"]["bot"]["still_playing"], [2, 2, 2, 2, 0])  # both end in the last slice
 
 
+BOSS = """extends Node2D
+signal died
+@export var hp := 10
+@export var names: Array[String]
+@export var spots: Array[Vector2]
+@export var scores: Dictionary[String, int]
+@export var pals: Array[Node2D]
+@export var paths: Array[NodePath]
+@export var weapon: Weapon
+"""
+
+
 def tiny_png(color=(255, 0, 0)):
     chunk = lambda kind, body: struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
     row = b"\0" + bytes(color) * 4
@@ -358,6 +370,134 @@ class Making(unittest.TestCase):
         with self.assertRaises(ModotError) as caught:
             filing.imports(self.game, ["art/ball.png", "nope=1"])
         self.assertIn("mipmaps/generate", caught.exception.extra["settings"])
+
+
+class Keeping(unittest.TestCase):
+    """Editing never loses anything quietly. Each of these once said "saved" and dropped something."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.kept = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.kept.cleanup)
+        game = Path(cls.kept.name) / "fresh"
+        make.new(game, "Keeping")
+        (game / "boss.gd").write_text(BOSS)
+        (game / "weapon.gd").write_text("class_name Weapon\nextends Resource\n\n@export var damage := 1\n")
+        import_new(game)
+        make.edit(game, "foe.tscn", ["new Node2D Foe", "add Node2D Body", "add Timer Clock", "add Node2D Hand in Body",
+                                     "connect Clock.timeout -> .queue_redraw"], False)
+        make.edit(game, "boss.tscn", ["new Node2D Boss", "set .script = res://boss.gd", "set .hp = 999", "add Node2D Pal",
+                                      "add res://foe.tscn Foe", "connect .died -> Pal.hide"], False)
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.game = Path(temp.name) / "game"
+        shutil.copytree(Path(self.kept.name) / "fresh", self.game)
+
+    def edit(self, *steps, file="boss.tscn"):
+        return make.edit(self.game, file, steps, False)
+
+    def text(self, file="boss.tscn"):
+        return (self.game / file).read_text()
+
+    def refused(self, *steps, file="boss.tscn"):
+        """Says no, and leaves the file alone."""
+        before = self.text(file)
+        with self.assertRaises(ModotError, msg=steps) as caught:
+            self.edit(*steps, file=file)
+        self.assertEqual(self.text(file), before)
+        return str(caught.exception) + json.dumps(caught.exception.extra)
+
+    def test_a_scene_with_broken_parts_is_not_saved(self):
+        (self.game / "boss.gd").write_text(BOSS + "\nfunc oops(:\n")
+        self.assertIn("boss.gd", self.refused("add Node2D New"))
+        (self.game / "boss.gd").write_text(BOSS.replace("hp", "health"))
+        self.assertIn("hp", self.refused("add Node2D New"))
+        (self.game / "boss.gd").write_text(BOSS)
+        (self.game / "foe.tscn").unlink()
+        self.assertIn("foe.tscn", self.refused("add Node2D New"))
+
+    def test_the_files_id_stays(self):
+        first = self.text().split("\n")[0]
+        self.assertIn('uid="uid://', first)
+        self.edit("add Node2D New")
+        self.assertEqual(self.text().split("\n")[0], first)
+
+    def test_the_inside_of_another_scene(self):
+        for step in ("set Foe/Body.position = Vector2(5, 5)", "group Foe/Body enemies", "add Node2D Deep in Foe/Body",
+                     "connect Foe/Clock.timeout -> .hide"):
+            self.assertIn("editable Foe", self.refused(step))
+        self.edit("editable Foe", "set Foe/Body.position = Vector2(5, 5)", "group Foe/Body enemies", "add Node2D Deep in Foe/Body",
+                  "connect Foe/Clock.timeout -> .hide")
+        for wanted in ("position = Vector2(5, 5)", "enemies", 'name="Deep"', 'method="hide"', "editable path"):
+            self.assertIn(wanted, self.text())
+        self.edit("copy Foe Twin")
+        self.assertNotIn("queue_redraw", self.text())  # comes with the scene, and must not be doubled
+
+    def test_inherited_scenes(self):
+        (self.game / "child.tscn").write_text('[gd_scene format=3]\n\n[ext_resource type="PackedScene" path="res://foe.tscn" id="1"]\n\n'
+                                              '[node name="Child" instance=ExtResource("1")]\n')
+        self.edit("set Body.position = Vector2(7, 7)", "add Node2D Extra", file="child.tscn")
+        self.assertIn("Vector2(7, 7)", self.text("child.tscn"))
+        for step in ("rename Body Torso", "remove Clock", "disconnect Clock.timeout -> .queue_redraw"):
+            self.refused(step, file="child.tscn")
+
+    def test_typed_lists_and_own_classes(self):
+        self.edit('set .names = ["a", "b"]', "set .spots = [Vector2(1, 2)]", 'set .scores = {"a": 1}', 'set .pals = [node("Pal")]',
+                  "set .weapon = new Weapon", "set .weapon.damage = 7")
+        for wanted in ('Array[String](["a", "b"])', "Vector2(1, 2)", '"a": 1', 'NodePath("Pal")', "damage = 7"):
+            self.assertIn(wanted, self.text())
+        self.refused("set .weapon = new CircleShape2D")
+        self.refused('set .spots = ["left"]')
+
+    def test_renames_reach_lists_and_text_is_left_alone(self):
+        self.edit('set .paths = [NodePath("Pal")]', "add Label Sign", 'set Sign.text = "Use Node.PROCESS_MODE_ALWAYS here"', "set Pal.name = Buddy")
+        self.assertIn('NodePath("Buddy")', self.text())
+        self.assertIn("Use Node.PROCESS_MODE_ALWAYS here", self.text())
+
+    def test_steps_that_fail_inside_godot(self):
+        self.refused('call Pal.set_position("abc")')
+        self.refused("move Pal at 50")
+        self.refused("set Pal.owner = null")
+        for step in ("autoload 2bad res://boss.gd", "autoload Art res://icon.svg", "action jump key:A deadzone ."):
+            with self.assertRaises(ModotError):
+                make.settings(self.game, [step])
+        make.settings(self.game, ["action save key:Meta+S"])
+        self.assertIn('"meta_pressed": true', self.text("project.godot"))
+
+    def test_moving(self):
+        write = lambda name, text: (self.game / name).write_bytes(text.encode())
+        (self.game / "lib").mkdir()
+        write("lib/base.gd", "extends Node\n")
+        write("lib/derived.gd", 'extends "base.gd"\n')
+        self.assertEqual(filing.uses(self.game, "lib/base.gd")["used_by"], ["res://lib/derived.gd"])
+        with self.assertRaises(ModotError):
+            filing.move(self.game, "lib/base.gd", "base.gd")
+        with self.assertRaises(ModotError):
+            filing.uses(self.game, "Boss.gd")  # the finished game would not find it either
+        write("opener.gd", 'extends Node\r\nvar at := "res://lib"\r\nvar one := "res://weapon.gd"\r\n')
+        filing.move(self.game, "lib", "code")
+        filing.move(self.game, "weapon.gd", "things/")
+        self.assertEqual((self.game / "opener.gd").read_bytes(),
+                         b'extends Node\r\nvar at := "res://code"\r\nvar one := "res://things/weapon.gd"\r\n')
+        write("text.csv", "keys,en,de\nHI,Hello,Hallo\n")
+        import_new(self.game)
+        make.settings(self.game, ['set internationalization/locale/translations = PackedStringArray("res://text.en.translation")'])
+        filing.move(self.game, "text.csv", "words/all.csv")
+        self.assertTrue((self.game / "words/all.en.translation").is_file())
+        self.assertFalse((self.game / "text.en.translation").exists())
+        self.assertIn("res://words/all.en.translation", self.text("project.godot"))
+
+    def test_bad_import_settings_change_nothing(self):
+        (self.game / "dot.png").write_bytes(tiny_png())
+        import_new(self.game)
+        filing.imports(self.game, ["dot.png", "mipmaps/generate=true"])
+        before = self.text("dot.png.import")
+        for bad in ("compress/mode=banana", "mipmaps/generate=7"):
+            with self.assertRaises(ModotError):
+                filing.imports(self.game, ["dot.png", bad])
+        self.assertEqual(self.text("dot.png.import"), before)
 
 
 class Building(unittest.TestCase):

@@ -5,6 +5,21 @@ extends SceneTree
 
 const ALIKE := 0.5
 
+
+## Hears Godot's errors, so that a step that failed inside Godot counts as failed.
+class Ear extends Logger:
+	var heard := []
+
+	func _log_error(_function: String, _file: String, _line: int, code: String, rationale: String, _notify: bool, type: int, _traces: Array[ScriptBacktrace]) -> void:
+		if type != ERROR_TYPE_WARNING:
+			heard.append(rationale if rationale else code)
+
+
+var _ear := Ear.new()
+var _base: SceneState  # the scene this one inherits
+var _doubled := []  # connections that must not be saved
+var _touched := []  # [object, property] that were set
+
 var _path := ""
 var _root: Node  # when a scene is open
 var _thing: Resource  # when a resource is open
@@ -14,6 +29,7 @@ var _results := []
 
 
 func _initialize() -> void:
+	OS.add_logger(_ear)
 	var args := {}
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--modot-"):
@@ -54,7 +70,10 @@ func _edit(request: Dictionary) -> Dictionary:
 	for i in steps.size():
 		if _problem:
 			break
+		_ear.heard.clear()
 		call("_step_" + steps[i]["do"], steps[i])
+		if _ear.heard:
+			_fail("Godot refused this: %s" % _ear.heard[0])
 		if _problem:
 			_more["step"] = steps[i]["text"]
 			_more["saved"] = false
@@ -63,6 +82,9 @@ func _edit(request: Dictionary) -> Dictionary:
 	if steps.is_empty():
 		return _show()
 	_save()
+	if _problem:
+		_more["saved"] = false
+		return {}
 	var answer := {"saved": _path}
 	if _results:
 		answer["results"] = _results
@@ -70,6 +92,11 @@ func _edit(request: Dictionary) -> Dictionary:
 
 
 func _open() -> void:
+	# Whatever Godot can't load is missing from what it saves, so nothing may be missing.
+	var broken := _broken_parts(_path, {})
+	if broken:
+		_fail("Saving this would lose work, because parts of it are broken. Fix these first.", {"broken": broken, "saved": false})
+		return
 	var loaded := ResourceLoader.load(_path, "", ResourceLoader.CACHE_MODE_IGNORE)
 	if loaded == null:
 		_fail("Godot could not load %s." % _path)
@@ -77,6 +104,11 @@ func _open() -> void:
 		_root = loaded.instantiate(PackedScene.GEN_EDIT_STATE_MAIN)
 		if _root == null:
 			_fail("Godot could not open the scene %s." % _path)
+			return
+		_base = loaded.get_state().get_base_scene_state()
+		var lost := _lost(loaded.get_state())
+		if lost:
+			_fail("Saving this would lose work, because Godot can't use parts of it. Fix or remove these first.", {"broken": lost, "saved": false})
 	else:
 		_thing = loaded
 
@@ -85,14 +117,136 @@ func _save() -> void:
 	var saved: Resource = _thing
 	if _root != null:
 		saved = PackedScene.new()
+		var wanted := _shape(_root)
+		for one: Array in _doubled:
+			if is_instance_valid(one[0]) and one[2].is_valid() and one[0].is_connected(one[1], one[2]):
+				one[0].disconnect(one[1], one[2])
 		var packed: Error = saved.pack(_root)
 		if packed != OK:
 			_fail("Could not pack the scene: %s" % error_string(packed))
 			return
+		var forgotten := _forgotten(saved, wanted)
+		if forgotten:
+			_fail("Godot would not keep all of this, so nothing was saved.", {"not_kept": forgotten})
+			return
+	# Outside its editor Godot leaves out the file's id, which other files and settings may use to find it.
+	var id := _own_id()
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(_path.get_base_dir()))
 	var error := ResourceSaver.save(saved, _path)
 	if error != OK:
 		_fail("Could not save %s: %s" % [_path, error_string(error)])
+		return
+	ResourceSaver.set_uid(_path, id if id != ResourceUID.INVALID_ID else ResourceUID.create_id())
+
+
+func _own_id() -> int:
+	if FileAccess.file_exists(_path):
+		if _path.get_extension() in ["scn", "res"]:
+			return ResourceLoader.get_resource_uid(_path)
+		var written := RegEx.create_from_string("uid=\"(uid://\\w+)\"").search(FileAccess.open(_path, FileAccess.READ).get_line())
+		if written != null:
+			return ResourceUID.text_to_id(written.get_string(1))
+	return ResourceUID.INVALID_ID
+
+
+## Files this one needs that are missing or don't load, and theirs.
+func _broken_parts(path: String, seen: Dictionary) -> Array:
+	var broken := []
+	for entry in ResourceLoader.get_dependencies(path):
+		var needed := entry.get_slice("::", 2) if entry.contains("::") else entry
+		if entry.begins_with("uid://"):
+			var id := ResourceUID.text_to_id(entry.get_slice("::", 0))
+			if ResourceUID.has_id(id):
+				needed = ResourceUID.get_id_path(id)
+		if seen.has(needed):
+			continue
+		seen[needed] = true
+		if not ResourceLoader.exists(needed):
+			broken.append("%s is missing (needed by %s)" % [needed, path])
+			continue
+		var part := load(needed)
+		if part == null or part is Script and not (part.can_instantiate() or part.is_abstract()):
+			broken.append("%s does not load (needed by %s)" % [needed, path])
+		elif needed.get_extension() in ["tscn", "tres", "scn", "res"]:
+			broken.append_array(_broken_parts(needed, seen))
+	return broken
+
+
+## What the file says that did not make it into the opened scene.
+func _lost(state: SceneState) -> Array:
+	var lost := []
+	for i in state.get_node_count():
+		var path := state.get_node_path(i)
+		var node := _root.get_node_or_null(path)
+		if node == null:
+			lost.append("node %s" % path)
+			continue
+		for p in state.get_node_property_count(i):
+			var name := state.get_node_property_name(i, p)
+			if not name in node and not str(name).begins_with("metadata/"):
+				lost.append("%s.%s: there is no such property" % [path, name])
+	for c in state.get_connection_count():
+		var from := _root.get_node_or_null(state.get_connection_source(c))
+		if from == null or not from.has_signal(state.get_connection_signal(c)):
+			lost.append("connection from %s.%s" % [state.get_connection_source(c), state.get_connection_signal(c)])
+	return lost
+
+
+## Opens what is about to be saved and compares it with what was asked for.
+func _forgotten(scene: PackedScene, here: Dictionary) -> Array:
+	var copy := scene.instantiate(PackedScene.GEN_EDIT_STATE_MAIN)
+	if copy == null:
+		return ["the scene could not be opened again"]
+	var gone := []
+	var there := _shape(copy)
+	for line: String in here:
+		if not there.has(line):
+			gone.append(line)
+	for line: String in there:
+		if not here.has(line):
+			gone.append("left over: " + line)
+	for one: Array in _touched:
+		if one[0] is Node and is_instance_valid(one[0]) and _root.is_ancestor_of(one[0]):
+			var path := _root.get_path_to(one[0])
+			var other := copy.get_node_or_null(path)
+			if other != null and not _same(one[0].get(one[1]), other.get(one[1])):
+				gone.append("%s.%s" % [path, one[1]])
+	copy.free()
+	return gone
+
+
+## Every node, group and connection, as lines that can be compared.
+func _shape(top: Node) -> Dictionary:
+	var lines := {}
+	var nodes: Array[Node] = [top]
+	while nodes:
+		var node: Node = nodes.pop_back()
+		var path := str(top.get_path_to(node))
+		lines["node %s (%s)" % [path, node.get_class()]] = true
+		for group in node.get_groups():
+			if not str(group).begins_with("_"):
+				lines["%s in group %s" % [path, group]] = true
+		for info in node.get_signal_list():
+			for link in node.get_signal_connection_list(info["name"]):
+				var target: Object = link["callable"].get_object()
+				if link["flags"] & CONNECT_PERSIST and target is Node and (target == top or top.is_ancestor_of(target)):
+					lines["connection %s.%s -> %s.%s" % [path, info["name"], top.get_path_to(target), link["callable"].get_method()]] = true
+		nodes.append_array(node.get_children())
+	return lines
+
+
+## Whether two values say the same, when nodes and resources in them are different copies.
+func _same(a: Variant, b: Variant) -> bool:
+	if a is Node and b is Node:
+		return a.name == b.name
+	if a is Object or b is Object:
+		return (a == null) == (b == null)
+	if a is Array and b is Array:
+		return a.size() == b.size() and range(a.size()).all(func(i: int) -> bool: return _same(a[i], b[i]))
+	var numbers := [TYPE_BOOL, TYPE_INT, TYPE_FLOAT]
+	if typeof(a) != typeof(b) and not (typeof(a) in numbers and typeof(b) in numbers):
+		return str(a) == str(b)  # a String and a NodePath, for example
+	return a == b
 
 
 func _step_new(step: Dictionary) -> void:
@@ -116,7 +270,7 @@ func _step_new(step: Dictionary) -> void:
 
 
 func _step_add(step: Dictionary) -> void:
-	var parent := _node(step["in"])
+	var parent := _kept_node(step["in"])
 	if parent == null:
 		return
 	var made: Object
@@ -140,7 +294,7 @@ func _step_add(step: Dictionary) -> void:
 		made.name = step["name"]
 	elif not step["type"].begins_with("res://"):
 		made.name = step["type"]
-	if parent.has_node(NodePath(made.name)):
+	if parent.has_node(NodePath(str(made.name))):
 		var taken := str(made.name)
 		made.free()
 		_fail("There is already a '%s' there. Give another name." % taken)
@@ -213,19 +367,50 @@ func _step_copy(step: Dictionary) -> void:
 	var twin := node.duplicate(Node.DUPLICATE_SIGNALS | Node.DUPLICATE_GROUPS | Node.DUPLICATE_SCRIPTS | Node.DUPLICATE_USE_INSTANTIATION)
 	twin.name = step["name"]
 	node.get_parent().add_child(twin)
+	_note_doubled(twin)
+	if _root.is_editable_instance(node):
+		_root.set_editable_instance(twin, true)
 	for path: NodePath in owned:
 		if twin.has_node(path):
 			twin.get_node(path).owner = _root
 
 
+## Godot can't tell that a copy's connections came with the scene it is made of, and would save them a second time.
+func _note_doubled(twin: Node) -> void:
+	var nodes: Array[Node] = [twin]
+	while nodes:
+		var node: Node = nodes.pop_back()
+		nodes.append_array(node.get_children())
+		if not node.scene_file_path:
+			continue
+		var state: SceneState = load(node.scene_file_path).get_state()
+		while state != null:
+			for i in state.get_connection_count():
+				var from := node.get_node_or_null(state.get_connection_source(i))
+				var to := node.get_node_or_null(state.get_connection_target(i))
+				if from != null and to != null:
+					_doubled.append([from, state.get_connection_signal(i), Callable(to, state.get_connection_method(i))])
+			state = state.get_base_scene_state()
+
+
+func _step_editable(step: Dictionary) -> void:
+	var node := _own_node(step["node"])
+	if node == null:
+		return
+	if node == _root or not node.scene_file_path:
+		_fail("'%s' is not another scene inside this one." % step["node"])
+		return
+	_root.set_editable_instance(node, true)
+
+
 func _step_group(step: Dictionary) -> void:
-	var node := _node(step["node"])
+	var node := _kept_node(step["node"])
 	if node != null:
 		node.add_to_group(step["group"], true)
 
 
 func _step_ungroup(step: Dictionary) -> void:
-	var node := _node(step["node"])
+	var node := _kept_node(step["node"])
 	if node == null:
 		return
 	if not node.is_in_group(step["group"]):
@@ -241,7 +426,7 @@ func _step_unique(step: Dictionary) -> void:
 
 
 func _step_connect(step: Dictionary) -> void:
-	var from := _node(step["node"])
+	var from := _kept_node(step["node"])
 	var to := _node(step["to"])
 	if from == null or to == null:
 		return
@@ -276,6 +461,15 @@ func _step_set(step: Dictionary) -> void:
 		return
 	var owner: Object = spot["object"]
 	var info: Dictionary = spot["info"]
+	if owner is Node:
+		if info["name"] in ["owner", "scene_file_path"]:
+			_fail("%s decides what is saved, so it can't be set." % info["name"])
+			return
+		if info["name"] == "name":
+			_step_rename({"node": str(_root.get_path_to(owner)), "name": step["value"].strip_edges().trim_prefix('"').trim_suffix('"')})
+			return
+		if _kept_node(str(_root.get_path_to(owner))) == null:
+			return
 	var value: Variant = _value(step["value"], info if spot["rest"].is_empty() else {}, owner)
 	if _problem:
 		return
@@ -283,7 +477,18 @@ func _step_set(step: Dictionary) -> void:
 		if not _fits(value, info):
 			_fail("%s wants %s, not %s." % [step["target"], _type_name(info), _describe(value)])
 			return
+		if value is Array and info["type"] == TYPE_ARRAY or value is Dictionary and info["type"] == TYPE_DICTIONARY:
+			value = _typed(value, owner.get(info["name"]), step["target"])
+			if _problem:
+				return
 		owner.set(info["name"], value)
+		_touched.append([owner, info["name"]])
+		var now: Variant = owner.get(info["name"])
+		if not _same(now, value) and not (now is String or now is StringName or now is NodePath) and str(now) != str(value):
+			if now is Object or value is Object or now is Array or now is Dictionary:
+				_fail("%s did not take that value. It wants %s." % [step["target"], _type_name(info)])
+			else:  # limits and rounding are the property's own business
+				_results.append("%s became %s" % [step["target"], _plain(now)])
 	else:
 		var path := NodePath(info["name"] + ":" + ":".join(spot["rest"]))
 		var before: Variant = owner.get_indexed(path)
@@ -294,6 +499,7 @@ func _step_set(step: Dictionary) -> void:
 			_fail("%s wants %s, not %s." % [step["target"], type_string(typeof(before)), _describe(value)])
 			return
 		owner.set_indexed(path, value)
+		_touched.append([owner, info["name"]])
 
 
 func _step_call(step: Dictionary) -> void:
@@ -341,9 +547,55 @@ func _node(path: String) -> Node:
 	return node
 
 
+## Converts a plain list to the property's own kind, such as Array[String], which Godot insists on.
+func _typed(value: Variant, now: Variant, target: String) -> Variant:
+	if now == null or not now.is_typed():
+		return value
+	var made: Variant = now.duplicate()
+	made.clear()
+	made.assign(value)
+	if made.size() != value.size() or _ear.heard:
+		_ear.heard.clear()
+		_fail("%s can't hold these. It wants %s." % [target, type_string(typeof(now)) + "[%s]" % _element(now)])
+	return made
+
+
+func _element(now: Variant) -> String:
+	if now is Dictionary:
+		return "%s, %s" % [type_string(now.get_typed_key_builtin()), type_string(now.get_typed_value_builtin())]
+	return str(now.get_typed_class_name()) if now.get_typed_class_name() else type_string(now.get_typed_builtin())
+
+
+## A node whose changes are saved in this scene. The inside of another scene is not, unless it was made editable.
+func _kept_node(path: String) -> Node:
+	var node := _node(path)
+	if node == null or node == _root or node.owner == _root:
+		return node
+	if node.owner != null and _root.is_editable_instance(node.owner):
+		return node
+	_fail("'%s' is inside %s. Change it there for every copy, or first use the step \"editable %s\" to change only this one."
+		% [path, node.owner.scene_file_path, _root.get_path_to(node.owner)])
+	return null
+
+
+## Nodes that come from the scene this one inherits. Godot can change them here, but not remove or rename them.
+func _is_inherited(node: Node) -> bool:
+	var base := _base
+	var path := "./" + str(_root.get_path_to(node))
+	while base != null:
+		for i in base.get_node_count():
+			if str(base.get_node_path(i)) == path:
+				return true
+		base = base.get_base_scene_state()
+	return false
+
+
 ## A node that this scene may change the structure of: not one that belongs to an instance inside it.
 func _own_node(path: String) -> Node:
 	var node := _node(path)
+	if node != null and node != _root and node.owner == _root and _is_inherited(node):
+		_fail("'%s' comes from the scene this one inherits. Change it there." % path)
+		return null
 	if node != null and node != _root and node.owner != _root:
 		_fail("'%s' belongs to %s. Change it there." % [path, node.owner.scene_file_path])
 		return null
@@ -478,9 +730,14 @@ func _value(text: String, info: Dictionary, owner: Object) -> Variant:
 	if text.begins_with("Packed"):  # Expression reads these differently from how Godot writes them
 		return str_to_var(text)
 	var constant := RegEx.create_from_string("\\b([A-Z]\\w*)\\.([A-Z][A-Z0-9_]+)\\b")
-	for found in constant.search_all(text):
+	var quoted := RegEx.create_from_string("\"(\\\\.|[^\"\\\\])*\"|'(\\\\.|[^'\\\\])*'").search_all(text)
+	var hits := constant.search_all(text)
+	hits.reverse()  # from the end, so that earlier places stay where they are
+	for found in hits:
+		if quoted.any(func(q: RegExMatch) -> bool: return q.get_start() < found.get_start() and found.get_start() < q.get_end()):
+			continue
 		if ClassDB.class_exists(found.get_string(1)) and found.get_string(2) in ClassDB.class_get_integer_constant_list(found.get_string(1)):
-			text = text.replace(found.get_string(), str(ClassDB.class_get_integer_constant(found.get_string(1), found.get_string(2))))
+			text = text.left(found.get_start()) + str(ClassDB.class_get_integer_constant(found.get_string(1), found.get_string(2))) + text.substr(found.get_end())
 	var reader := Expression.new()
 	if reader.parse(text) != OK:
 		_fail("Can't read the value '%s'. Put text in quotes." % text)
@@ -529,8 +786,13 @@ func _fits(value: Variant, info: Dictionary) -> bool:
 			return false
 		var wanted: PackedStringArray = str(info["hint_string"]).split(",") if info["hint_string"] else PackedStringArray([str(info.get("class_name", ""))])
 		for one in wanted:
-			if one == "" or value.is_class(one) or not ClassDB.class_exists(one):
+			if one == "" or value.is_class(one):
 				return true
+			var script: Script = value.get_script()
+			while script != null:
+				if script.get_global_name() == one:
+					return true
+				script = script.get_base_script()
 		return false
 	var pairs := [[TYPE_INT, TYPE_FLOAT], [TYPE_BOOL, TYPE_INT], [TYPE_STRING, TYPE_STRING_NAME], [TYPE_STRING, TYPE_NODE_PATH]]
 	if [type, given] in pairs or [given, type] in pairs:
@@ -565,6 +827,13 @@ func _paths_to_nodes() -> Array:
 				var to: Node = from.get_node_or_null(NodePath(path.get_concatenated_names())) if path.get_name_count() else null
 				if to != null and not path.is_absolute():
 					found.append({"from": from, "property": info["name"], "to": to, "rest": path.get_concatenated_subnames()})
+			elif info["type"] in [TYPE_ARRAY, TYPE_DICTIONARY] and info["usage"] & PROPERTY_USAGE_STORAGE:
+				var held: Variant = from.get(info["name"])
+				for key: Variant in held if held is Dictionary else range(held.size()):
+					if held[key] is NodePath and held[key].get_name_count() and not held[key].is_absolute():
+						var to := from.get_node_or_null(NodePath(held[key].get_concatenated_names()))
+						if to != null:
+							found.append({"from": from, "property": info["name"], "key": key, "to": to, "rest": held[key].get_concatenated_subnames()})
 		if from is AnimationPlayer:
 			var base := from.get_node_or_null(from.root_node)
 			for name: StringName in from.get_animation_list() if base != null else []:
@@ -580,12 +849,23 @@ func _paths_to_nodes() -> Array:
 func _repair(paths: Array) -> void:
 	for one: Dictionary in paths:
 		var rest: String = ":" + str(one["rest"]) if str(one["rest"]) else ""
-		if one.has("property"):
+		if one.has("key"):
+			var held: Variant = one["from"].get(one["property"]).duplicate()
+			held[one["key"]] = NodePath(str(one["from"].get_path_to(one["to"])) + rest)
+			one["from"].set(one["property"], held)
+		elif one.has("property"):
 			one["from"].set(one["property"], NodePath(str(one["from"].get_path_to(one["to"])) + rest))
 	for one: Dictionary in paths:  # after the players' own root_node paths are right again
 		if one.has("track"):
 			var base: Node = one["from"].get_node(one["from"].root_node)
-			one["animation"].track_set_path(one["track"], NodePath(str(base.get_path_to(one["to"])) + (":" + str(one["rest"]) if str(one["rest"]) else "")))
+			var path := NodePath(str(base.get_path_to(one["to"])) + (":" + str(one["rest"]) if str(one["rest"]) else ""))
+			if one["animation"].track_get_path(one["track"]) == path:
+				continue
+			var file: String = one["animation"].resource_path
+			if file and not file.contains("::"):
+				_fail("%s has a track for this node, and keeps its own file. Change its path there: call .track_set_path(%d, \"%s\")" % [file, one["track"], path])
+				return
+			one["animation"].track_set_path(one["track"], path)
 
 
 # --- show ---
@@ -765,6 +1045,7 @@ func _input_event(text: String) -> InputEvent:
 		event.ctrl_pressed = code & KEY_MASK_CTRL != 0
 		event.shift_pressed = code & KEY_MASK_SHIFT != 0
 		event.alt_pressed = code & KEY_MASK_ALT != 0
+		event.meta_pressed = code & KEY_MASK_META != 0
 	elif kind == "mouse" and mouse.has(what):
 		event = InputEventMouseButton.new()
 		event.button_index = mouse[what]
@@ -789,6 +1070,10 @@ func _project_autoload(step: Dictionary) -> void:
 			_fail("There is no autoload '%s'." % step["name"])
 			return
 		ProjectSettings.set_setting("autoload/" + step["name"], null)
+	elif not step["name"].is_valid_ascii_identifier():
+		_fail("'%s' can't be a name in scripts." % step["name"])
+	elif step["path"].get_extension() not in ["gd", "tscn", "scn", "cs"]:
+		_fail("An autoload is a script or a scene.")
 	elif not ResourceLoader.exists(step["path"]):
 		_fail("No file %s." % step["path"])
 	else:

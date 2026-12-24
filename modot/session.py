@@ -133,7 +133,7 @@ class Session:
             info["unlike_player"] = (f"Not what the player sees: drawn with {RENDERERS.get(screen['renderer'], screen['renderer'])}, "
                                      f"the game uses {RENDERERS.get(wanted, wanted)}. Light, shadows and effects may differ.")
         info["screen"] = screen
-        self.info_file.write_text(json.dumps(info))
+        private_write(self.info_file, json.dumps(info))
         return info
 
     def _ask_quietly(self, request):
@@ -146,8 +146,12 @@ class Session:
         os.chmod(self.folder, 0o700)
         ready = self.folder / "ready"
         ready.unlink(missing_ok=True)
+        # Whoever has the token can command the game, so it goes in a file only this user can read, which the game
+        # deletes once read. Command lines are not secret: any user of the computer can list them.
         token = secrets.token_hex(16)
-        args = [f"--modot-ready={ready.as_posix()}", f"--modot-token={token}"]
+        token_file = self.folder / "token"
+        private_write(token_file, token)
+        args = [f"--modot-ready={ready.as_posix()}", f"--modot-token-file={token_file.as_posix()}"]
         if scene:
             args.append(f"--modot-scene={scene}")
         if seed is not None:
@@ -163,16 +167,18 @@ class Session:
             process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log,
                                        stderr=subprocess.STDOUT, env=env, **detached())
         deadline = time.time() + 60
-        while not (ready.exists() and ready.read_text().strip()):
-            if process.poll() is not None or time.time() > deadline:
-                for started in filter(None, (process, display)):
-                    started.kill()
-                    started.wait()
-                raise ModotError("The game did not start.", errors=read_errors(self.log), log=str(self.log))
-            time.sleep(0.02)
+        try:
+            while not (ready.exists() and ready.read_text().strip()):
+                if process.poll() is not None or time.time() > deadline:
+                    for started in filter(None, (process, display)):
+                        started.kill()
+                        started.wait()
+                    raise ModotError("The game did not start.", errors=read_errors(self.log), log=str(self.log))
+                time.sleep(0.02)
+        finally:
+            token_file.unlink(missing_ok=True)  # the game has read it by now, or never will
         info = {"pid": process.pid, "port": int(ready.read_text()), "token": token, "seed": seed, "draw": draw}
-        self.info_file.touch(mode=0o600)
-        self.info_file.write_text(json.dumps(info))
+        private_write(self.info_file, json.dumps(info))
         self._process = process
         return info
 
@@ -234,6 +240,13 @@ class Session:
         except OSError:
             return False
         return True
+
+
+def private_write(path, text):
+    """Writes a file that only this user can read, even if one was there before."""
+    path.unlink(missing_ok=True)
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as out:
+        out.write(text)
 
 
 def project_renderer(project):

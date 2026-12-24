@@ -117,6 +117,25 @@ class Playing(unittest.TestCase):
         state = self.session.ask({"cmd": "play", "ticks": 60})["state"]
         self.assertEqual((state["pads"], state["hidden"]), (0, True))
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "reads the command line from /proc, which only Linux has")
+    def test_the_token_is_not_on_the_command_line(self):
+        self.session.start()
+        info = self.session.info()
+        command = Path(f"/proc/{info['pid']}/cmdline").read_bytes()
+        self.assertIn(b"--modot-ready", command)  # the right process
+        self.assertNotIn(info["token"].encode(), command)
+
+    def test_only_the_token_commands_the_game(self):
+        self.session.start()
+        info = self.session.info()
+        self.assertFalse((self.session.folder / "token").exists())  # read and deleted
+        if os.name == "posix":
+            self.assertEqual(self.session.folder.stat().st_mode & 0o777, 0o700)
+            self.assertEqual(self.session.info_file.stat().st_mode & 0o777, 0o600)
+        for wrong in ("0" * 32, "", None):
+            self.assertEqual(self.session._send({**info, "token": wrong}, {"cmd": "do", "name": "leave"}, timeout=10), "")
+        self.assertEqual(self.session.ask({"cmd": "feel"})["x"], 0)  # nothing was done
+
     def test_menus_react_to_moves(self):
         self.session.start()
         events, ticks = parse_moves("tap ui_accept, wait 100ms, tap ui_accept, wait 100ms")

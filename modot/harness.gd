@@ -30,6 +30,7 @@ var _last_usec := 0
 var _eye: RefCounted  # only when the game was started able to draw
 var _film := {}
 var _busy := false
+var _token := ""  # every request must carry it. Read from a file, never from the command line, which anyone can list
 
 
 func _initialize() -> void:
@@ -41,6 +42,9 @@ func _initialize() -> void:
 	_last_command_ms = Time.get_ticks_msec()
 	if _args.has("check"):
 		return
+	if _args.has("token-file"):
+		_token = FileAccess.get_file_as_string(_args["token-file"]).strip_edges()
+		DirAccess.remove_absolute(_args["token-file"])
 	if DisplayServer.get_name() == "headless":
 		_size_window()
 	if _args.has("draw"):
@@ -93,7 +97,7 @@ func _listen() -> void:
 	var line := _inbox.get_slice("\n", 0)
 	_inbox = ""
 	var request: Variant = JSON.parse_string(line)
-	if not request is Dictionary or request.get("token") != _args["token"]:
+	if not request is Dictionary or _token.length() < 32 or request.get("token") != _token:
 		_peer.disconnect_from_host()
 		_peer = null
 		return

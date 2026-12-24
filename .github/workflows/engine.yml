@@ -136,7 +136,8 @@ jobs:
           du -sh dist/modot dist/modot/*
       - name: Install Xvfb and ffmpeg
         if: runner.os == 'Linux'
-        run: sudo apt-get update -q && sudo apt-get install -yq xvfb ffmpeg
+        timeout-minutes: 10
+        run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends xvfb ffmpeg
       - name: modot's own tests, on the trimmed Godot
         env:
           MODOT_TEST_DRAW: ${{ matrix.draw }}

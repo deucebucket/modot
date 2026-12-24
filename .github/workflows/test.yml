@@ -45,7 +45,8 @@ jobs:
           python-version: ${{ matrix.python }}
       - name: Install Xvfb and ffmpeg
         if: runner.os == 'Linux'
-        run: sudo apt-get update -q && sudo apt-get install -yq xvfb ffmpeg
+        timeout-minutes: 10
+        run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends xvfb ffmpeg
       - name: Install Godot where modot looks for it
         run: |
           curl -fsSLo godot.zip "https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_${{ matrix.build }}.zip"
@@ -130,7 +131,8 @@ jobs:
           chmod +x engine-bin/modot-*
           ls -l engine-bin parts
       - name: Install Xvfb and ffmpeg
-        run: sudo apt-get update -q && sudo apt-get install -yq xvfb ffmpeg
+        timeout-minutes: 10
+        run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends xvfb ffmpeg
       - name: Install modot
         run: python -m pip install .
       - name: modot's own tests, on the trimmed Godot

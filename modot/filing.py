@@ -98,38 +98,56 @@ def move(project, old, new):
                          "Write them as res:// paths first.", relative=odd)
     # What Godot made from the art is named after its old place, so it has to be made again.
     notes = {note: _generated(project, note) for note in inside | {source.with_name(source.name + ".import")}
-             if note.suffix == ".import" and note.is_file()}  # all checked before anything is deleted
+             if note.suffix == ".import" and note.is_file()}
+    gone = []
     for note, made_from in notes.items():
         for made in made_from:
-            (project / made).unlink(missing_ok=True)
+            gone.append(project / made)
             if not made.startswith(".godot/"):  # text.en.translation, made from text.csv
                 beside, stem = Path(made), Path(note.name[:-len(".import")]).stem
                 name = beside.name.replace(stem, target.stem, 1) if not is_folder else beside.name
                 where = target / note.parent.relative_to(source) if is_folder else target.parent
                 renamed[f"res://{made}"] = "res://" + (where / name).relative_to(project).as_posix()
-    target.parent.mkdir(parents=True, exist_ok=True)
-    if only_case:  # in two steps, or nothing happens
-        shutil.move(source, source.with_name(source.name + ".moving"))
-        shutil.move(source.with_name(source.name + ".moving"), target)
-    else:
-        shutil.move(source, target)
-    for end in SIDECARS if not is_folder else ():
-        beside = source.with_name(source.name + end)
-        if beside.is_file():
-            shutil.move(beside, target.with_name(target.name + end))
-    pattern, changed = _pattern(old, is_folder), []
+    sidecars = {} if is_folder else {source.with_name(source.name + end): target.with_name(target.name + end)
+                                     for end in SIDECARS if source.with_name(source.name + end).is_file()}
+
+    def after_move(file):
+        if is_folder and file.is_relative_to(source):
+            return target / file.relative_to(source)
+        return target if file == source else sidecars.get(file, file)
+
+    # Every change is worked out and checked before the first one is made, so a refusal leaves no half move.
+    pattern, rewrites, changed = _pattern(old, is_folder), [], []
     for file in _texts(project):
         text = _read(file)
         fixed = pattern.sub(lambda _: new, text)
         for before, after in renamed.items():
             fixed = fixed.replace(before, after)
         if fixed != text:
-            _write(file, fixed)
+            place = after_move(file)
+            shown = resource_path(project, str(place))
+            rewrites.append((place, fixed))
             if file.suffix != ".import":
-                changed.append(resource_path(project, str(file)))
-    result = {"moved": {old: new}, "updated": changed}
+                changed.append(shown)
     unread = [resource_path(project, str(f)) for f in files(project)
               if f.suffix in BINARY and old.encode() in f.read_bytes()]
+    try:
+        for made in gone:
+            made.unlink(missing_ok=True)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if only_case:  # in two steps, or nothing happens
+            shutil.move(source, source.with_name(source.name + ".moving"))
+            shutil.move(source.with_name(source.name + ".moving"), target)
+        else:
+            shutil.move(source, target)
+        for beside, there in sidecars.items():
+            shutil.move(beside, there)
+        for place, fixed in rewrites:
+            _write(place, fixed)
+    except OSError as error:
+        raise ModotError(f"The move stopped half done: {error.strerror or error} ({error.filename}). "
+                         "Check the files named, and move the rest by hand.") from None
+    result = {"moved": {old: new}, "updated": changed}
     if unread:
         result["note"] = "These binary files name the old path and could not be changed. Open and save them again as text."
         result["binary"] = unread

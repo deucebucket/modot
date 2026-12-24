@@ -14,18 +14,30 @@ IMPORTED = {".png", ".jpg", ".jpeg", ".webp", ".svg", ".bmp", ".tga", ".hdr", ".
             ".ttf", ".otf", ".woff", ".woff2", ".glb", ".gltf", ".fbx", ".obj", ".dae", ".blend", ".csv", ".po"}
 
 
-def files(project, folder=None):
-    """Every file Godot would look at: nothing hidden, and nothing in a folder with .gdignore."""
+def files(project, folder=None, _seen=None):
+    """Every file Godot would look at: nothing hidden, and nothing in a folder with .gdignore. Links are followed only
+    where they stay inside the project, and each folder is read once, so a link can't lead out or round in a circle."""
     folder = folder or project
-    entries = sorted(folder.iterdir())
+    root = project.resolve()
+    seen = _seen if _seen is not None else {root}
+    try:
+        entries = sorted(folder.iterdir())
+    except OSError:
+        return
     if any(e.name == ".gdignore" for e in entries):
         return
     for entry in entries:
         if entry.name.startswith("."):
             continue
+        real = entry.resolve() if entry.is_symlink() else None
+        if real is not None and not real.is_relative_to(root):
+            continue
         if entry.is_dir():
-            yield from files(project, entry)
-        else:
+            real = real or entry.resolve()
+            if real not in seen:
+                seen.add(real)
+                yield from files(project, entry, seen)
+        elif entry.is_file():
             yield entry
 
 

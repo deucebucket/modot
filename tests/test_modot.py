@@ -597,6 +597,37 @@ class Keeping(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in outside.iterdir()), ["theirs.gd"])
         self.assertTrue((self.game / "weapon.gd").is_file())
 
+    def test_a_move_never_reaches_through_a_link(self):
+        outside = self.game.parent / "outside"
+        outside.mkdir()
+        (outside / "x.gd").write_text('extends Node\nvar art := "res://a.png"\n')
+        (self.game / "a.png").write_bytes(tiny_png())
+        import_new(self.game)
+        try:
+            (self.game / "link").symlink_to(outside, target_is_directory=True)
+            (self.game / "round").symlink_to(self.game, target_is_directory=True)  # a link back into the project
+            (self.game / "trap.gd").symlink_to(outside / "x.gd")  # a file of its own outside
+        except OSError:
+            self.skipTest("this system can't make links here")
+        filing.move(self.game, "a.png", "b.png")
+        self.assertEqual((outside / "x.gd").read_text(), 'extends Node\nvar art := "res://a.png"\n')
+        self.assertTrue((self.game / "b.png").is_file())
+        filing.imports(self.game, ["b.png", "mipmaps/generate=true"])  # the link round in a circle is read once
+        self.assertEqual(filing.uses(self.game, "b.png")["used_by"], [])
+        # Were a file outside ever listed, the move is refused before it changes anything, not half way.
+        def follows_links(folder):
+            for at, folders, names in os.walk(folder, followlinks=True):
+                folders[:] = [f for f in folders if f not in (".godot", "round")]
+                yield from (Path(at) / n for n in names if not n.startswith("."))
+
+        (self.game / "c.gd").write_text('extends Node\nvar art := "res://b.png"\n')
+        (outside / "x.gd").write_text('extends Node\nvar art := "res://b.png"\n')
+        before = {f: f.read_bytes() for f in [*follows_links(self.game), outside / "x.gd"]}
+        with mock.patch("modot.filing.files", follows_links), self.assertRaises(ModotError):
+            filing.move(self.game, "b.png", "d.png")
+        self.assertEqual({f: f.read_bytes() for f in before}, before)
+        self.assertFalse((self.game / "d.png").exists())
+
     def test_the_files_id_stays(self):
         first = self.text().split("\n")[0]
         self.assertIn('uid="uid://', first)

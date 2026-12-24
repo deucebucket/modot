@@ -129,13 +129,21 @@ def drawing_options(mode, renderer):
     options = ["--audio-driver", "Dummy", "--disable-render-loop", "--disable-vsync"]
     if mode == "hidden":
         options += ["--display-driver", "x11"]
-    # An invisible display has no graphics card behind it, and OpenGL is what works everywhere there.
-    # A window uses the game's own renderer, so it looks the way players see it.
+    # The game's own renderer, so pictures look the way players see them. Vulkan reaches the graphics card
+    # even on the invisible display. Without a card the session falls back to OpenGL: see Session.start.
     # The trimmed Godot has only OpenGL, and would not start a game that asks for another.
     trimmed = engine_folder() and not os.environ.get("MODOT_GODOT")
-    if trimmed or renderer == "compatibility" or (renderer == "auto" and mode == "hidden"):
+    if trimmed or renderer in ("compatibility", "potato"):
         options += ["--rendering-method", "gl_compatibility", "--rendering-driver", "opengl3"]
     return options
+
+
+RENDERERS = {"forward_plus": "Forward+", "mobile": "Mobile", "gl_compatibility": "OpenGL (Compatibility)"}
+
+
+def potato_asked():
+    """`MODOT_POTATO` keeps potato mode on for every start."""
+    return os.environ.get("MODOT_POTATO", "").lower() in ("1", "true", "yes", "on")
 
 
 def start_display(log):

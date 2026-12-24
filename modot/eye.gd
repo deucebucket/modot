@@ -10,6 +10,7 @@ const MAX_SEEN := 60
 var tree: SceneTree
 var _film_dir := ""
 var _film_count := 0
+var light_way := false
 
 
 func shoot() -> Image:
@@ -170,8 +171,57 @@ func film_start(dir: String) -> void:
 
 
 func film_frame() -> void:
-	shoot().save_jpg(_frame_path(_film_count), 0.92)
+	var image := shoot()
+	if light_way:  # smaller stills: quicker to make and to read
+		image.resize(maxi(image.get_width() / 2, 1), maxi(image.get_height() / 2, 1), Image.INTERPOLATE_BILINEAR)
+	image.save_jpg(_frame_path(_film_count), 0.92)
 	_film_count += 1
+
+
+## Potato mode: no extra samples, smaller film stills. Chosen on purpose, or because there is no graphics card.
+func go_light() -> Dictionary:
+	light_way = true
+	# By name: the trimmed Godot has no 3D, and naming a property it lacks would refuse this whole script.
+	var off := {"msaa_2d": 0, "msaa_3d": 0, "screen_space_aa": 0, "use_taa": false, "use_debanding": false}
+	for setting: String in off:
+		if setting in tree.root:
+			tree.root.set(setting, off[setting])
+	return {"ok": true}
+
+
+## The reference scaled to the shot's height, to its right, with a gap between them.
+func side_by_side(shot: Image, reference: Image) -> Image:
+	var other: Image = reference.duplicate()
+	other.convert(Image.FORMAT_RGBA8)
+	var height := shot.get_height()
+	other.resize(maxi(roundi(other.get_width() * height / float(other.get_height())), 1), height, Image.INTERPOLATE_BILINEAR)
+	var both := Image.create(shot.get_width() + 8 + other.get_width(), height, false, Image.FORMAT_RGBA8)
+	both.fill(Color.WHITE)
+	var mine: Image = shot.duplicate()
+	mine.convert(Image.FORMAT_RGBA8)
+	both.blit_rect(mine, Rect2i(Vector2i.ZERO, mine.get_size()), Vector2i.ZERO)
+	both.blit_rect(other, Rect2i(Vector2i.ZERO, other.get_size()), Vector2i(shot.get_width() + 8, 0))
+	return both
+
+
+## Light numbers to compare pictures by: the darkest and the brightest hundredth, the middle brightness,
+## and how colorful it is on average. All from 0 to 1.
+func light(image: Image) -> Dictionary:
+	var small: Image = image.duplicate()
+	small.convert(Image.FORMAT_RGB8)
+	var width := mini(small.get_width(), 256)
+	small.resize(width, maxi(roundi(small.get_height() * width / float(small.get_width())), 1), Image.INTERPOLATE_NEAREST)
+	var levels := PackedFloat32Array()
+	var colorful := 0.0
+	for y in small.get_height():
+		for x in small.get_width():
+			var color := small.get_pixel(x, y)
+			levels.append(0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b)
+			colorful += color.s
+	levels.sort()
+	var last := levels.size() - 1
+	return {"darkest": snappedf(levels[int(last * 0.01)], 0.01), "brightest": snappedf(levels[int(last * 0.99)], 0.01),
+		"middle": snappedf(levels[last / 2], 0.01), "saturation": snappedf(colorful / levels.size(), 0.01)}
 
 
 func _frame_path(index: int) -> String:

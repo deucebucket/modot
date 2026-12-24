@@ -60,3 +60,58 @@ jobs:
         env:
           MODOT_TEST_DRAW: ${{ matrix.draw }}
         run: python -W ignore -m unittest -v tests.test_modot.Pictures
+
+  # Standalone modot runs these scripts on the trimmed Godot, which lacks 3D and much else, and refuses a whole
+  # script that names a class it doesn't have. So every pull request is tested on it too, with the engines of
+  # the last good Standalone run on main.
+  trimmed:
+    name: Linux, trimmed Godot
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Get the trimmed Godot of the last good Standalone run on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # Only a run started by hand on main of this repository may supply the engines that this job runs. A fork's
+        # pull request can have a branch called main too, and its artifacts must never be taken.
+        run: |
+          run=$(gh run list -R "$GITHUB_REPOSITORY" --workflow engine.yml --branch main --event workflow_dispatch \
+                --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+          [ -n "$run" ] || { echo "No good Standalone run on main yet"; exit 1; }
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" \
+            --jq '[.head_repository.full_name, .repository.full_name, .event, .head_branch, .conclusion] | @tsv' > run.tsv
+          IFS=$'\t' read -r from repo event branch conclusion < run.tsv
+          if [ "$from" != "$GITHUB_REPOSITORY" ] || [ "$repo" != "$GITHUB_REPOSITORY" ] || [ "$event" != workflow_dispatch ] \
+             || [ "$branch" != main ] || [ "$conclusion" != success ]; then
+            echo "Run $run is not a good run started by hand on main of $GITHUB_REPOSITORY: $from $event $branch $conclusion"
+            exit 1
+          fi
+          echo "Engines from run $run"
+          for part in player importer template; do
+            gh run download "$run" -R "$GITHUB_REPOSITORY" -n "modot-$part-linux-x86_64" -D parts
+          done
+          mkdir -p engine-bin
+          python -m zipfile -e parts/modot-player-linux-x86_64.zip engine-bin
+          python -m zipfile -e parts/modot-importer-linux-x86_64.zip engine-bin
+          chmod +x engine-bin/modot-*
+          ls -l engine-bin parts
+      - name: Install Xvfb and ffmpeg
+        run: sudo apt-get update -q && sudo apt-get install -yq xvfb ffmpeg
+      - name: Install modot
+        run: python -m pip install .
+      - name: modot's own tests, on the trimmed Godot
+        env:
+          MODOT_TEST_DRAW: hidden
+        run: |
+          export MODOT_ENGINE="$PWD/engine-bin" MODOT_TEST_TEMPLATE="$PWD/parts/modot-template-linux-x86_64.zip"
+          python -W ignore -m unittest -v tests.test_modot

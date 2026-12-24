@@ -107,6 +107,9 @@ ANSI = re.compile(r"\x1b\[[0-9;]*m")
 WORKING_ON = re.compile(r"^\[\s*\d+%\s*\]\s+reimport \|\s+(\S.*)$")
 RES_PATH = re.compile(r"res://([^'\"\s]+)")
 NOISE = ("Error importing", "Condition ", "Can't save empty resource")
+NO_BLENDER = "Blender path is invalid or not set"  # Godot says so once, before it imports anything
+BLENDER_NEEDED = ("Godot imports .blend files by running Blender, and no Blender is set. Install Blender and set "
+                  "filesystem/import/blender/blender_path in Godot's editor settings, or export the model as .glb.")
 
 
 def _made_from(project, candidates):
@@ -147,7 +150,8 @@ def _import_errors(project, log, candidates):
 
 
 def import_now(project, everything=False):
-    """Imports now, and says which files Godot could not import. Without `everything` only what is stale."""
+    """Imports what is stale now, and says which files Godot could not import. With `everything` it also looks at
+    every other importable file, and reports the ones that failed before."""
     began = time.monotonic()
     found = list(files(project))
     importable = [f for f in found if f.suffix.lower() in IMPORTED]
@@ -155,7 +159,8 @@ def import_now(project, everything=False):
     candidates = importable if everything else stale
     unknown = [f for f in found if f.suffix.lower() in UNKNOWN]
     scripts = _unknown_classes(project, [f for f in found if f.suffix == ".gd"])
-    said = _import_errors(project, _run_importer(project, stale + scripts), candidates) if stale or scripts else {}
+    log = _run_importer(project, stale + scripts) if stale or scripts else ""
+    said = _import_errors(project, log, candidates)
     failed = []
     for file in candidates:
         note = file.with_name(file.name + ".import")
@@ -163,10 +168,16 @@ def import_now(project, everything=False):
         if marked or file in stale and _is_stale(project, file):  # Godot gave up on it, or made nothing of it
             named, nearby = said.get(file, ([], []))
             error = "; ".join(dict.fromkeys((named or nearby)[:2]))
+            if file.suffix.lower() == ".blend" and NO_BLENDER in log:
+                error = BLENDER_NEEDED
             failed.append({"file": file.relative_to(project).as_posix(),
                            "error": error or "Godot could not import it. Replace the file, or fix it and delete its .import file."})
-    result = {"ok": not failed, "imported": len(candidates) - len(failed), "failed": failed[:LIST_CAP],
-              "unknown": _names(project, unknown[:LIST_CAP]), "seconds": round(time.monotonic() - began, 2)}
+    gone_wrong = {item["file"] for item in failed}
+    result = {"ok": not failed, "imported": sum(f.relative_to(project).as_posix() not in gone_wrong for f in stale),
+              "failed": failed[:LIST_CAP], "unknown": _names(project, unknown[:LIST_CAP]),
+              "seconds": round(time.monotonic() - began, 2)}
+    if everything:
+        result["checked"] = len(candidates)
     if len(failed) > LIST_CAP:
         result["more_failed"] = len(failed) - LIST_CAP
     if len(unknown) > LIST_CAP:

@@ -6,9 +6,14 @@ What is planned is in the [milestones](https://github.com/deucebucket/modot/mile
 ## Unreleased
 
 - **`modot new`** makes a project that already runs.
-- **`modot edit`** makes and changes scenes and resources with Godot's own checks. All steps are saved, or none.
+- **`modot edit`** makes and changes scenes and resources with Godot's own checks. All steps are saved, or none,
+  and it refuses to save anything Godot would drop.
 - **`modot project`** changes settings, input actions and autoloads.
 - **`modot move`**, **`uses`**, **`unused`** and **`import`** do what the editor's FileSystem and Import docks do.
+- `play` can use the mouse, keys, text, touch and analog sticks, and stop at a condition with `--until`.
+- **`modot eval`** runs GDScript in the running game. **`modot debug`** stops at errors and lines and shows every variable.
+  **`modot profile`** finds the slowest functions and leaks.
+- `look` gives the right places in games with stretch mode `viewport`.
 - A game without a main scene says so at once.
 
 ## 0.4.0

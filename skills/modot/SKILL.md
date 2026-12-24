@@ -28,9 +28,14 @@ exit code is still 0. `error` (singular, exit code 1) means the command itself f
 | Command | Use |
 | --- | --- |
 | `play "hold right+up 2s, wait 1s, tap fire"` | Inputs, in order. Names are the game's input actions; a wrong name lists the valid ones |
+| `play 'click "New game", drag Card to Slot, key Ctrl+S, type "Al", scroll down 2'` | Mouse, keys, text and touch. Places are names or pixels of the picture |
+| `play "hold right 9s" --until '$Player.hp < 5'` | Stop as soon as something is true |
 | `play --bot --for 1m` | Let `res://modot/bot.gd` play |
 | `feel` / `feel <node>` | The game's state / one node's script variables and children |
 | `look [node] [--marks]` | Screenshot of this moment, plus `seen`: every known thing with its pixel `rect` |
+| `eval '$Player.hp = 1'` | Run GDScript in the running game: read, change or call anything |
+| `debug "<moves>"` | Stop at the first script error and show the stack and every variable. `--at player.gd:12` stops at a line |
+| `profile "<moves>"` | Which functions are slow, and what leaks |
 | `film "<moves>"` or `film --bot --for 5s` | Play while recording. Open `sheet`, an image of stills; `video` is for people |
 | `do <name> [args]` | Call the game's `modot_<name>()`. A wrong name lists the valid ones |
 | `try "data/x.json:id.field*=1.2" --for 3m` | Compare a data change on the same seeds. Leaves files alone |

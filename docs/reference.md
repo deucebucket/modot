@@ -41,19 +41,70 @@ editing scripts, scenes or data**, because a running game keeps the old version.
 
 `modot play "<moves>" [--for TIME] [--bot [res://path.gd]]`
 
+Separate moves with commas; they run in order.
+
 | Move | Effect |
 | --- | --- |
-| `hold right 2s` | Holds an input action |
-| `hold right+up 2s` | Holds several |
+| `hold right 2s`, `hold right+up 2s` | Holds one or several input actions |
+| `hold right@0.5 2s` | Holds it halfway, like an analog stick |
 | `tap jump`, or `jump` | Presses for 3 ticks |
 | `wait 1s` | Lets time pass |
+| `click Buy`, `click 400 300`, `click right Buy`, `double Item` | Moves the mouse there and clicks |
+| `point 400 300` | Moves the mouse |
+| `drag Card to Slot 0.5s` | Drags with the left button. The default is 20 ticks |
+| `scroll down 3 on List` | Turns the wheel |
+| `key Ctrl+S`, `hold key:W 1s` | Real keys. They press whatever actions the game bound to them |
+| `hold pad:a 1s`, `hold stick:left_x-@0.5 1s`, `hold mouse:left 1s` | Real controller and mouse buttons |
+| `type "Al, Bo"` | Types into whatever has focus |
+| `touch 100 200 1s`, `swipe 100 200 to 300 200 0.3s` | A finger |
 
-Separate moves with commas; they run in order. Names are the game's input actions. `right` also
-finds `move_right`, the only action ending in `_right`, or `ui_right`; `used` then says which it was. `--bot` alone uses `res://modot/bot.gd`; a bot needs `--for`.
+**Places** are pixels of the picture `look` takes, or the name or text of something on screen. Names are looked up when their turn
+comes. If nothing by that name is visible, play stops and lists what is. Use quotes around names with spaces: `click "New game"`.
+
+**Actions** are the game's input actions. `right` also finds `move_right`, the only action ending in `_right`, or
+`ui_right`; `used` then says which it was.
+
+`--bot` alone uses `res://modot/bot.gd`; a bot needs `--for`. `--until '$Player.position.x > 500'` stops as soon as a
+condition is true, and `until` says whether it was. Conditions are written as for [eval](#eval).
 
 Returns `ticks`, `seconds`, `over` (the run ended, which also stops `play` early), `tick_ms` (time
 per tick on this machine, without drawing) and `changed`, which maps each changed value to
 `[before, after]`.
+
+In a window (`--draw window`), a game that asks where the mouse is, instead of waiting for mouse events, gets the place of the
+real one. It works as expected when hidden or not drawing.
+
+## eval
+
+`modot eval '<GDScript>'` runs code inside the running game, and returns the last line's value, what it `printed`, and
+what `changed` in the game's state.
+
+```sh
+modot eval '$Player.health'
+modot eval '$Player.position = Vector2(50, 60)'
+modot eval 'for e in tree.get_nodes_in_group("enemies"): e.queue_free()'
+```
+
+`$Player` and `%Name` start from the scene's first node. `game` is the node in the `modot` group, `scene` the current scene,
+`tree` the SceneTree. Longer code can come from a file: `modot eval - < check.gd`. This changes only the running
+game, not its files.
+
+## debug
+
+`modot debug "<moves>" [--at script.gd:LINE] [--stops N] [--watch EXPR] [--members]`
+
+Plays a new game of its own and stops at the first script error, or at the lines you name. For each stop it returns why,
+`called_by` (the call stack), and every local variable; `--members` adds the object's own, and `--watch "hp * 2"` works
+something out there. Takes `--bot`, `--for`, `--until`, `--seed`, `--scene` and `--arg` as `play` and `start` do.
+
+## profile
+
+`modot profile "<moves>" [--top 12] [--draw hidden]`
+
+Plays a new game of its own and lists the script functions that took the most time: calls, `own_ms`, and `total_ms` with
+everything they called. `before_and_after` compares nodes, orphan nodes (removed but never freed), objects, memory and,
+with `--draw`, draw calls. Numbers that keep growing are leaks. Measuring slows the game, so compare functions with each
+other, and use `tick_ms` from `play` for the real speed.
 
 ## feel
 

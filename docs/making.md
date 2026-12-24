@@ -36,6 +36,7 @@ modot edit main.tscn "add res://enemy.tscn Foe" "set Foe.position = Vector2(400,
 | `call Map.set_cell(Vector2i(0, 0), 0, Vector2i(1, 0))` | Calls a method. What it returns is in `results` |
 | `rename Body Torso`, `move Body in Arm at 0`, `copy Body Body2`, `remove Body` | Node paths and animation tracks that point at a renamed or moved node are corrected |
 | `connect Timer.timeout -> Player._on_timer`, `disconnect ...` | Signals. The method must exist |
+| `editable Foe` | Lets this scene change the inside of another scene in it, as "Editable Children" does |
 | `group Body enemies`, `ungroup Body enemies`, `unique Body` | Groups, and `%Body` names |
 
 **Values** are written as in GDScript: `5`, `true`, `Vector2(1, 2)`, `"text"`, `[1, 2]`. Also:
@@ -46,7 +47,12 @@ modot edit main.tscn "add res://enemy.tscn Foe" "set Foe.position = Vector2(400,
 - text for a text property needs no quotes
 - inside `call`, use `res("res://a.png")`, `make("CircleShape2D")` and `node("Arm/Body")`
 
-A resource with its own file is changed in that file, not through a scene that uses it.
+A resource with its own file is changed in that file, not through a scene that uses it. In the same way, the
+inside of an instanced or inherited scene is changed in its own file, unless you make it `editable`.
+
+**Nothing is lost quietly.** Godot leaves out what it can't load when it saves, such as the properties of a script with
+a typo. So `edit` refuses to change a scene while anything it needs is missing or broken, and names it. Before
+writing the file, it opens the result again and compares.
 
 Godot loads the scene's scripts to do this, so their `_init` and property setters run, and so may autoloads.
 

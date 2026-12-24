@@ -27,12 +27,13 @@ EDITS = [  # (pattern, example)
     (rf"(?P<do>group) (?P<node>{WORD}) (?P<group>\w+)", "group Body enemies"),
     (rf"(?P<do>ungroup) (?P<node>{WORD}) (?P<group>\w+)", "ungroup Body enemies"),
     (rf"(?P<do>unique) (?P<node>{WORD})", "unique Body"),
+    (rf"(?P<do>editable) (?P<node>{WORD})", "editable Foe"),
 ]
 SETTINGS = [
     (r"(?P<do>set) (?P<name>[\w./-]+)\s*=\s*(?P<value>.+)", "set display/window/size/viewport_width = 640"),
     (r"(?P<do>get) (?P<name>[\w./-]+)", "get display/window/size/viewport_width"),
     (r"(?P<do>reset) (?P<name>[\w./-]+)", "reset display/window/size/viewport_width"),
-    (r"(?P<do>action) (?P<name>\w+)(?P<inputs>(?: \w+:\S+)*)(?: deadzone (?P<deadzone>[\d.]+))?", "action jump key:Space pad:a"),
+    (r"(?P<do>action) (?P<name>\w+)(?P<inputs>(?: \w+:\S+)*)(?: deadzone (?P<deadzone>\d*\.?\d+))?", "action jump key:Space pad:a"),
     (r"(?P<do>unaction) (?P<name>\w+)", "unaction jump"),
     (r"(?P<do>autoload) (?P<name>\w+) (?P<path>res://\S+)", "autoload Score res://score.gd"),
     (r"un(?P<do>autoload) (?P<name>\w+)(?P<path>)", "unautoload Score"),

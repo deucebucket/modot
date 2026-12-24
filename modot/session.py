@@ -11,8 +11,8 @@ import tempfile
 import time
 from pathlib import Path
 
-from .platform import (NO_DRAWING, ModotError, detached, drawing_options, find_godot, session_folder,
-                       start_display, wait_until_gone)
+from .platform import (NO_DRAWING, ModotError, detached, drawing_options, find_godot, game_environment,
+                       session_folder, start_display, wait_until_gone)
 
 HARNESS = Path(__file__).with_name("harness.gd")
 
@@ -103,7 +103,7 @@ class Session:
         if draw != "off":
             args.append(f"--modot-draw={draw}")
         command = godot_command(self.project, *args, draw=draw, renderer=renderer)
-        env, display = dict(os.environ), None
+        env, display = game_environment(), None
         if draw == "hidden":
             display, env["DISPLAY"] = start_display(self.folder / "display.log")
         with open(self.log, "w") as log:
@@ -187,7 +187,7 @@ def check(project):
         report, log = Path(folder) / "report.json", Path(folder) / "log"
         with open(log, "w") as out:
             subprocess.run(godot_command(project, f"--modot-check={report.as_posix()}"), stdin=subprocess.DEVNULL,
-                           stdout=out, stderr=subprocess.STDOUT, timeout=120)
+                           stdout=out, stderr=subprocess.STDOUT, timeout=120, env=game_environment())
         errors = sorted(read_errors(log), key=lambda line: "Could not" in line)  # causes before consequences
         if not report.exists():
             raise ModotError("Godot could not load the project.", errors=errors)

@@ -128,7 +128,7 @@ def move(project, old, new):
 def _users(project, path):
     file = project / path[6:]
     pattern, uid = _pattern(path, file.is_dir()), _uid(file) if file.is_file() else None
-    found = []
+    found, real = [], file.resolve()  # resolved like the paths it's compared with: temp folders are often links
     for other in _texts(project):
         if other == file or other.suffix == ".import":
             continue
@@ -136,7 +136,7 @@ def _users(project, path):
         name = re.search(r"^class_name\s+(\w+)", _read(file), re.M) if file.suffix == ".gd" and file.is_file() else None
         if pattern.search(text) or uid and re.search(re.escape(uid) + r"\b", text) \
                 or name and re.search(rf"\b{name[1]}\b", text) \
-                or other.suffix in (".gd", ".gdshader", ".gdshaderinc") and any((other.parent / n).resolve() == file for n in NEAR.findall(text)):
+                or other.suffix in (".gd", ".gdshader", ".gdshaderinc") and any((other.parent / n).resolve() == real for n in NEAR.findall(text)):
             found.append(resource_path(project, str(other)))
     for other in files(project):
         if other.suffix in BINARY and other != file:

@@ -1194,16 +1194,26 @@ func _input_event(text: String) -> InputEvent:
 	var stick := {"left_x": 0, "left_y": 1, "right_x": 2, "right_y": 3, "left_trigger": 4, "right_trigger": 5}
 	var event: InputEvent
 	if kind == "key":
-		var code := OS.find_keycode_from_string(what)
+		# The modifiers are read here: Godot names Meta differently on each system ("Command", "Windows").
+		var parts := what.split("+")
+		var code := OS.find_keycode_from_string(parts[-1]) if parts[-1] != "" else KEY_NONE
 		if code == KEY_NONE:
 			_fail("There is no key '%s'. Examples: Space, A, Up, Escape, Ctrl+S." % what)
 			return null
+		var held := {}
+		for part in parts.slice(0, -1):
+			var named := {"ctrl": "ctrl", "control": "ctrl", "shift": "shift", "alt": "alt", "option": "alt",
+				"meta": "meta", "cmd": "meta", "command": "meta", "super": "meta", "windows": "meta", "win": "meta"}
+			if not named.has(part.to_lower()):
+				_fail("There is no modifier '%s' in '%s'. Use Ctrl, Shift, Alt or Meta." % [part, what])
+				return null
+			held[named[part.to_lower()]] = true
 		event = InputEventKey.new()
 		event.physical_keycode = code & KEY_CODE_MASK
-		event.ctrl_pressed = code & KEY_MASK_CTRL != 0
-		event.shift_pressed = code & KEY_MASK_SHIFT != 0
-		event.alt_pressed = code & KEY_MASK_ALT != 0
-		event.meta_pressed = code & KEY_MASK_META != 0
+		event.ctrl_pressed = held.has("ctrl")
+		event.shift_pressed = held.has("shift")
+		event.alt_pressed = held.has("alt")
+		event.meta_pressed = held.has("meta")
 	elif kind == "mouse" and mouse.has(what):
 		event = InputEventMouseButton.new()
 		event.button_index = mouse[what]

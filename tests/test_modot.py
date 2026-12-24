@@ -571,7 +571,7 @@ class Keeping(unittest.TestCase):
             with self.assertRaises(ModotError):
                 make.settings(self.game, [step])
         make.settings(self.game, ["action save key:Meta+S"])
-        self.assertIn('"meta_pressed": true', self.text("project.godot"))
+        self.assertRegex(self.text("project.godot"), r'"meta_pressed": ?true')  # Godot 4.6 writes no space
 
     def test_moving(self):
         write = lambda name, text: (self.game / name).write_bytes(text.encode())

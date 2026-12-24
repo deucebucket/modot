@@ -12,6 +12,7 @@ import time
 from pathlib import Path
 
 from . import __version__, trial
+from . import make
 from .package import SYSTEMS, build, this_system
 from .platform import ModotError, drawing_mode, picture_folder
 from .ready import import_new, refuse_broken
@@ -125,9 +126,11 @@ def film(session, request, fps, out):
 
 
 def run(args):
+    if args.command == "new":
+        return make.new(args.folder, args.name)
     project = find_project(args.project)
     session = Session.for_project(project, args.session)
-    starts = args.command in ("start", "check", "test", "try", "curve", "build") \
+    starts = args.command in ("start", "check", "test", "try", "curve", "build", "edit", "project") \
         or args.command != "stop" and session.info() is None
     imported = import_new(project) if starts else []
     fresh = starts and args.command in ("play", "film", "look", "feel", "do")
@@ -143,6 +146,10 @@ def run(args):
 def perform(args, project, session):
     if args.command == "check":
         return check(project)
+    if args.command == "edit":
+        return make.edit(project, args.file, args.steps, args.replace)
+    if args.command == "project":
+        return make.settings(project, args.steps)
     if args.command == "build":
         broken = check(project)
         if broken["broken"]:
@@ -263,6 +270,18 @@ def build_parser():
     own.add_argument("tests", nargs="*", help="only these, e.g. rules (default: all)")
     own.add_argument("--limit", default="60s", help="stop a test that takes longer (default 60s)")
     own.add_argument("--jobs", type=int, default=2, help="tests to run at once")
+
+    fresh = commands.add_parser("new", help="make a new project that already runs")
+    fresh.add_argument("folder")
+    fresh.add_argument("--name", help="the game's name (default: the folder's)")
+
+    edit = commands.add_parser("edit", help="show, make or change a scene or resource")
+    edit.add_argument("file", help="a .tscn or .tres in the project")
+    edit.add_argument("steps", nargs="*", help="e.g. 'add Sprite2D Body', 'set Body.position = Vector2(1, 2)'. None: show it")
+    edit.add_argument("--replace", action="store_true", help="let a 'new' step replace an existing file")
+
+    setup = commands.add_parser("project", help="show or change project settings, input actions and autoloads")
+    setup.add_argument("steps", nargs="*", help="e.g. 'action jump key:Space pad:a'. None: show what differs from the defaults")
 
     package = commands.add_parser("build", help="package the finished game for people to play")
     package.add_argument("--for", dest="systems", type=lambda s: s.split(","), help=f"any of {','.join(SYSTEMS)} (default: this one)")

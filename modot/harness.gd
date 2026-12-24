@@ -48,7 +48,12 @@ func _initialize() -> void:
 		push_error("modot: cannot listen: %s" % error_string(error))
 		quit(1)
 		return
-	change_scene_to_file(_args.get("scene", ProjectSettings.get_setting("application/run/main_scene")))
+	var scene: String = _args.get("scene", ProjectSettings.get_setting("application/run/main_scene"))
+	if scene == "":
+		push_error("The project has no main scene. Set it: modot project \"set application/run/main_scene = res://main.tscn\"")
+		quit(1)
+	elif change_scene_to_file(scene) != OK:
+		quit(1)
 
 
 func _physics_process(_delta: float) -> bool:

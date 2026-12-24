@@ -576,6 +576,24 @@ class Keeping(unittest.TestCase):
         with self.assertRaises(ModotError):
             filing.move(link, "lib/base.gd", "base.gd")
 
+    def test_links_out_of_the_project_are_not_followed(self):
+        outside = self.game.parent / "outside"
+        outside.mkdir()
+        (outside / "theirs.gd").write_text("extends Node\n")
+        try:
+            (self.game / "out").symlink_to(outside, target_is_directory=True)
+        except OSError:
+            self.skipTest("this system can't make links here")
+        for move in (("out/theirs.gd", "theirs.gd"), ("weapon.gd", "out/weapon.gd"), ("weapon.gd", "out/")):
+            with self.assertRaises(ModotError, msg=move):
+                filing.move(self.game, *move)
+        with self.assertRaises(ModotError):
+            make.edit(self.game, "out/made.tscn", ["new Node2D Made"], False)
+        with self.assertRaises(ModotError):
+            filing.uses(self.game, "out/theirs.gd")
+        self.assertEqual(sorted(p.name for p in outside.iterdir()), ["theirs.gd"])
+        self.assertTrue((self.game / "weapon.gd").is_file())
+
     def test_the_files_id_stays(self):
         first = self.text().split("\n")[0]
         self.assertIn('uid="uid://', first)

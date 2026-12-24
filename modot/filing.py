@@ -79,7 +79,7 @@ def move(project, old, new):
     source, target = _on_disk(project, old), project / new[6:]
     only_case = target.exists() and target.samefile(source) and new != old  # Windows and macOS see one file
     if (target.is_dir() or into_folder) and not source.is_dir():
-        target, new = target / source.name, f"{new}/{source.name}"
+        target, new = target / source.name, resource_path(project, f"{new}/{source.name}")  # checked again
     if target.exists() and not only_case:
         raise ModotError(f"{new} already exists.")
     if source.is_dir() and target.is_relative_to(source):

@@ -100,8 +100,8 @@ def resource_path(project, name):
     path, root = Path(os.path.normpath(project / name)), Path(os.path.normpath(project))
     if not path.is_relative_to(root):  # a real path, when the project was named through a link
         path, root = (project / name).resolve(), project.resolve()
-    if not path.is_relative_to(root):
-        raise ModotError(f"{name} is outside the project.")
+    if not path.is_relative_to(root) or not (project / name).resolve().is_relative_to(project.resolve()):
+        raise ModotError(f"{name} is outside the project.")  # also through a link inside it that points out
     return "res://" + path.relative_to(root).as_posix()
 
 

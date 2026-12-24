@@ -41,6 +41,8 @@ var _eye: RefCounted  # only when the game was started able to draw
 var _film := {}
 var _profile := {}  # while profiling: samples per tick, and counts from the start
 var _busy := false
+var _root_looked_at: Node  # the scene root last checked for modot_ methods, and whether it has any
+var _root_joins := false
 var _token := ""  # every request must carry it. Read from a file, never from the command line, which anyone can list
 var _code_allowed := false  # eval, debug and play --until run any code, so they are off unless modot was told otherwise
 var _evaluating: Object  # eval's code, while it waits
@@ -994,8 +996,15 @@ func _names(found: Array) -> Array:
 
 ## A game joins in by adding one node to the "modot" group with any of:
 ## modot_state() -> Dictionary, modot_over() -> bool, and modot_<name>(...) for custom actions.
+## Without such a node, the running scene's root counts when it has modot_ methods of its own.
 func _contract() -> Node:
-	return get_first_node_in_group("modot")
+	var node := get_first_node_in_group("modot")
+	if node != null or current_scene == null:
+		return node
+	if current_scene != _root_looked_at:  # get_method_list is slow, and this runs every tick
+		_root_looked_at = current_scene
+		_root_joins = current_scene.get_method_list().any(func(m: Dictionary) -> bool: return m["name"].begins_with("modot_"))
+	return current_scene if _root_joins else null
 
 
 func _is_over() -> bool:
@@ -1070,7 +1079,10 @@ func _do(action: String, args: Array) -> Dictionary:
 			for entry in node.get_method_list():
 				if entry["name"].begins_with("modot_") and entry["name"] not in ["modot_state", "modot_over", "modot_marks"]:
 					known.append(entry["name"].trim_prefix("modot_"))
-		return {"error": "game has no action '%s'" % action, "actions": known}
+		var answer := {"error": "game has no action '%s'" % action, "actions": known}
+		if node == null:
+			answer["hint"] = "Put the node with modot_ functions in the group \"modot\", or make it the scene's root."
+		return answer
 	for entry in node.get_method_list():
 		if entry["name"] == method:
 			var most: int = entry["args"].size()

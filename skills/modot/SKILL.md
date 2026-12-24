@@ -41,7 +41,7 @@ exit code is still 0. `error` (singular, exit code 1) means the command itself f
 | `debug "<moves>" --allow-eval --slowest` | Which script functions take the time |
 | `film "<moves>"` or `film --bot --for 5s` | Play while recording. Open `sheet`, an image of stills; `video` is for people |
 | `doc Timer.start`, `doc rounded corners` | Godot 4.8's class reference. Look things up instead of guessing |
-| `do <name> [args]` | Call the game's `modot_<name>()`. A wrong name lists the valid ones |
+| `do <name> [args]` | Call the game's `modot_<name>()`, on the `modot` group's node or else the scene's root. A wrong name lists the valid ones |
 | `try "data/x.json:id.field*=1.2" --for 3m` | Compare a data change on the same seeds. Leaves files alone |
 | `curve --bots idle,bot --seeds 1,2,3,4 --show time,level` | How whole runs unfold |
 | `test [name]` | Run the game's own tests in `res://tests` |

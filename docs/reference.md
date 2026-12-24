@@ -145,9 +145,11 @@ or name: its position, script variables and children. Long lists are shown as a 
 
 ## look
 
-`modot look [node] [--marks] [--beside PICTURE] [--out FILE.png]`
+`modot look [node] [--marks] [--beside PICTURE] [--out FILE.png] [--quiet]`
 
 Saves a picture of this exact moment and returns its path as `image`. The game doesn't advance.
+`--quiet` answers with the files only (`image`, and `beside`'s picture), plus `note`, `errors` and
+the warnings that a picture isn't what players see.
 
 | Key | Meaning |
 | --- | --- |
@@ -191,10 +193,11 @@ were drawn by the processor or not at all.
 
 ## film
 
-`modot film "<moves>" [--for TIME] [--bot [PATH]] [--fps N] [--out FILE.mp4]`
+`modot film "<moves>" [--for TIME] [--bot [PATH]] [--fps N] [--out FILE.mp4] [--quiet]`
 
 Exactly like `play`, but records. Returns `video`, if ffmpeg is installed, and `sheet`: one image
-with up to nine stills, read left to right and top to bottom. `sheet_seconds` gives the time of
+with up to nine stills, read left to right and top to bottom. `--quiet` keeps only `video`, `sheet`,
+`note`, `errors` and warnings. `sheet_seconds` gives the time of
 each. Keep films short, as every picture takes time to draw. `--fps` is 30 by default, and 15 in
 potato mode.
 

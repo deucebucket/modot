@@ -6,10 +6,15 @@ extends SceneTree
 ## Protocol: one JSON object per line over localhost TCP, each carrying the session token.
 
 const IDLE_LIMIT_MS := 15 * 60 * 1000
+const MY_DEVICE := 77  # the device number of modot's own keyboard and mouse
 
 var _server := TCPServer.new()
-var _peer: StreamPeerTCP
+var _peer: StreamPeerTCP  # the client that last sent the right token
 var _inbox := ""
+var _strangers: Array[Dictionary] = []  # new connections, kept aside until they send the right token
+const STRANGERS_MAX := 8
+const STRANGER_WAIT_MS := 10000
+const STRANGER_BYTES_MAX := 1 << 24
 var _args := {}
 var _announced := false
 var _last_command_ms := 0
@@ -19,19 +24,28 @@ var _ticks_done := 0
 var _ticks_wanted := 0
 var _events: Array = []
 var _bot: RefCounted
-var _held := {}  # actions held, and keys and mouse buttons as "key:w" and "mouse:left"
-var _bindings := {}  # the game's own input map, from before real devices were unplugged
+var _held := {}  # actions held, keys and mouse buttons as "key:w" and "mouse:left", and "finger"
+var _taken_over := false  # the game's keys and buttons answer only to modot's own device
+var _modifiers := 0  # Shift, Ctrl, Alt and Meta, as held now, in KEY_MASK_ bits
 var _pointer := Vector2.ZERO  # where modot's mouse is, in pixels of the picture
+var _finger := Vector2.ZERO  # where modot's finger is, in pixels of the picture
 var _hovered: Control  # what modot's mouse is over, since Godot only follows a mouse the system has
 var _meant := {}  # names the agent used -> the action they turned out to be
 var _tick_usec := PackedInt64Array()
 var _last_usec := 0
+var _until: Object  # the condition that ends play early
+var _until_met := false
+var _profiling := false
 
 var _eye: RefCounted  # only when the game was started able to draw
 var _film := {}
 var _profile := {}  # while profiling: samples per tick, and counts from the start
 var _busy := false
 var _token := ""  # every request must carry it. Read from a file, never from the command line, which anyone can list
+var _code_allowed := false  # eval, debug and play --until run any code, so they are off unless modot was told otherwise
+var _evaluating: Object  # eval's code, while it waits
+var _eval_frames := 0
+var _eval_limit := 0
 
 
 func _initialize() -> void:
@@ -39,7 +53,12 @@ func _initialize() -> void:
 		if arg.begins_with("--modot-"):
 			var pair := arg.trim_prefix("--modot-").split("=", true, 1)
 			_args[pair[0]] = pair[1]
+	_code_allowed = _args.get("allow-eval", "") == "on"
 	paused = true
+	if EngineDebugger.is_active() and not _code_allowed:
+		push_error("modot: " + CODE_OFF)  # Godot's debugger runs any code it is given, too
+		quit(1)
+		return
 	_last_command_ms = Time.get_ticks_msec()
 	if _args.has("check"):
 		return
@@ -74,6 +93,11 @@ func _physics_process(_delta: float) -> bool:
 		_advance()
 		return false
 	if _busy:
+		if _evaluating != null:
+			_eval_frames += 1
+			if _eval_frames > _eval_limit:
+				_give_up()
+		OS.delay_msec(2)  # waiting for eval's code or for drawing: keep the CPU free
 		return false
 	if not _announced and current_scene != null:
 		_announced = true
@@ -86,26 +110,53 @@ func _physics_process(_delta: float) -> bool:
 
 
 func _listen() -> void:
-	if _server.is_connection_available():
-		_peer = _server.take_connection()
-		_inbox = ""
-	if _peer == null:
-		return
-	_peer.poll()
-	if _peer.get_status() != StreamPeerTCP.STATUS_CONNECTED:
-		_peer = null
-		return
-	var waiting := _peer.get_available_bytes()
-	if waiting > 0:
-		_inbox += _peer.get_utf8_string(waiting)
-	if not _inbox.contains("\n"):
-		return
-	var line := _inbox.get_slice("\n", 0)
-	_inbox = ""
-	var request: Variant = JSON.parse_string(line)
-	if not request is Dictionary or _token.length() < 32 or request.get("token") != _token:
-		_peer.disconnect_from_host()
-		_peer = null
+	while _server.is_connection_available():
+		var peer := _server.take_connection()
+		# It only listens on 127.0.0.1, so nothing from another computer should get here. If anything does, it is
+		# refused before it can send a word.
+		if peer.get_connected_host() != "127.0.0.1":
+			peer.disconnect_from_host()
+			continue
+		_strangers.append({"peer": peer, "inbox": "", "since": Time.get_ticks_msec()})
+		if _strangers.size() > STRANGERS_MAX:
+			_strangers.pop_front()["peer"].disconnect_from_host()
+	# A new connection takes over only once it has sent the right token, so one that says nothing, or the wrong
+	# thing, can't cut off the client that is talking to the game.
+	var request: Variant = null
+	for stranger: Dictionary in _strangers.duplicate():
+		if request != null:
+			break  # one request at a time: the others wait their turn
+		var line: Variant = _read_line(stranger)
+		var given_up: bool = Time.get_ticks_msec() - stranger["since"] > STRANGER_WAIT_MS \
+			or stranger["inbox"].length() > STRANGER_BYTES_MAX
+		if line == null and not given_up and stranger["peer"].get_status() == StreamPeerTCP.STATUS_CONNECTED:
+			continue
+		_strangers.erase(stranger)
+		var asked: Variant = JSON.parse_string(line) if line is String else null
+		if asked is Dictionary and _is_token(asked.get("token")):
+			_peer = stranger["peer"]
+			_inbox = stranger["inbox"]
+			request = asked
+		else:
+			stranger["peer"].disconnect_from_host()
+	if request == null:
+		if _peer == null:
+			return
+		var client := {"peer": _peer, "inbox": _inbox}
+		var line: Variant = _read_line(client)
+		_inbox = client["inbox"]
+		if _peer.get_status() != StreamPeerTCP.STATUS_CONNECTED:
+			_peer = null
+			return
+		if line == null:
+			return
+		request = JSON.parse_string(line)
+		if not request is Dictionary or not _is_token(request.get("token")):
+			_peer.disconnect_from_host()
+			_peer = null
+			return
+	if not request.get("cmd") is String:
+		_reply({"error": "a request needs a \"cmd\""})
 		return
 	if request["cmd"] != "ping":
 		_last_command_ms = Time.get_ticks_msec()
@@ -115,12 +166,42 @@ func _listen() -> void:
 		"look": _look(request)
 		"screen": _reply(_eye.screen() if _eye != null else {"error": "cannot draw"})
 		"potato": _reply(_eye.go_light() if _eye != null else {"error": "cannot draw"})
+		"eval":
+			if _code_allowed:
+				_eval(request)
+			else:
+				_reply({"error": CODE_OFF})
 		"do": _reply(_do(request["name"], request.get("args", [])))
 		"ping": _reply({"ok": true})
 		"quit":
 			_reply({"ok": true})
 			quit()
 		_: _reply({"error": "unknown command"})
+
+
+## The next whole line a connection sent, or null. What came after it is kept for later.
+func _read_line(connection: Dictionary) -> Variant:
+	var peer: StreamPeerTCP = connection["peer"]
+	peer.poll()
+	if peer.get_status() == StreamPeerTCP.STATUS_CONNECTED and peer.get_available_bytes() > 0:
+		connection["inbox"] += peer.get_utf8_string(peer.get_available_bytes())
+	if not connection["inbox"].contains("\n"):
+		return null
+	var line: String = connection["inbox"].get_slice("\n", 0)
+	connection["inbox"] = connection["inbox"].substr(line.length() + 1)
+	return line
+
+
+## Every byte is looked at, whatever differs, so how long the answer takes tells nothing of how much was right.
+func _is_token(given: Variant) -> bool:
+	if not given is String or _token.length() < 32:
+		return false
+	var wanted := _token.to_utf8_buffer()
+	var got := (given as String).to_utf8_buffer()
+	var differs := wanted.size() ^ got.size()
+	for i in wanted.size():
+		differs |= wanted[i] ^ (got[i] if i < got.size() else 0)
+	return differs == 0
 
 
 func _reply(data: Dictionary) -> void:
@@ -130,12 +211,15 @@ func _reply(data: Dictionary) -> void:
 # --- play ---
 
 func _play(request: Dictionary) -> void:
-	_unplug_real_input()
+	if (request.get("until", "") != "" or request.get("functions", false)) and not _code_allowed:
+		_reply({"error": CODE_OFF})
+		return
+	_take_over_input()
 	_events = request.get("events", [])
 	_meant = {}
 	for event: Dictionary in _events:
-		if event.has("key") and OS.find_keycode_from_string(event["key"]) == KEY_NONE:
-			_reply({"error": "no key called '%s'. Use names like w, space, shift, escape, enter, up, f1" % event["key"]})
+		if event.has("key") and _keycode(event["key"]) == KEY_NONE:
+			_reply({"error": "no key called '%s'. Use names like w, space, shift, escape, enter, up, f1, ctrl+s" % event["key"]})
 			return
 		if event.get("point") is String and not _find(event["point"]) is CanvasItem and not _is_3d(_find(event["point"])):
 			_reply({"error": "nothing to point at called '%s'" % event["point"], "tree": _tree(current_scene, 3)})
@@ -163,17 +247,28 @@ func _play(request: Dictionary) -> void:
 			_reply({"error": "%s has no act(state) that returns the actions to hold." % request["bot"]})
 			return
 		_bot = bot
+	_until = null
+	_until_met = false
+	if request.get("until", "") != "":
+		_until = _compile(request["until"], true) if not RegEx.create_from_string("\\bawait\\b").search(request["until"]) else null
+		if _until == null:
+			_reply({"error": "can't read the condition '%s' as GDScript that gives a value at once, without await. Write it as for eval, e.g. '$Player.position.x > 500'" % request["until"]})
+			return
 	_ticks_done = 0
 	_ticks_wanted = int(request["ticks"])
 	_film = request.get("film", {})
 	if _film:
 		if _eye == null:
+			_forget_until()
 			_reply({"error": "cannot draw"})
 			return
 		_eye.film_start(_film["dir"])
 	_tick_usec.clear()
 	_last_usec = 0
 	_profile = _profile_start() if request.get("profile", false) else {}
+	if request.get("functions", false):
+		EngineDebugger.profiler_enable("scripts", true)
+		_profiling = true
 	_running = true
 	paused = false
 	_advance()
@@ -188,7 +283,9 @@ func _advance() -> void:
 		_eye.film_frame()
 	if _profile and _ticks_done > 0:
 		_profile_sample()
-	if _ticks_done >= _ticks_wanted or _is_over():
+	# The condition comes first, so that it counts on the very last tick too.
+	_until_met = _until != null and _until.run(self, current_scene, self)
+	if _until_met or _ticks_done >= _ticks_wanted or _is_over():
 		_finish()
 		return
 	if _bot != null:
@@ -207,12 +304,17 @@ func _advance() -> void:
 
 func _finish() -> void:
 	_running = false
+	if _profiling:
+		_profiling = false
+		EngineDebugger.profiler_enable("scripts", false)
 	# Let go while the game still runs, or its own input code never hears of it.
 	for held: String in _held.keys():
 		if held.begins_with("key:"):
 			_apply({"key": held.trim_prefix("key:"), "down": false})
 		elif held.begins_with("mouse:"):
 			_apply({"button": held.trim_prefix("mouse:"), "down": false})
+		elif held == "finger":
+			_apply({"touch": true, "down": false})
 		elif _held.has(held):
 			_hold(held, false)
 	paused = true
@@ -235,17 +337,27 @@ func _finish() -> void:
 	if _profile:
 		result["profile"] = _profile_end()
 		_profile = {}
+	if _until != null:
+		result["until"] = _until_met
+		_forget_until()
 	if _film:
 		result.erase("tick_ms")  # taking pictures would distort it
 		result["sheet_frames"] = _eye.film_sheet(_film["sheet"])
 	_reply(result)
 
 
-func _hold(action: String, down: bool) -> void:
+func _forget_until() -> void:
+	if _until != null:
+		_until.free()
+	_until = null
+
+
+func _hold(action: String, down: bool, strength := 1.0) -> void:
 	# A real event, not Input.action_press(): menus and buttons only react to events.
 	var event := InputEventAction.new()
 	event.action = action
 	event.pressed = down
+	event.strength = strength if down else 0.0
 	Input.parse_input_event(event)
 	Input.flush_buffered_events()
 	if down:
@@ -254,24 +366,21 @@ func _hold(action: String, down: bool) -> void:
 		_held.erase(action)
 
 
-## Keys, mouse buttons and the pointer, as the real devices would send them. Actions bound to a key or
-## a button are pressed too, as Godot would, since the bindings themselves are unplugged.
+## Keys, mouse buttons, the pointer and a finger, as the real devices would send them. Godot presses the
+## actions bound to them itself, since they are bound to modot's device.
 func _apply(event: Dictionary) -> void:
-	var sent: InputEvent
-	var name := ""
 	if event.has("action"):
-		_hold(event["action"], event["down"])
+		_hold(event["action"], event["down"], float(event.get("strength", 1.0)))
 		return
 	if event.has("key"):
-		var key := InputEventKey.new()
-		key.keycode = OS.find_keycode_from_string(event["key"])
-		key.physical_keycode = key.keycode
-		key.pressed = event["down"]
-		if key.keycode < 128 and event["key"].length() == 1:
-			key.unicode = event["key"].to_lower().unicode_at(0)
-		name = "key:" + event["key"]
-		sent = key
-	elif event.has("button"):
+		_key(event["key"], event["down"])
+		return
+	if event.has("touch"):
+		_touch(event)
+		return
+	var sent: InputEvent
+	var name := ""
+	if event.has("button"):
 		var button := InputEventMouseButton.new()
 		button.button_index = {"left": MOUSE_BUTTON_LEFT, "right": MOUSE_BUTTON_RIGHT, "middle": MOUSE_BUTTON_MIDDLE,
 			"wheel_up": MOUSE_BUTTON_WHEEL_UP, "wheel_down": MOUSE_BUTTON_WHEEL_DOWN,
@@ -284,6 +393,7 @@ func _apply(event: Dictionary) -> void:
 	elif event.has("text"):
 		for down in [true, false]:
 			var typed := InputEventKey.new()
+			typed.device = MY_DEVICE
 			typed.unicode = event["text"].unicode_at(0)
 			typed.keycode = OS.find_keycode_from_string(event["text"].to_upper())
 			typed.pressed = down
@@ -300,26 +410,124 @@ func _apply(event: Dictionary) -> void:
 		motion.screen_velocity = motion.velocity
 		_pointer = to
 		sent = motion
+	# The system's pointer is never moved: that would send mouse movements of its own, at times nobody chose.
 	if name != "":
 		if event["down"]:
 			_held[name] = true
 		else:
 			_held.erase(name)
-	if sent is InputEventMouse:
-		_hover()
-		sent.position = _to_window(_pointer)
-		sent.global_position = sent.position
-		for held: String in _held:
-			if held in ["mouse:left", "mouse:right", "mouse:middle"]:
-				sent.button_mask |= {"mouse:left": MOUSE_BUTTON_MASK_LEFT, "mouse:right": MOUSE_BUTTON_MASK_RIGHT,
-					"mouse:middle": MOUSE_BUTTON_MASK_MIDDLE}[held]
+	_hover()
+	sent.device = MY_DEVICE
+	sent.position = _to_window(_pointer)
+	sent.global_position = sent.position
+	for held: String in _held:
+		if held in ["mouse:left", "mouse:right", "mouse:middle"]:
+			sent.button_mask |= {"mouse:left": MOUSE_BUTTON_MASK_LEFT, "mouse:right": MOUSE_BUTTON_MASK_RIGHT,
+				"mouse:middle": MOUSE_BUTTON_MASK_MIDDLE}[held]
 	Input.parse_input_event(sent)
 	Input.flush_buffered_events()
-	if name != "":
-		for action: StringName in _bindings:
-			for bound: InputEvent in _bindings[action]:
-				if bound.is_match(sent, false) and _held.has(String(action)) != event["down"]:
-					_hold(action, event["down"])
+
+
+## What Shift makes of the keys of a US keyboard.
+const SHIFTED := {"1": "!", "2": "@", "3": "#", "4": "$", "5": "%", "6": "^", "7": "&", "8": "*", "9": "(", "0": ")",
+	"-": "_", "=": "+", "[": "{", "]": "}", "\\": "|", ";": ":", "'": "\"", ",": "<", ".": ">", "/": "?", "`": "~"}
+const MODIFIERS := [[KEY_MASK_SHIFT, KEY_SHIFT], [KEY_MASK_CTRL, KEY_CTRL], [KEY_MASK_ALT, KEY_ALT], [KEY_MASK_META, KEY_META]]
+
+
+## Modifier names as people write them on any system. Godot's own names differ: Meta is Command on a Mac.
+const MODIFIER_NAMES := {"shift": KEY_MASK_SHIFT, "ctrl": KEY_MASK_CTRL, "control": KEY_MASK_CTRL, "alt": KEY_MASK_ALT,
+	"option": KEY_MASK_ALT, "meta": KEY_MASK_META, "cmd": KEY_MASK_META, "command": KEY_MASK_META,
+	"windows": KEY_MASK_META, "super": KEY_MASK_META}
+
+
+## "ctrl+shift+s" -> the key's code with its modifiers' KEY_MASK_ bits, or KEY_NONE.
+func _keycode(name: String) -> int:
+	var parts := name.to_lower().split("+")
+	var code := 0
+	for part in parts.slice(0, -1):
+		if not MODIFIER_NAMES.has(part):
+			return KEY_NONE
+		code |= MODIFIER_NAMES[part]
+	var last := parts[-1]
+	var key: int = OS.find_keycode_from_string(last) & KEY_CODE_MASK
+	if MODIFIER_NAMES.has(last):
+		for pair: Array in MODIFIERS:
+			if pair[0] == MODIFIER_NAMES[last]:
+				key = pair[1]
+	return code | key if key != KEY_NONE else KEY_NONE
+
+
+## A key, or a combination such as ctrl+s: its modifiers go down first and up last, as fingers would press them.
+func _key(name: String, down: bool) -> void:
+	var code := _keycode(name)
+	var keys := []
+	for pair: Array in MODIFIERS:
+		if code & pair[0]:
+			keys.append(pair[1])
+	keys.append(code & KEY_CODE_MASK)
+	if not down:
+		keys.reverse()
+	for key: int in keys:
+		_send_key(key, down)
+	if down:
+		_held["key:" + name] = true
+	else:
+		_held.erase("key:" + name)
+
+
+func _send_key(code: int, down: bool) -> void:
+	var key := InputEventKey.new()
+	key.device = MY_DEVICE
+	key.keycode = code
+	key.physical_keycode = code
+	key.key_label = code
+	key.pressed = down
+	var mask := 0
+	for pair: Array in MODIFIERS:
+		if pair[1] == code:
+			mask = pair[0]
+	var others := _modifiers & ~mask  # a modifier counts for the keys after it, not for itself
+	key.shift_pressed = others & KEY_MASK_SHIFT != 0
+	key.ctrl_pressed = others & KEY_MASK_CTRL != 0
+	key.alt_pressed = others & KEY_MASK_ALT != 0
+	key.meta_pressed = others & KEY_MASK_META != 0
+	_modifiers = _modifiers | mask if down else _modifiers & ~mask
+	if down and code >= 32 and code < 127 and not (key.ctrl_pressed or key.alt_pressed or key.meta_pressed):
+		var letter := String.chr(code).to_lower()
+		if key.shift_pressed:
+			letter = SHIFTED.get(letter, letter.to_upper())
+		key.unicode = letter.unicode_at(0)
+	Input.parse_input_event(key)
+	Input.flush_buffered_events()
+
+
+## One finger on a touch screen. Godot makes a left mouse button of it too, as on a phone.
+func _touch(event: Dictionary) -> void:
+	var sent: InputEvent
+	if event.has("move"):
+		var drag := InputEventScreenDrag.new()
+		var to := _finger + Vector2(event["move"][0], event["move"][1])
+		drag.relative = _to_window(to) - _to_window(_finger)
+		drag.screen_relative = drag.relative
+		drag.velocity = drag.relative * Engine.physics_ticks_per_second
+		drag.screen_velocity = drag.velocity
+		_finger = to
+		sent = drag
+	else:
+		if event["down"]:
+			_finger = _place(event["point"])
+			_held["finger"] = true
+		else:
+			_held.erase("finger")
+		var touch := InputEventScreenTouch.new()
+		touch.pressed = event["down"]
+		sent = touch
+	_pointer = _finger  # where the mouse Godot makes of it is
+	_hover()
+	sent.device = MY_DEVICE
+	sent.position = _to_window(_finger)
+	Input.parse_input_event(sent)
+	Input.flush_buffered_events()
 
 
 ## Buttons only react to a mouse that is over them. Godot learns that from the system's own mouse,
@@ -399,16 +607,20 @@ func _place(where: Variant) -> Vector2:
 	return _pointer
 
 
-## A real gamepad's stick drift releases actions the agent is holding, so physical input is
-## unbound from every action, and whatever it was holding at that moment is let go. Pressing
-## actions from code still works without bindings.
-func _unplug_real_input() -> void:
-	if _bindings.is_empty():
-		for action in InputMap.get_actions():
-			_bindings[action] = InputMap.action_get_events(action)
+## Someone at this computer may type or use the mouse, so the game's keys and buttons are bound to a device that only
+## modot uses. Done once: rebinding for every key would release the actions, so typing would drop a held direction.
+## Whatever was held at that moment, such as a drifting stick, is let go, and nothing else, so no play starts with an
+## action just released. Controllers are hidden from the game before it starts.
+func _take_over_input() -> void:
+	if _taken_over:
+		return
+	_taken_over = true
 	for action in InputMap.get_actions():
-		InputMap.action_erase_events(action)
-		Input.action_release(action)
+		for bound: InputEvent in InputMap.action_get_events(action):
+			if bound is InputEventKey or bound is InputEventMouseButton:
+				bound.device = MY_DEVICE
+		if Input.is_action_pressed(action) or Input.get_action_raw_strength(action) != 0.0:
+			Input.action_release(action)
 
 
 ## Lets an agent say "right" whether the game calls it right, move_right, paddle_right or ui_right.
@@ -526,6 +738,196 @@ func _most_nodes() -> Dictionary:
 	return most
 
 
+# --- eval ---
+
+const SNIPPET := """extends Object
+var _modot
+func node(path):
+	return _modot._find(path)
+func _value(value):
+	return "a freed object" if typeof(value) == TYPE_OBJECT and not is_instance_valid(value) else value
+func run(modot, scene, tree):
+	_modot = modot
+	var game = modot._contract()
+	var root = tree.root
+%s
+"""
+const CODE_OFF := "eval, debug and play --until run any code, so they need it switched on: modot start --allow-eval, or MODOT_ALLOW_EVAL=1"
+
+## Words after which % starts a name, as in "return %Health", rather than taking a remainder.
+const KEYWORDS := ["return", "if", "elif", "else", "while", "for", "in", "and", "or", "not", "await", "match", "when"]
+
+
+## Any GDScript, as the body of a function that runs inside the game. The last line's value is returned, if it has one.
+## Returns null when the code isn't GDScript; for a value, Godot's own complaint is then in the log.
+func _compile(code: String, value_only := false) -> Object:
+	if not _code_allowed:
+		return null
+	var lines := _shorthand(code).split("\n")
+	var last := _last_statement(lines)
+	if last == -1:
+		return null
+	var first := 0
+	while lines[first].strip_edges() == "" or lines[first].strip_edges().begins_with("#"):
+		first += 1
+	var top := lines[first].length() - lines[first].lstrip(" \t").length()
+	if lines[last].length() - lines[last].lstrip(" \t").length() != top:
+		return null if value_only else _load_snippet(lines, true)  # it ends inside a block, which has no value
+	# A freed object can't be awaited, or asked what it is, so it is named before it is returned. The bracket
+	# closes on a line of its own, after any comment, and the statement may go on over several lines.
+	var with_return := lines.duplicate()
+	with_return[last] = lines[last].left(top) + "return _value(" + lines[last].substr(top)
+	with_return.append(lines[last].left(top) + ")")
+	if value_only:
+		return _load_snippet(with_return, true)
+	Engine.print_error_messages = false  # not every last line has a value, and that is no mistake
+	var snippet := _load_snippet(with_return, false)
+	Engine.print_error_messages = true
+	return snippet if snippet != null else _load_snippet(lines, true)
+
+
+func _load_snippet(lines: PackedStringArray, loud: bool) -> Object:
+	var indent := "\t"
+	for line in lines:
+		if line.begins_with(" "):
+			indent = " "  # spaces in the code: the snippet must use them too, or Godot refuses the mix
+			break
+		if line.begins_with("\t"):
+			break
+	var body := "\n".join(Array(lines).map(func(line: String) -> String: return indent + line))
+	var script := GDScript.new()
+	script.source_code = SNIPPET.replace("\t", indent) % body
+	if script.reload() != OK:
+		return null
+	return script.new()
+
+
+## The first line of the last statement: not a comment, and not inside brackets or a string. -1 when there is none.
+func _last_statement(lines: PackedStringArray) -> int:
+	var found := -1
+	var depth := 0
+	var quote := ""
+	var joined := false  # the line before ended with \, so this one continues it
+	for i in lines.size():
+		var line := lines[i]
+		var starts_here := depth == 0 and quote == "" and not joined
+		joined = false
+		var j := 0
+		var code_seen := false
+		while j < line.length():
+			var c := line[j]
+			if quote != "":
+				if c == "\\":
+					j += 1
+				elif line.substr(j, quote.length()) == quote:
+					j += quote.length() - 1
+					quote = ""
+			elif c == "#":
+				break
+			elif c == "\"" or c == "'":
+				quote = c.repeat(3) if line.substr(j, 3) == c.repeat(3) else c
+				j += quote.length() - 1
+				code_seen = true
+			elif c in "([{":
+				depth += 1
+				code_seen = true
+			elif c in ")]}":
+				depth = maxi(depth - 1, 0)
+				code_seen = true
+			elif c == "\\" and j == line.length() - 1:
+				joined = true
+			elif c != " " and c != "\t":
+				code_seen = true
+			j += 1
+		if quote.length() == 1:
+			quote = ""  # a short string ends with its line
+		if starts_here and code_seen:
+			found = i
+	return found
+
+
+## $Player, $"Name with spaces" and %Unique, as in a script on the scene's first node. Text in quotes and comments,
+## such as "costs $5", is left as it is, and so is % between two values.
+func _shorthand(code: String) -> String:
+	var out := ""
+	var i := 0
+	var after_value := false  # a value ends just before here, so % would take a remainder
+	while i < code.length():
+		var c := code[i]
+		var j := i + 1
+		if c == "#":
+			j = code.find("\n", i)
+			j = code.length() if j == -1 else j
+		elif c == "\"" or c == "'":
+			var quote := c.repeat(3) if code.substr(i, 3) == c.repeat(3) else c
+			j = i + quote.length()
+			while j < code.length() and code.substr(j, quote.length()) != quote and not (quote.length() == 1 and code[j] == "\n"):
+				j += 2 if code[j] == "\\" else 1
+			j = mini(j + quote.length(), code.length())
+			after_value = true
+		elif c == "$" or c == "%" and not after_value:
+			var name := ""
+			if j < code.length() and code[j] == "\"":
+				var close := code.find("\"", j + 1)
+				if close != -1:
+					name = code.substr(j + 1, close - j - 1)
+					j = close + 1
+			else:
+				while j < code.length() and (_word(code[j]) or c == "$" and code[j] == "/"):
+					j += 1
+				name = code.substr(i + 1, j - i - 1)
+			if name != "":
+				out += "node(%s)" % JSON.stringify(("%" if c == "%" else "") + name)
+				i = j
+				after_value = true
+				continue
+			j = i + 1
+			after_value = false
+		elif _word(c):
+			while j < code.length() and (_word(code[j]) or code[j] == "." and c.is_valid_int()):
+				j += 1
+			after_value = code.substr(i, j - i) not in KEYWORDS
+		elif c in ")]}":
+			after_value = true
+		elif c not in " \t":
+			after_value = false
+		out += code.substr(i, j - i)
+		i = j
+	return out
+
+
+func _word(letter: String) -> bool:
+	return letter == "_" or letter.is_valid_int() or letter.to_lower() != letter.to_upper()
+
+
+func _eval(request: Dictionary) -> void:
+	var snippet := _compile(request["code"])
+	if snippet == null:
+		_reply({"error": "can't read that as GDScript"})
+		return
+	_busy = true
+	_evaluating = snippet
+	_eval_frames = 0
+	_eval_limit = int(request.get("ticks", 600))
+	var value: Variant = await snippet.run(self, current_scene, self)
+	# When the code waits too long, it is stopped, and this is never reached.
+	_evaluating = null
+	_busy = false
+	_last_command_ms = Time.get_ticks_msec()
+	_reply({"value": _describe(value) if value is Node else _plain(value), "state": _feel("")})
+	snippet.free()
+
+
+## Freeing the code's object ends its waiting for good: Godot drops a function that waits on an object that is gone.
+func _give_up() -> void:
+	var snippet := _evaluating
+	_evaluating = null
+	_busy = false
+	_last_command_ms = Time.get_ticks_msec()
+	_reply({"error": "the code still waited after %d ticks of game time, so it was stopped. Give it longer with --limit, or wait on something that comes" % _eval_limit})
+	snippet.free()
+
+
 # --- look ---
 
 func _look(request: Dictionary) -> void:
@@ -637,10 +1039,12 @@ func _describe(node: Node) -> Dictionary:
 
 func _plain(value: Variant) -> Variant:
 	match typeof(value):
-		TYPE_NIL, TYPE_BOOL, TYPE_INT, TYPE_FLOAT:
+		TYPE_NIL, TYPE_BOOL, TYPE_INT:
 			return value
+		TYPE_FLOAT:
+			return value if is_finite(value) else str(value)  # inf and nan are not JSON
 		TYPE_VECTOR2:
-			return [snappedf(value.x, 0.01), snappedf(value.y, 0.01)]
+			return [_plain(snappedf(value.x, 0.01)), _plain(snappedf(value.y, 0.01))]
 	if typeof(value) >= TYPE_ARRAY and value.size() > 12:
 		return "%d items" % value.size()
 	return str(value).left(400)

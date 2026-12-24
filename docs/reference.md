@@ -24,7 +24,7 @@ Times are written `500ms`, `2s` or `3m`. The game advances 60 ticks per second o
 
 ## start
 
-`modot start [--seed N] [--scene res://x.tscn] [--draw MODE] [--renderer WHICH] [--potato] [--anyway] [--arg ARG]`
+`modot start [--seed N] [--scene res://x.tscn] [--draw MODE] [--renderer WHICH] [--potato] [--anyway] [--allow-eval] [--arg ARG]`
 
 Starts the game, or restarts it, frozen on its first tick. `--seed` reaches the game as `--seed=N`.
 Repeat `--arg` for other game arguments. They reach the game's `OS.get_cmdline_user_args()` as given.
@@ -38,20 +38,26 @@ Any game already running is closed first. If a script or scene is broken, the ne
 started**, and `broken` lists the files.
 `--anyway` starts it regardless. The check is skipped when nothing changed since it last passed.
 
+`--allow-eval` lets this game take [eval](#eval), [debug](#debug) and `play --until`, which run any GDScript they are
+given, as you. They are off unless it is given, or `MODOT_ALLOW_EVAL=1` is set, which also covers the games other
+commands start. When they are on, the answer says so: `"eval": "code execution is on for this session"`.
+
 The other commands start the game themselves if it isn't running. **Use `start` again after
 editing scripts, scenes or data**, because a running game keeps the old version.
 
 ## play
 
-`modot play "<moves>" [--for TIME] [--bot [res://path.gd]]`
+`modot play "<moves>" [--for TIME] [--bot [res://path.gd]] [--until CONDITION]`
 
 | Move | Effect |
 | --- | --- |
 | `hold right 2s` | Holds an input action |
 | `hold right+up 2s` | Holds several |
+| `hold right@0.5 2s` | Holds an action halfway, as an analog stick would. From above 0 to 1 |
 | `tap jump`, or `jump` | Presses for 3 ticks |
 | `wait 1s` | Lets time pass |
 | `hold key:w 2s`, `tap key:space` | Holds or presses a key. Names as Godot writes them: `w`, `shift`, `escape`, `enter`, `up`, `f1` |
+| `key ctrl+s`, `hold key:shift+up 1s` | A key with `shift`, `ctrl`, `alt` or `meta` (also `cmd`) held. `key x` is `tap key:x`. Letters and signs come out as on a US keyboard: `key shift+1` types `!` |
 | `hold mouse:left 1s`, `tap mouse:right` | Holds or presses a mouse button |
 | `turn 200 -50 1s` | Moves the mouse by 200 pixels right and 50 up, spread over 1s, as mouse look reads it. Without a time, in one tick |
 | `point 300 200`, `point Menu` | Moves the mouse to a pixel, or to the middle of a node |
@@ -59,6 +65,8 @@ editing scripts, scenes or data**, because a running game keeps the old version.
 | `drag 100 100 to 300 200 1s` | Holds the left button from one pixel to another |
 | `scroll down 3` | Turns the wheel, `up`, `down`, `left` or `right` |
 | `type "Hello, you"` | Types text, one letter per tick, into whatever has the keyboard |
+| `touch 300 200`, `touch Menu 1s` | A finger on a touch screen, for 3 ticks or as long as given |
+| `swipe 100 300 to 300 300 0.5s` | A finger from one pixel to another. Without a time, over 10 ticks |
 
 Pixels in moves are pixels of the picture `look` takes, so a place `look` lists can be clicked as it is, also when the game is drawn small and enlarged or has black bars. Without drawing, the game gets the window size it asks for, so places, clicks and drag and drop work the same.
 
@@ -67,13 +75,66 @@ finds `move_right`, the only action ending in `_right`, or `ui_right`; `used` th
 
 Keys and mouse buttons press the actions they are bound to, as they would for a player, and reach the
 game's own `_input` as real events. Pixels are those of `look`'s pictures. Mixing them is fine:
-`hold key:w+mouse:left 2s` walks and fires. Without drawing (`--draw off`), Godot can't capture the
+`hold key:w+mouse:left 2s` walks and fires. They come from a device of modot's own, so a person using the same
+computer can't press the game's actions. A finger also clicks with the left button, as on a phone, unless the game
+turned `input_devices/pointing/emulate_mouse_from_touch` off. Without drawing (`--draw off`), Godot can't capture the
 mouse, so `Input.mouse_mode` stays visible: if mouse look only turns while the mouse is captured,
 start with `--draw hidden`.
+
+`--until '$Player.position.x > 500'` stops as soon as the condition is true, checked before every tick and after the
+last, and `until` says whether it came true. It is written as for [eval](#eval), as one value, without `await`,
+and like eval it needs `start --allow-eval` or `MODOT_ALLOW_EVAL=1`.
+With `--until` but no moves and no `--for`, play goes on for at most 1m.
 
 Returns `ticks`, `seconds`, `over` (the run ended, which also stops `play` early), `tick_ms` (time
 per tick on this machine, without drawing) and `changed`, which maps each changed value to
 `[before, after]`.
+
+## eval
+
+`modot eval '<GDScript>' [--limit TIME]`
+
+Runs code inside the running game, and returns the value of its last line as `value`, what it `printed`, and what
+`changed` in the game's state. The game stays paused.
+
+**eval is code execution in the game, with your rights.** The code can do anything you can: read and write files anywhere you can, delete them, run programs, use the network. So the game must be started with it on: `modot start --allow-eval`, or `MODOT_ALLOW_EVAL=1`.
+Otherwise the game refuses it.
+
+```sh
+modot eval '$Player.health'
+modot eval '$Player.position = Vector2(50, 60)'
+modot eval 'for enemy in tree.get_nodes_in_group("enemies"): enemy.queue_free()'
+modot eval - < check.gd
+```
+
+The code is the body of a function. `$Player`, `$"Name with spaces"` and `%Unique` start from the scene's first
+node, as in a script on it. `game` is the node in the `modot` group, `scene` the current scene, `root` the window
+and `tree` the SceneTree. Tabs or spaces both work. A last line without a value, such as a loop or a call that
+returns nothing, gives `null`. `-` reads the code from standard input.
+
+Code may `await`. It waits in game time, at most `--limit` (default 10s), and is then stopped with an `error`.
+Code that never lets go of the game, such as `while true: pass`, can't be stopped from inside it: 5 seconds of real
+time after `--limit`, modot ends the game and says so in `error`. Start it again with `modot start --allow-eval`.
+Values that JSON can't hold come out as text: `"inf"`, `"nan"`, and `"a freed object"`.
+
+## debug
+
+`modot debug "<moves>" [--allow-eval] [--at script.gd:LINE] [--errors] [--stops N] [--watch EXPR] [--members] [--slowest [N]]`
+
+Plays a new game of its own under Godot's debugger, and leaves the running one alone. It stops at the first script
+error, or, with `--at`, only at those lines (add `--errors` to stop at errors too). `--at` takes a path from the
+project folder, `./player.gd`, `res://player.gd` or a full path, and can be repeated. Godot's debugger runs any
+code it is given, so `debug` needs `--allow-eval` or `MODOT_ALLOW_EVAL=1`, as eval does.
+
+Each of `stops` has `at`, `why`, `called_by` (the call stack) and `locals`, every local variable. `--members` adds
+the object's own variables, and `--watch "hp * 2"` works something out there; both can be repeated. `--stops 3`
+reports the first three stops. If it never stopped, `note` says so.
+
+`--slowest` doesn't stop: it plays with Godot's script profiler on, and lists the 12 (or N) script functions that
+took the most time, with `calls`, `own_ms`, `total_ms` with what they called, and `own_ms_per_tick`. Measuring slows
+the game, so compare functions with each other, and use `tick_ms` from `play` for the real speed.
+
+Takes `--bot`, `--for`, `--until`, `--seed`, `--scene` and `--arg` as `play` and `start` do. Nothing draws.
 
 ## feel
 
@@ -340,6 +401,9 @@ sessions, so they can always run alongside.
 `modot stop`
 
 Closes the game, or the one named by `--session`. It also closes itself after 15 minutes without a command.
+A game that doesn't answer, even one stuck in an endless loop, is ended by the system, and killed if need be: only
+that game's own process, never others by name, and only once it is sure the number is still that game's.
+`stopped` is false when no game was running.
 
 ## Troubleshooting
 
@@ -363,5 +427,9 @@ Closes the game, or the one named by `--session`. It also closes itself after 15
 With Godot 4.5 or newer, games run by modot don't see real controllers, so you can play something else with yours meanwhile. Real
 keyboards are unbound from the game's actions; code that reads keys directly can still see one typed
 into a `--draw window` game.
-The game listens only on localhost and needs a random token that is new each session. The token reaches the game in a
-file only you can read, which the game deletes at once, never on its command line, which anyone can list.
+The game listens only on 127.0.0.1, answers only connections from 127.0.0.1, and needs a random token that is new
+each session, compared so that the time taken tells nothing, in every message. A new connection is kept aside until it
+sends the token, so one that says nothing or the wrong thing can't cut off modot. The token reaches the game in a file only you can read,
+which the game deletes at once, never on its command line, which anyone can list. eval, debug and `play --until`
+run any code with your rights, files included, so they are off unless switched on with `start --allow-eval` or
+`MODOT_ALLOW_EVAL=1`. None of this goes into a game made by `modot build`: the harness is never part of the project, and the finished game's program has no debugger.

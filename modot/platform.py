@@ -187,6 +187,11 @@ def potato_asked():
     return os.environ.get("MODOT_POTATO", "").lower() in ("1", "true", "yes", "on")
 
 
+def eval_asked():
+    """`MODOT_ALLOW_EVAL` lets every game modot starts take eval, debug and play --until, which run any code."""
+    return os.environ.get("MODOT_ALLOW_EVAL", "").lower() in ("1", "true", "yes", "on")
+
+
 def start_display(log):
     """Starts an invisible display and returns (process, name). It closes itself after the game."""
     read_end, write_end = os.pipe()
@@ -206,15 +211,75 @@ def start_display(log):
     return process, f":{number}"
 
 
-def wait_until_gone(pid, seconds=5):
-    """Waits for a game another command started to finish closing. Windows can't ask this way."""
+def gone(pid, seconds=5):
+    """Waits up to `seconds` for a process to end. True once it has, or if there was none."""
+    if WINDOWS:
+        kernel32, handle = _open_process(pid, 0x00100000)  # SYNCHRONIZE
+        if not handle:
+            return True
+        try:
+            return kernel32.WaitForSingleObject(handle, int(seconds * 1000)) == 0
+        finally:
+            kernel32.CloseHandle(handle)
     deadline = time.monotonic() + seconds
-    while not WINDOWS and time.monotonic() < deadline:
+    while True:
+        try:
+            os.waitpid(pid, os.WNOHANG)  # a game this very process started stays listed until it is waited for
+        except ChildProcessError:
+            pass
         try:
             os.kill(pid, 0)
-        except OSError:
-            return
+        except ProcessLookupError:
+            return True
+        except PermissionError:
+            return False  # someone else's process now has that number
+        if time.monotonic() > deadline:
+            return False
         time.sleep(0.05)
+
+
+def _open_process(pid, access):
+    import ctypes
+    from ctypes import wintypes
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    kernel32.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+    kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    return kernel32, kernel32.OpenProcess(access | 0x1000, False, pid)  # and PROCESS_QUERY_LIMITED_INFORMATION
+
+
+def began(pid):
+    """When a process began, to tell it from a later one given the same number: on Windows, where its command line
+    can't be read. None elsewhere, or when there is no such process."""
+    if not WINDOWS:
+        return None
+    import ctypes
+    from ctypes import wintypes
+    kernel32, handle = _open_process(pid, 0)
+    if not handle:
+        return None
+    try:
+        times = [wintypes.FILETIME() for _ in range(4)]
+        if not kernel32.GetProcessTimes(wintypes.HANDLE(handle), *map(ctypes.byref, times)):
+            return None
+        return times[0].dwHighDateTime << 32 | times[0].dwLowDateTime
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+def command_line(pid):
+    """The command line a process was started with, or None where it can't be read (Windows)."""
+    if WINDOWS:
+        return None
+    proc = Path(f"/proc/{pid}/cmdline")
+    if proc.is_file():
+        try:
+            return proc.read_bytes().replace(b"\0", b" ").decode(errors="replace")
+        except OSError:
+            return ""
+    listed = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True)
+    return listed.stdout if listed.returncode == 0 else ""
 
 
 def game_environment():

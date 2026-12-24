@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 
 from .platform import (NO_DRAWING, RENDERERS, ModotError, detached, drawing_options, find_godot, game_environment,
-                       potato_asked, private_folder, session_folder, start_display, wait_until_gone)
+                       potato_asked, private_folder, session_folder, start_display, gone, command_line, began)
 
 HARNESS = Path(__file__).with_name("harness.gd")
 
@@ -78,6 +78,10 @@ def godot_command(project, *user_args, draw="off", renderer="auto"):
             "--script", str(HARNESS), "--", *user_args]
 
 
+class Stuck(ModotError):
+    """The game took longer to answer than it was given."""
+
+
 class Session:
     """One running game. Its details live in `folder`, so later commands can find it again."""
 
@@ -111,17 +115,20 @@ class Session:
             return None
         return info if reply else None
 
-    def start(self, seed=None, scene=None, game_args=(), draw="off", renderer="auto", potato=False):
+    def start(self, seed=None, scene=None, game_args=(), draw="off", renderer="auto", potato=False, debugger=None, options=(),
+              code=False):
         """Starts the game. When it draws: on the graphics card with the game's own renderer if there is a card,
-        otherwise, or when `potato` is asked for, the light way: OpenGL, by the processor if need be."""
+        otherwise, or when `potato` is asked for, the light way: OpenGL, by the processor if need be. With a
+        `debugger`, the game runs under Godot's own debugger, with these `options`, and talks to it through pipes.
+        Only with `code` does the game take eval, play --until and the debugger, which run any code."""
         potato = draw != "off" and (potato or potato_asked())
-        info = self._start(seed, scene, game_args, draw, "potato" if potato else renderer)
+        info = self._start(seed, scene, game_args, draw, "potato" if potato else renderer, debugger, options, code)
         if draw == "off":
             return info
         screen = self._ask_quietly({"cmd": "screen"})
         if (not potato and renderer == "auto" and draw == "hidden" and screen["software"]
                 and screen.get("renderer") != "gl_compatibility"):
-            info = self._start(seed, scene, game_args, draw, "potato")  # no card: OpenGL is far lighter there
+            info = self._start(seed, scene, game_args, draw, "potato", code=code)  # no card: OpenGL is far lighter there
             screen = self._ask_quietly({"cmd": "screen"})
         wanted = project_renderer(self.project)
         if potato or screen["software"]:
@@ -140,7 +147,7 @@ class Session:
         info = json.loads(self.info_file.read_text())
         return json.loads(self._send(info, request, timeout=60))
 
-    def _start(self, seed, scene, game_args, draw, renderer):
+    def _start(self, seed, scene, game_args, draw, renderer, debugger=None, options=(), code=False):
         self.stop()
         private_folder(self.folder)
         ready = self.folder / "ready"
@@ -158,13 +165,22 @@ class Session:
         args.extend(game_args)
         if draw != "off":
             args.append(f"--modot-draw={draw}")
+        if code:
+            args.append("--modot-allow-eval=on")
         command = godot_command(self.project, *args, draw=draw, renderer=renderer)
+        if debugger:
+            command[1:1] = ["--debug", *options]
         env, display = game_environment(), None
         if draw == "hidden":
             display, env["DISPLAY"] = start_display(self.folder / "display.log")
-        with open(self.log, "w") as log:
-            process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log,
+        if debugger:
+            process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                        stderr=subprocess.STDOUT, env=env, **detached())
+            debugger.attach(process, open(self.log, "wb"))
+        else:
+            with open(self.log, "w") as log:
+                process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log,
+                                           stderr=subprocess.STDOUT, env=env, **detached())
         deadline = time.time() + 60
         try:
             while not (ready.exists() and ready.read_text().strip()):
@@ -176,7 +192,8 @@ class Session:
                 time.sleep(0.02)
         finally:
             token_file.unlink(missing_ok=True)  # the game has read it by now, or never will
-        info = {"pid": process.pid, "port": int(ready.read_text()), "token": token, "seed": seed, "draw": draw}
+        info = {"pid": process.pid, "port": int(ready.read_text()), "token": token, "seed": seed, "draw": draw, "eval": code,
+                "began": began(process.pid)}
         private_write(self.info_file, json.dumps(info))
         self._process = process
         return info
@@ -194,6 +211,8 @@ class Session:
         offset = self.log.stat().st_size
         try:
             line = self._send(info, request, timeout)
+        except TimeoutError as error:
+            raise Stuck(f"The game didn't answer within {timeout:g} s.", errors=read_errors(self.log, offset)) from error
         except OSError as error:
             raise ModotError(f"Lost the game: {error}", errors=read_errors(self.log, offset)) from error
         if not line:
@@ -201,47 +220,72 @@ class Session:
         answer = json.loads(line)
         if info.get("potato"):
             answer["potato"] = info["potato"]
+        errors = read_errors(self.log, offset)
         if "error" in answer:
             if answer["error"] == "cannot draw":
                 answer["error"] = NO_DRAWING
-            errors = read_errors(self.log, offset)
             if errors and "errors" not in answer:
                 answer["errors"] = errors
             raise ModotError(answer.pop("error"), **answer)
-        errors = read_errors(self.log, offset)
         if errors:
             answer["errors"] = errors
+        if request["cmd"] == "eval":
+            printed = self._printed(offset)
+            if printed:
+                answer["printed"] = printed
         return answer
 
-    def stop(self):
-        info = self.info()
-        if info is None:
-            self.info_file.unlink(missing_ok=True)
-            return False
-        try:
-            self._send(info, {"cmd": "quit"}, timeout=5)
-        except OSError:
-            pass
-        for _ in range(100):
-            if not self._listening(info):
-                break
-            time.sleep(0.05)
-        else:
-            os.kill(info["pid"], getattr(signal, "SIGKILL", signal.SIGTERM))
-        if self._process and self._process.pid == info["pid"]:
-            self._process.wait(timeout=30)
-        else:
-            wait_until_gone(info["pid"])
-        self.info_file.unlink(missing_ok=True)
-        return True
+    def _printed(self, offset):
+        """What the game printed, without its errors and their details."""
+        text = "\n".join(_log_lines(self.log, offset)) + "\n"
+        text = re.sub(r"^\s*(SCRIPT ERROR|USER ERROR|USER WARNING|ERROR|WARNING|SCRIPT WARNING):.*\n"
+                      r"(?:\s+(?:at: |GDScript backtrace|\[\d+\]).*\n?)*", "", text, flags=re.M)
+        return text.strip("\n")[:4000]
 
-    @staticmethod
-    def _listening(info):
+    def stop(self):
+        """Ends the game for certain, even one stuck in an endless loop: asks it to quit, then has the system end
+        it, then kills it. Only this session's own process, by its number, never by name."""
         try:
-            socket.create_connection(("127.0.0.1", info["port"]), timeout=1).close()
-        except OSError:
+            info = json.loads(self.info_file.read_text())
+        except (FileNotFoundError, json.JSONDecodeError):
             return False
-        return True
+        pid = info["pid"]
+        mine = self._process is not None and self._process.pid == pid
+        if not mine:
+            mine = not gone(pid, 0) and self._is_game(info)
+        if mine:
+            try:
+                self._send(info, {"cmd": "quit"}, timeout=2)
+            except OSError:
+                pass  # stuck, or already gone
+            for how in (signal.SIGTERM, getattr(signal, "SIGKILL", signal.SIGTERM)):
+                if self._ended(pid, 3):
+                    break
+                try:
+                    os.kill(pid, how)
+                except OSError:
+                    pass
+            if not self._ended(pid, 10):
+                raise ModotError(f"Could not end the game, process {pid}.")
+        self.info_file.unlink(missing_ok=True)
+        return mine
+
+    def _is_game(self, info):
+        """The process number may belong to another program by now. It is this session's game if its command line
+        names this session's folder, or, on Windows, where that can't be read, if it began when the game did."""
+        line = command_line(info["pid"])
+        if line is None:
+            return info.get("began") is not None and info["began"] == began(info["pid"])
+        return f"--modot-ready={(self.folder / 'ready').as_posix()}" in line
+
+    def _ended(self, pid, seconds):
+        if self._process is not None and self._process.pid == pid:
+            try:
+                self._process.wait(timeout=seconds)  # also clears it from the list of this command's children
+            except subprocess.TimeoutExpired:
+                return False
+            return True
+        return gone(pid, seconds)
 
 
 def private_write(path, text):

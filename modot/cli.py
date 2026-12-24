@@ -14,13 +14,15 @@ from pathlib import Path
 from . import __version__, trial
 from . import filing, make
 from .doc import doc
+from .debugging import Debugger, breakpoints, slowest
 from .package import SYSTEMS, build, this_system
-from .platform import ModotError, drawing_mode, picture_folder
+from .platform import ModotError, drawing_mode, eval_asked, picture_folder
 from .ready import import_new, import_now, refuse_broken
-from .session import Session, check, find_project, read_errors
+from .session import Session, Stuck, check, find_project, read_errors
 from .tests_of_game import run_tests
 
 TICKS = 60
+TAP = 3  # ticks
 DEFAULT_BOT = "res://modot/bot.gd"
 
 
@@ -33,8 +35,10 @@ def seconds(text):
 
 BUTTONS = ("left", "right", "middle")
 WHEEL = {"up": "wheel_up", "down": "wheel_down", "left": "wheel_left", "right": "wheel_right"}
-MOVES_HELP = ("Use: hold right 2s, tap jump, wait 1s, hold key:w 1s, tap mouse:left, turn 200 -50 1s, "
-              "point 300 200, click 300 200, drag 100 100 to 300 200 1s, scroll down 3, type \"hello\"")
+MODIFIERS = ("shift", "ctrl", "control", "alt", "option", "meta", "cmd", "command", "windows", "super")
+MOVES_HELP = ("Use: hold right 2s, hold right@0.5 1s, tap jump, wait 1s, hold key:w 1s, key ctrl+s, tap mouse:left, "
+              "turn 200 -50 1s, point 300 200, click 300 200, drag 100 100 to 300 200 1s, scroll down 3, type \"hello\", "
+              "touch 300 200, swipe 100 100 to 300 100 0.5s")
 
 
 def _steps(text):
@@ -63,19 +67,44 @@ def _numbers(words, count, step):
     return values
 
 
+def _inputs(text):
+    """'right+key:ctrl+s' -> ['right', 'key:ctrl+s']: a + after a modifier key joins the next key to it."""
+    found = []
+    for part in text.split("+"):
+        if found and ":" not in part and found[-1].startswith("key:") \
+                and found[-1].rpartition("+")[2].removeprefix("key:").lower() in MODIFIERS:
+            found[-1] += "+" + part
+        else:
+            found.append(part)
+    return found
+
+
 def _press(name, tick, length):
-    """One input held from `tick` for `length` ticks: an action, key:NAME or mouse:BUTTON."""
+    """One input held from `tick` for `length` ticks: an action, maybe at a strength (right@0.5), key:NAME or
+    mouse:BUTTON."""
     kind, _, which = name.partition(":")
-    if kind == "key" and which:
+    strength = None
+    if not which and "@" in name:
+        name, _, given = name.partition("@")
+        try:
+            strength = float(given)
+        except ValueError:
+            strength = -1
+        if not 0 < strength <= 1:
+            raise ModotError(f"Can't read the strength in '{name}@{given}'. It goes above 0 up to 1, as in right@0.5.")
+    if kind == "key" and which and "@" not in which:
         held = {"key": which}
     elif kind == "mouse" and which in (*BUTTONS, *WHEEL.values()):
         held = {"button": which}
-    elif not which:
+    elif not which and name:
         held = {"action": name}
     else:
-        raise ModotError(f"Can't read the input '{name}'. Use an action name, key:w, key:space, "
+        raise ModotError(f"Can't read the input '{name}'. Use an action name, key:w, key:space, key:ctrl+s, "
                          f"or mouse:left, mouse:right, mouse:middle.")
-    return [{"tick": tick, **held, "down": True}, {"tick": tick + length, **held, "down": False}]
+    down = {"tick": tick, **held, "down": True}
+    if strength is not None:
+        down["strength"] = strength
+    return [down, {"tick": tick + length, **held, "down": False}]
 
 
 def parse_moves(text):
@@ -97,15 +126,20 @@ def parse_moves(text):
         if verb in ("turn", "point", "click", "drag", "scroll"):
             tick = _pointer_step(verb, rest, step, tick, events)
             continue
+        if verb in ("touch", "swipe"):
+            tick = _finger_step(verb, rest, step, tick, events)
+            continue
         if verb == "hold" and len(rest) == 2:
             length = max(round(seconds(rest[1]) * TICKS), 1)
         elif verb == "tap" and len(rest) == 1:
-            length = 3
+            length = TAP
+        elif verb == "key" and len(rest) == 1:
+            verb, rest, length = "tap", [f"key:{rest[0]}"], TAP
         elif len(step.split()) == 1:  # a bare action is a tap
-            rest, length = [verb], 3
+            rest, length = [verb], TAP
         else:
             raise ModotError(f"Can't read '{step}'. {MOVES_HELP}")
-        for name in rest[0].split("+"):
+        for name in _inputs(rest[0]):
             events += _press(name, tick, length)
         tick += length + (1 if verb != "hold" else 0)
     return events, tick
@@ -158,6 +192,28 @@ def _pointer_step(verb, rest, step, tick, events):
         events.extend(_press(f"mouse:{WHEEL[rest[0]]}", tick, 1))
         tick += 2
     return tick
+
+
+def _finger_step(verb, rest, step, tick, events):
+    """A finger on a touch screen, in the same pixels as `look`. Returns the tick after it."""
+    if verb == "touch":  # touch 300 200, touch Start, either with a time to keep the finger there
+        timed = len(rest) in (2, 3) and re.fullmatch(r"\d+(\.\d+)?(ms|s|m)", rest[-1])
+        length = max(round(seconds(rest[-1]) * TICKS), 1) if timed else TAP
+        place = rest[:-1] if timed else rest
+        if len(place) not in (1, 2):
+            raise ModotError(f"Can't read '{step}'. Use: touch 300 200, touch Start, or touch 300 200 1s")
+        events.append({"tick": tick, "touch": True, "down": True, "point": _place(place, step)})
+        events.append({"tick": tick + length, "touch": True, "down": False})
+        return tick + length + 1
+    if len(rest) not in (5, 6) or rest[2] != "to":
+        raise ModotError(f"Can't read '{step}'. Use: swipe 100 100 to 300 100, or swipe 100 100 to 300 100 0.5s")
+    start, end = _numbers(rest[:2], 2, step), _numbers(rest[3:5], 2, step)
+    ticks = max(round(seconds(rest[5]) * TICKS), 1) if len(rest) == 6 else 10
+    events.append({"tick": tick, "touch": True, "down": True, "point": start})
+    for i in range(ticks):
+        events.append({"tick": tick + 1 + i, "touch": True, "move": [(end[0] - start[0]) / ticks, (end[1] - start[1]) / ticks]})
+    events.append({"tick": tick + 1 + ticks, "touch": True, "down": False})
+    return tick + 2 + ticks
 
 
 def differences(before, after, path=""):
@@ -242,6 +298,68 @@ def film(session, request, fps, out):
     return result
 
 
+def play_request(args):
+    events, ticks = parse_moves(args.moves or "")
+    if args.time:
+        ticks = round(seconds(args.time) * TICKS)
+    elif args.until and not args.moves:
+        ticks = 60 * TICKS
+    if ticks < 1:
+        raise ModotError("Nothing to play. Give moves, or --bot with --for 30s.")
+    request = {"cmd": "play", "events": events, "ticks": ticks}
+    if args.bot:
+        request["bot"] = args.bot
+    if args.until:
+        request["until"] = args.until
+    if args.command == "profile":
+        request["profile"] = True
+    return request
+
+
+EVAL_ON = "code execution is on for this session"
+EVAL_GRACE = 5  # seconds of real time, beyond eval's --limit, before a game that doesn't answer is ended
+DEBUG_OFF = "debug runs any code it is given, so it needs it switched on: modot debug --allow-eval, or MODOT_ALLOW_EVAL=1"
+
+
+def debug(args, project):
+    """Plays a new game of its own under Godot's debugger, which stops at script errors or at given lines, or,
+    with --slowest, times every script function."""
+    if not (args.code or eval_asked()):
+        raise ModotError(DEBUG_OFF)
+    request = play_request(args)
+    if args.slowest:
+        if args.at:
+            raise ModotError("--slowest plays without stopping, so it can't take --at.")
+        debugger, options = Debugger(0), ["--ignore-error-breaks"]
+        request["functions"] = True
+    else:
+        debugger = Debugger(args.stops, args.watch, args.members)
+        places = breakpoints(project, args.at)
+        options = ["--breakpoints", ",".join(places), *([] if args.errors else ["--ignore-error-breaks"])] if places else []
+    with tempfile.TemporaryDirectory(prefix="modot-debug-") as folder:
+        session = Session(project, Path(folder) / "session")
+        try:
+            session.start(seed=args.seed, scene=args.scene, game_args=args.arg, debugger=debugger, options=options, code=True)
+            result = session.ask(request)
+        except ModotError as error:
+            if not debugger.stops:
+                raise
+            result = {"errors": error.extra.get("errors", [])}  # closed on purpose, after the last stop
+        finally:
+            session.stop()
+            debugger.close()
+    if args.slowest:
+        answer = {"ticks": result["ticks"], "slowest": slowest(debugger.output, result["ticks"], args.slowest)}
+        return {**answer, "errors": result["errors"]} if result.get("errors") else answer
+    answer = {"stops": debugger.stops}
+    if not debugger.stops:
+        answer["note"] = "Played to the end without stopping" + (" there." if args.at else ": no script errors.")
+        answer["ticks"] = result["ticks"]
+    if result.get("errors"):
+        answer["errors"] = result["errors"]
+    return answer
+
+
 def run(args):
     if args.command == "new":
         return make.new(args.folder, args.name)
@@ -251,10 +369,10 @@ def run(args):
     session = Session.for_project(project, args.session)
     import_now_asked = args.command == "import" and not args.words  # it imports itself, and says what failed
     starts = not import_now_asked and (
-        args.command in ("start", "check", "test", "try", "curve", "build", "edit", "project", "move", "uses", "unused", "import")
+        args.command in ("start", "check", "test", "try", "curve", "build", "edit", "project", "move", "uses", "unused", "import", "debug")
         or args.command != "stop" and session.info() is None)
     imported = import_new(project) if starts else []
-    fresh = starts and args.command in ("play", "film", "profile", "look", "feel", "do")
+    fresh = starts and args.command in ("play", "film", "profile", "look", "feel", "do", "eval")
     result = perform(args, project, session)
     if fresh:
         result["note"] = " ".join(filter(None, [
@@ -295,13 +413,17 @@ def perform(args, project, session):
         bots = [b if b.startswith("res://") else f"res://modot/{b}.gd" for b in args.bots.split(",")]
         return trial.curve(project, bots, args.seeds, round(seconds(args.time) * TICKS),
                            round(seconds(args.slice) * TICKS), args.show, args.jobs, args.arg)
+    if args.command == "debug":
+        refuse_broken(project, session.folder)
+        return debug(args, project)
     if args.command == "start":
         session.stop()  # a refused start must not leave the old version answering
         if not args.anyway:
             refuse_broken(project, session.folder)
+        code = args.code or eval_asked()
         session.start(seed=args.seed, scene=args.scene, game_args=args.arg,
-                      draw=drawing_mode(args.draw), renderer=args.renderer, potato=args.potato)
-        result = {"started": str(project), "state": session.ask({"cmd": "feel"})}
+                      draw=drawing_mode(args.draw), renderer=args.renderer, potato=args.potato, code=code)
+        result = {"started": str(project), "state": session.ask({"cmd": "feel"}), **({"eval": EVAL_ON} if code else {})}
         if session.info()["draw"] != "off":
             result["drawing"] = session.info()["screen"]
             result.update(unlike_player(session))
@@ -311,7 +433,7 @@ def perform(args, project, session):
         return {"stopped": session.stop()}
     if session.info() is None:
         refuse_broken(project, session.folder)
-        session.start(draw=drawing_mode(None))
+        session.start(draw=drawing_mode(None), code=eval_asked())
     if args.command == "look":
         beside = str(Path(args.beside).resolve()) if args.beside else ""
         return {**shorten(session.ask({"cmd": "look", "node": args.node, "marks": args.marks, "beside": beside,
@@ -319,6 +441,22 @@ def perform(args, project, session):
                 **unlike_player(session)}
     if args.command == "feel":
         return session.ask({"cmd": "feel", "node": args.node})
+    if args.command == "eval":
+        code = sys.stdin.read() if args.code == "-" else args.code
+        before = session.ask({"cmd": "feel"})
+        limit = seconds(args.limit)
+        try:
+            # Code that waits is stopped by the game after `limit` of game time. Code that never lets go of the game,
+            # such as an endless loop, can only be stopped by ending the game.
+            result = session.ask({"cmd": "eval", "code": code.strip("\n"), "ticks": round(limit * TICKS)},
+                                 timeout=limit + EVAL_GRACE)
+        except Stuck as stuck:
+            session.stop()
+            raise ModotError(f"The code still held the game after {limit + EVAL_GRACE:g} s, so the game was ended. "
+                             "Start it again with modot start --allow-eval, and give slow code longer with --limit.",
+                             **stuck.extra) from None
+        changed = differences(before, result.pop("state"))
+        return {**result, "changed": changed} if changed else result
     if args.command == "do":
         values = []
         for value in args.args:
@@ -328,16 +466,7 @@ def perform(args, project, session):
                 values.append(value)
         return session.ask({"cmd": "do", "name": args.name, "args": values})
 
-    events, ticks = parse_moves(args.moves or "")
-    if args.time:
-        ticks = round(seconds(args.time) * TICKS)
-    if ticks < 1:
-        raise ModotError("Nothing to play. Give moves, or --bot with --for 30s.")
-    request = {"cmd": "play", "events": events, "ticks": ticks}
-    if args.bot:
-        request["bot"] = args.bot
-    if args.command == "profile":
-        request["profile"] = True
+    request = play_request(args)
     before = session.ask({"cmd": "feel"})
     if args.command == "film":
         result = film(session, request, args.fps, args.out)
@@ -380,14 +509,20 @@ def build_parser():
     start.add_argument("--scene", help="res:// path of a scene other than the main one")
 
     start.add_argument("--anyway", action="store_true", help="start even when some scripts are broken")
+    start.add_argument("--allow-eval", dest="code", action="store_true",
+                       help="let this game take eval and play --until, which run any code (default: $MODOT_ALLOW_EVAL)")
 
     play = commands.add_parser("play", help="advance the game with inputs, then report what changed")
     movie = commands.add_parser("film", help="like play, but also makes a video and a sheet of stills")
     measure = commands.add_parser("profile", help="like play, but measures frames, draw calls, memory and nodes")
-    for command in (play, movie, measure):
+    stop_at = commands.add_parser("debug", help="play a new game, and stop at the first script error or at a line, "
+                                                "to see the call stack and every variable")
+    for command in (play, movie, measure, stop_at):
         command.add_argument("moves", nargs="?", help="e.g. 'hold right 2s, tap jump, wait 1s'")
         command.add_argument("--bot", nargs="?", const=DEFAULT_BOT, help=f"let a bot play (default {DEFAULT_BOT})")
         command.add_argument("--for", dest="time", help="how long to play, e.g. 30s or 2m")
+        command.add_argument("--until", help="stop as soon as this is true, e.g. '$Player.position.x > 500' "
+                                             "(without moves or --for: within 1m)")
     movie.add_argument("--fps", type=float, help="pictures per second of play (default 30, or 15 in potato mode)")
     movie.add_argument("--out", help="where to save the .mp4")
 
@@ -399,6 +534,24 @@ def build_parser():
 
     feel = commands.add_parser("feel", help="the game's state, or one node's")
     feel.add_argument("node", nargs="?", default="")
+
+    code = commands.add_parser("eval", help="run GDScript inside the running game: read, change or call anything")
+    code.add_argument("code", help="e.g. '$Player.position.x = 50'. Several lines are fine; - reads them from standard input")
+    code.add_argument("--limit", default="10s",
+                      help="how long the code may take (default 10s): code that waits is stopped after this much game "
+                           "time; code that never lets go of the game, 5 s later in real time, by ending the game")
+
+    stop_at.add_argument("--at", action="append", default=[], help="a script and line, e.g. player.gd:12. Can be repeated")
+    stop_at.add_argument("--errors", action="store_true", help="with --at: stop at script errors as well")
+    stop_at.add_argument("--stops", type=int, default=1, help="how many stops to report (default 1)")
+    stop_at.add_argument("--watch", action="append", default=[], help="an expression to work out at every stop. Can be repeated")
+    stop_at.add_argument("--members", action="store_true", help="also list the variables of the object that stopped")
+    stop_at.add_argument("--slowest", type=int, nargs="?", const=12, metavar="N",
+                         help="don't stop: list the N script functions that took the most time (default 12)")
+    stop_at.add_argument("--allow-eval", dest="code", action="store_true",
+                         help="switch the debugger on, which runs any code it is given (default: $MODOT_ALLOW_EVAL)")
+    stop_at.add_argument("--seed", type=int)
+    stop_at.add_argument("--scene", help="res:// path of a scene other than the main one")
 
     do = commands.add_parser("do", help="call one of the game's own modot_<name> actions")
     do.add_argument("name")
@@ -455,7 +608,7 @@ def build_parser():
     package.add_argument("--for", dest="systems", type=lambda s: s.split(","), help=f"any of {','.join(SYSTEMS)} (default: this one)")
     package.add_argument("--out", help="folder for the results (default: builds/ in the project)")
 
-    for command in (start, attempt, many, own):
+    for command in (start, attempt, many, own, stop_at):
         command.add_argument("--arg", action="append", default=[], help="extra game argument, e.g. --arg=--meta=2")
 
     commands.add_parser("check", help="load every script and scene and list what is broken")
@@ -464,6 +617,19 @@ def build_parser():
         command.add_argument("-p", "--project", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
         command.add_argument("--session", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
     return parser
+
+
+def finite(value):
+    """JSON has no infinity: Python would print Infinity, which other programs can't read."""
+    if isinstance(value, float) and value != value:
+        return "nan"
+    if isinstance(value, float) and value in (float("inf"), float("-inf")):
+        return "inf" if value > 0 else "-inf"
+    if isinstance(value, dict):
+        return {key: finite(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [finite(item) for item in value]
+    return value
 
 
 def main():
@@ -481,5 +647,5 @@ def main():
         result = {"error": str(error), **error.extra}
     except OSError as error:  # a locked file, a full disk, no permission
         result = {"error": f"{type(error).__name__}: {error}"}
-    print(json.dumps(result, ensure_ascii=False))
+    print(json.dumps(finite(result), ensure_ascii=False))
     sys.exit(1 if "error" in result or result.get("ok") is False else 0)

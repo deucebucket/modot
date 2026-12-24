@@ -1,13 +1,17 @@
 """Runs against real Godot and the tiny game in tests/game."""
 
 import getpass
+import io
 import json
 import os
+import re
 import shutil
+import socket
 import struct
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import zipfile
 import zlib
@@ -15,12 +19,13 @@ from pathlib import Path
 from unittest import mock
 
 from modot import filing, make, package, ready, trial
-from modot.cli import differences, film, parse_moves, shorten
+from modot.cli import differences, film, main, parse_moves, shorten
+from modot.debugging import Debugger, breakpoints
 from modot.doc import doc
-from modot.platform import ModotError, drawing_mode, find_godot, start_display
+from modot.platform import ModotError, drawing_mode, find_godot, game_environment, gone, start_display
 from modot.ready import files, import_new, import_now, refuse_broken
 from modot.platform import find_xvfb
-from modot.session import Session, check, dotnet_missing, project_renderer, read_errors
+from modot.session import Session, check, find_project, dotnet_missing, project_renderer, read_errors
 from modot.tests_of_game import run_tests
 
 # How to draw in tests: hidden, window, or off to skip them where there is no screen.
@@ -59,6 +64,32 @@ class Moves(unittest.TestCase):
         events, _ = parse_moves("drag 0 0 to 10 20 2, scroll down 2")
         self.assertEqual([e for e in events if "point" in e], [{"tick": 0, "point": [0, 0]}])
         self.assertEqual(sum(e.get("button") == "wheel_down" and e["down"] for e in events), 2)
+
+    def test_strength_key_combinations_and_fingers(self):
+        events, _ = parse_moves("hold right@0.5+key:ctrl+shift+s+mouse:left 1s, key shift+1")
+        self.assertEqual([e for e in events if e["down"]], [
+            {"tick": 0, "action": "right", "down": True, "strength": 0.5}, {"tick": 0, "key": "ctrl+shift+s", "down": True},
+            {"tick": 0, "button": "left", "down": True}, {"tick": 60, "key": "shift+1", "down": True}])
+        events, ticks = parse_moves("touch Start 1s, swipe 0 0 to 30 -15 50ms")
+        self.assertEqual(events[:2], [{"tick": 0, "touch": True, "down": True, "point": "Start"},
+                                      {"tick": 60, "touch": True, "down": False}])
+        self.assertEqual([e["move"] for e in events if "move" in e], [[10, -5]] * 3)
+        self.assertEqual((events[-1], ticks), ({"tick": 65, "touch": True, "down": False}, 66))
+        for text in ("hold right@2 1s", "hold right@half 1s", "hold key:w@0.5 1s", "touch", "swipe 1 2 3 4"):
+            with self.assertRaises(ModotError):
+                parse_moves(text)
+
+    def test_breakpoints_are_named_as_godot_names_them(self):
+        with tempfile.TemporaryDirectory() as folder:
+            project = Path(folder)
+            (project / "my scripts").mkdir()
+            (project / "my scripts/player.gd").write_text("extends Node\n\n# hello\nfunc _ready():\n\tpass\n")
+            for place in ("my scripts/player.gd:5", "./my scripts/player.gd:5", "res://my scripts/player.gd:5",
+                          str(project / "my scripts/player.gd") + ":5"):
+                self.assertEqual(breakpoints(project, [place]), ["res://my%20scripts/player.gd:5"])
+            for place in ("my scripts/player.gd:3", "my scripts/player.gd:2", "player.gd:5", "my scripts/player.gd", "../x.gd:1"):
+                with self.assertRaises(ModotError):
+                    breakpoints(project, [place])
 
     def test_the_renderer_a_game_is_made_for(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -147,9 +178,121 @@ class Playing(unittest.TestCase):
         if os.name == "posix":
             self.assertEqual(self.session.folder.stat().st_mode & 0o777, 0o700)
             self.assertEqual(self.session.info_file.stat().st_mode & 0o777, 0o600)
-        for wrong in ("0" * 32, "", None):
-            self.assertEqual(self.session._send({**info, "token": wrong}, {"cmd": "do", "name": "leave"}, timeout=10), "")
+        right = info["token"]
+        flip = lambda i: right[:i] + ("1" if right[i] == "0" else "0") + right[i + 1:]
+        for wrong in ("0" * 32, flip(0), flip(len(right) - 1), right.upper(), right[:-1], right + "0", right + "\0", "",
+                      None, 12345, [right]):
+            with self.subTest(wrong=wrong):
+                self.assertEqual(self.session._send({**info, "token": wrong}, {"cmd": "do", "name": "leave"}, timeout=10), "")
         self.assertEqual(self.session.ask({"cmd": "feel"})["x"], 0)  # nothing was done
+
+    def test_the_token_is_compared_in_constant_time(self):
+        """Timing can't be measured reliably in a test, so this reads the harness: the token is never compared with
+        == or !=, which stop at the first byte that differs, and the comparing loop always runs to the end."""
+        harness = (Path(package.__file__).with_name("harness.gd")).read_text()
+        self.assertIsNone(re.search(r"[!=]=\s*_token\b|\b_token\s*[!=]=", harness))
+        body = re.search(r"^func _is_token\(.*?\n((?:\t.*\n|\n)+)", harness, re.M)[1].rstrip("\n").split("\n")
+        loop = next(i for i, line in enumerate(body) if line.startswith("\tfor "))
+        self.assertEqual(body[loop], "\tfor i in wanted.size():")  # every byte of the right token, whatever was given
+        self.assertEqual(body[loop + 1:], ["\t\tdiffers |= wanted[i] ^ (got[i] if i < got.size() else 0)", "\treturn differs == 0"])
+        before = [line.strip() for line in body[:loop]]
+        self.assertEqual([line for line in before if re.search(r"\b(return|break|continue)\b", line)], ["return false"])
+        self.assertEqual(before[before.index("return false") - 1], "if not given is String or _token.length() < 32:")
+        self.assertIn("var differs := wanted.size() ^ got.size()", before)
+
+    def test_stop_leaves_other_programs_alone(self):
+        """The game's process number can belong to another program by the time stop comes, if the game ended
+        some other way. stop must then leave that program be."""
+        other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
+        self.addCleanup(other.wait)
+        self.addCleanup(other.kill)
+        self.session.folder.mkdir(parents=True, exist_ok=True)
+        self.session.info_file.write_text(json.dumps({"pid": other.pid, "port": 9, "token": "0" * 32, "began": 1}))
+        self.assertIs(self.session.stop(), False)
+        self.assertIsNone(other.poll())  # still running
+        self.assertFalse(self.session.info_file.exists())
+        other.kill()  # by its own number, which this test holds
+        self.assertEqual(other.wait(timeout=10), other.returncode)
+
+    def test_strangers_cant_cut_off_the_client(self):
+        """Any user of the computer can connect. Until a connection sends the right token, it is kept aside."""
+        self.session.start()
+        info = self.session.info()
+        request = (json.dumps({"cmd": "play", "events": [], "ticks": 30, "token": info["token"]}) + "\n").encode()
+        with socket.create_connection(("127.0.0.1", info["port"]), timeout=10) as client, \
+                socket.create_connection(("127.0.0.1", info["port"]), timeout=10) as silent, \
+                socket.create_connection(("127.0.0.1", info["port"]), timeout=10) as wrong:
+            client.sendall(request[:20])  # the client has begun to ask
+            time.sleep(0.3)
+            wrong.sendall(b'{"cmd": "feel", "token": "' + b"0" * len(info["token"]) + b'"}\n')
+            time.sleep(0.3)
+            client.sendall(request[20:])
+            self.assertEqual(json.loads(client.makefile(encoding="utf-8").readline())["ticks"], 30)
+            self.assertEqual(wrong.makefile(encoding="utf-8").readline(), "")
+            silent.settimeout(0.5)
+            with self.assertRaises(TimeoutError):
+                silent.recv(1)  # kept aside, not answered, not taken as the client
+        self.assertEqual(self.session.ask({"cmd": "feel"})["steps"], 30)
+
+    def send(self, data, source="127.0.0.1", to="127.0.0.1"):
+        """Sends bytes to the game as anyone could, and returns its answer, or "" when it closed the connection."""
+        with socket.socket() as link:
+            link.settimeout(10)
+            link.bind((source, 0))
+            link.connect((to, self.session.info()["port"]))
+            try:
+                link.sendall(data)
+                return link.makefile(encoding="utf-8").readline()
+            except ConnectionResetError:  # closed before it read a word
+                return ""
+
+    def test_messages_without_the_token_or_a_command(self):
+        self.session.start()
+        token = self.session.info()["token"]
+        leave = {"cmd": "do", "name": "leave"}
+        for message in (json.dumps(leave), "not json", "[1, 2]", '{"token": "' + token + '", "cmd": ', "",
+                        json.dumps({**leave, "token": token})[:-1] + ', "token": "x"}'):
+            with self.subTest(message=message):
+                self.assertEqual(self.send((message + "\n").encode()), "")
+        for message in ({"token": token}, {"token": token, "cmd": 5}, {"token": token, "cmd": None}):
+            with self.subTest(message=message):
+                self.assertIn("needs a", json.loads(self.send((json.dumps(message) + "\n").encode()))["error"])
+        # Every message needs the token, not only a connection's first.
+        with socket.create_connection(("127.0.0.1", self.session.info()["port"]), timeout=10) as link:
+            answers = link.makefile(encoding="utf-8")
+            link.sendall((json.dumps({"cmd": "feel", "token": token}) + "\n").encode())
+            self.assertIn('"x"', answers.readline())
+            link.sendall((json.dumps(leave) + "\n").encode())
+            self.assertEqual(answers.readline(), "")
+        self.assertEqual(self.session.ask({"cmd": "feel"})["x"], 0)  # nothing was done, and it still answers
+
+    def test_only_127_0_0_1_is_answered(self):
+        """A connection from another computer can't be made in a test. 127.0.0.2 is another address a connection can
+        come from, on this computer, without changing the network: the game must answer 127.0.0.1 only."""
+        self.session.start()
+        feel = (json.dumps({"cmd": "feel", "token": self.session.info()["token"]}) + "\n").encode()
+        self.assertIn('"x"', self.send(feel))  # as modot itself connects
+        try:
+            socket.socket().bind(("127.0.0.2", 0))
+        except OSError:
+            self.skipTest("this computer has no 127.0.0.2 (macOS has only 127.0.0.1 unless it is set up)")
+        self.assertEqual(self.send(feel, source="127.0.0.2"), "")
+        self.assertIn('"x"', self.send(feel))  # and whoever was connected stays connected
+
+    def test_the_game_listens_on_127_0_0_1_only(self):
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            try:
+                probe.connect(("192.0.2.1", 9))  # sends nothing: only asks which of this computer's addresses leads out
+                outside = probe.getsockname()[0]
+            except OSError:
+                outside = "127.0.0.1"
+        if outside.startswith("127.") or outside == "0.0.0.0":
+            self.skipTest("this computer has no network address other than 127.0.0.1 to connect to")
+        self.session.start()
+        feel = (json.dumps({"cmd": "feel", "token": self.session.info()["token"]}) + "\n").encode()
+        with self.assertRaises(ConnectionRefusedError):
+            self.send(feel, source=outside, to=outside)
+        self.assertIn('"x"', self.send(feel))
 
     @unittest.skipIf(sys.platform == "win32", "Windows keeps sessions in the user's own temp folder, which is private")
     def test_sessions_are_kept_where_nobody_else_can_reach_them(self):
@@ -429,6 +572,291 @@ def tiny_png(color=(255, 0, 0)):
     row = b"\0" + bytes(color) * 4
     return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 4, 4, 8, 2, 0, 0, 0))
             + chunk(b"IDAT", zlib.compress(row * 4)) + chunk(b"IEND", b""))
+
+
+CONTROLS_GAME = """extends Node2D
+## Keys, mouse, fingers, eval and the debugger, with known answers.
+
+var ticks := 0
+var hp := 10
+var clicks := []
+var saved := false
+var touches := 0
+var swiped := Vector2.ZERO
+var released := 0
+
+
+func _ready() -> void:
+	add_to_group("modot")
+	var key := InputEventKey.new()
+	key.physical_keycode = KEY_D
+	InputMap.add_action("move_right")
+	InputMap.action_add_event("move_right", key)
+	var combination := InputEventKey.new()
+	combination.keycode = KEY_S
+	combination.ctrl_pressed = true
+	InputMap.add_action("save")
+	InputMap.action_add_event("save", combination)
+	$Buy.pressed.connect(func() -> void: clicks.append("buy"))
+	if "--tease" in OS.get_cmdline_user_args():
+		printraw("debug> ")
+
+
+func _input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.pressed:
+		clicks.append(event.button_index)
+	elif event is InputEventScreenTouch and event.pressed:
+		touches += 1
+	elif event is InputEventScreenDrag:
+		swiped += event.relative
+
+
+func _physics_process(_delta: float) -> void:
+	ticks += 1
+	slow_thing()
+	$Player.position.x += 4 * Input.get_action_strength("move_right")
+	if Input.is_action_just_pressed("save"):
+		saved = true
+	if Input.is_action_just_released("ui_right") or Input.is_action_just_released("move_right"):
+		released += 1
+	if $Player.position.x > 420 and ticks % 10 == 0:
+		hurt(3)
+
+
+func slow_thing() -> int:
+	var sum := 0
+	for i in 3000:
+		sum += i
+	return sum
+
+
+func hurt(amount: int) -> void:
+	var left := hp - amount
+	if left < 0:
+		var nobody: Node = null
+		nobody.queue_free()
+	hp = left
+
+
+func modot_state() -> Dictionary:
+	return {"x": $Player.position.x, "hp": hp, "clicks": clicks, "name": $Name.text, "saved": saved,
+		"touches": touches, "swiped": [swiped.x, swiped.y], "released": released}
+"""
+
+CONTROLS_SCENE = """[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://main.gd" id="1"]
+
+[node name="Main" type="Node2D"]
+script = ExtResource("1")
+
+[node name="Player" type="Node2D" parent="."]
+position = Vector2(400, 50)
+
+[node name="Buy" type="Button" parent="."]
+offset_left = 100.0
+offset_top = 100.0
+offset_right = 200.0
+offset_bottom = 140.0
+text = "Buy it"
+
+[node name="Name" type="LineEdit" parent="."]
+unique_name_in_owner = true
+offset_left = 100.0
+offset_top = 200.0
+offset_right = 300.0
+offset_bottom = 230.0
+"""
+
+
+class Controls(unittest.TestCase):
+    """Keys, mouse, fingers, eval and the debugger, through the whole command as an agent runs it."""
+
+    @classmethod
+    def setUpClass(cls):
+        temp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(temp.cleanup)
+        cls.game = Path(temp.name) / "controls"
+        cls.game.mkdir()
+        (cls.game / "project.godot").write_text('config_version=5\n\n[application]\n\nconfig/name="controls"\n'
+                                                'run/main_scene="res://main.tscn"\n')
+        (cls.game / "main.gd").write_text(CONTROLS_GAME)
+        (cls.game / "main.tscn").write_text(CONTROLS_SCENE)
+
+    def run_modot(self, *args, code="1"):
+        printed = io.StringIO()
+        printed.reconfigure = lambda **_: None
+        with mock.patch("sys.stdout", printed), mock.patch("sys.argv", ["modot", *args, "-p", str(self.game)]), \
+                mock.patch.dict(os.environ, MODOT_DRAW="off", MODOT_SESSION="controls", MODOT_ALLOW_EVAL=code), \
+                self.assertRaises(SystemExit) as ended:
+            main()
+        return json.loads(printed.getvalue()), ended.exception.code
+
+    def start(self):
+        self.assertEqual(self.run_modot("start")[1], 0)
+        self.addCleanup(self.run_modot, "stop")
+
+    def test_code_runs_only_when_switched_on(self):
+        answer, _ = self.run_modot("start", code="")
+        self.addCleanup(self.run_modot, "stop")
+        self.assertNotIn("eval", answer)
+        for command in (["eval", "game.hp = 0"], ["play", "wait 0.1s", "--until", "game.hp == 10"],
+                        ["debug", "wait 0.1s"], ["debug", "wait 0.1s", "--slowest"]):
+            with self.subTest(command[0]):
+                answer, status = self.run_modot(*command, code="")
+                self.assertEqual(status, 1)
+                self.assertIn("switched on", answer["error"])
+        self.assertEqual(self.run_modot("feel", code="")[0]["hp"], 10)  # nothing ran
+        # The game refuses too, not only modot's own commands.
+        session = Session(self.game, Path(self.game.parent / "under-debugger"))
+        debugger = Debugger(0)
+        try:
+            with self.assertRaises(ModotError) as refused:
+                session.start(debugger=debugger)
+        finally:
+            session.stop()
+            debugger.close()
+        self.assertIn("MODOT_ALLOW_EVAL=1", json.dumps(refused.exception.extra))
+        answer, _ = self.run_modot("start", "--allow-eval", code="")
+        self.assertEqual(answer["eval"], "code execution is on for this session")
+        self.assertEqual(self.run_modot("eval", "game.hp", code="")[0]["value"], 10)
+
+    def changed(self, moves, *options):
+        answer, code = self.run_modot("play", moves, *options)
+        self.assertEqual(code, 0, answer)
+        return answer["changed"]
+
+    def value(self, code, *options):
+        answer, status = self.run_modot("eval", code, *options)
+        self.assertEqual((status, answer.get("errors")), (0, None), answer)
+        return answer["value"]
+
+    def test_keys_strength_and_combinations(self):
+        self.start()
+        self.assertEqual(self.changed("hold key:d 0.2s")["x"], [400, 448])
+        self.assertEqual(self.changed("hold right@0.5 0.2s")["x"], [448, 472])  # right finds move_right
+        self.assertEqual(self.changed("key ctrl+s")["saved"], [False, True])
+        self.assertEqual(self.changed('click Name, type "a", key shift+1, key shift+a, tap key:space')["name"], ["", "a!A "])
+
+    def test_no_play_starts_with_an_action_just_released(self):
+        self.start()
+        for _ in range(2):
+            self.assertNotIn("released", self.changed("wait 0.1s"))
+        self.assertEqual(self.changed("hold key:d 0.1s, wait 0.1s")["released"], [0, 1])  # and it does hear one
+
+    def test_fingers(self):
+        self.start()
+        changed = self.changed("touch Buy, swipe 100 300 to 300 350 0.5s")
+        self.assertEqual(changed["touches"], [0, 2])
+        self.assertEqual([round(changed[f"swiped[{i}]"][1], 3) for i in (0, 1)], [200, 50])
+        self.assertEqual(changed["clicks[1]"], [None, "buy"])  # Godot makes a mouse of the finger, as on a phone
+
+    def test_until_counts_on_the_last_tick_too(self):
+        self.start()
+        answer, _ = self.run_modot("play", "hold key:d 5s", "--until", "$Player.position.x >= 420")
+        self.assertEqual((answer["until"], answer["ticks"], answer["changed"]["x"]), (True, 5, [400, 420]))
+        answer, _ = self.run_modot("play", "wait 0.1s", "--until", "game.ticks >= 11")  # 5 ticks before, 6 now
+        self.assertEqual((answer["ticks"], answer["until"]), (6, True))
+        answer, _ = self.run_modot("play", "wait 0.1s", "--until", "game.ticks > 1000")
+        self.assertIs(answer["until"], False)
+        answer, code = self.run_modot("play", "--until", "this is not code")
+        self.assertEqual(code, 1)
+        self.assertIn("Parse Error", answer["errors"][0])
+
+    def test_eval_reads_changes_and_prints(self):
+        self.start()
+        self.assertEqual(self.run_modot("eval", "$Player.position.x = 50")[0]["changed"]["x"], [400, 50])
+        self.assertEqual(self.value("var n := 0\nfor c in scene.get_children():\n\tn += 1\nn"), 3)
+        self.assertEqual(self.run_modot("eval", 'print("hp ", game.hp)')[0]["printed"], "hp 10")
+        self.assertEqual(self.value("7 % 4"), 3)
+        self.assertEqual(self.value("$Player")["type"], "Node2D")
+        answer, code = self.run_modot("eval", "this is not code")
+        self.assertEqual(code, 1)
+        self.assertIn("Parse Error", answer["errors"][0])
+
+    def test_eval_takes_what_gdscript_takes(self):
+        self.start()
+        self.assertEqual(self.value('"costs $5, or 5%"'), "costs $5, or 5%")
+        self.assertIs(self.value("not %Name.editable"), False)
+        self.assertEqual(self.value("if %Name.editable:\n    pass\nreturn %Name.get_class()"), "LineEdit")
+        self.assertEqual(self.value("var n := 0\nfor c in scene.get_children():\n    n += 1\nn"), 3)
+        self.assertEqual(self.value("1 + 1  # two\n# and nothing more"), 2)
+        self.assertEqual(self.value("[\n    1,\n    2]"), "[1, 2]")
+        self.assertIsNone(self.value("OS.delay_msec(1)"))
+        self.assertEqual(self.value('$"Buy".text'), "Buy it")
+
+    def test_eval_answers_in_json(self):
+        """JSON has no infinity. Python would print Infinity, which other programs refuse."""
+        self.start()
+        printed = io.StringIO()
+        printed.reconfigure = lambda **_: None
+        with mock.patch("sys.stdout", printed), mock.patch.dict(os.environ, MODOT_DRAW="off", MODOT_SESSION="controls", MODOT_ALLOW_EVAL="1"), \
+                mock.patch("sys.argv", ["modot", "eval", "game.swiped = Vector2(INF, 0)\nINF", "-p", str(self.game)]), \
+                self.assertRaises(SystemExit):
+            main()
+        answer = json.loads(printed.getvalue(), parse_constant=self.fail)
+        self.assertEqual((answer["value"], answer["changed"]["swiped[0]"]), ("inf", [0, "inf"]))
+        self.assertEqual(self.value("Vector2(-INF, 1)"), ["-inf", 1])
+        self.assertEqual(self.value("NAN"), "nan")  # Godot would make it null
+
+    def test_endless_code_ends_the_game(self):
+        self.start()
+        session = Session.for_project(find_project(self.game), "controls")
+        pid = session.info()["pid"]
+        began = time.monotonic()
+        answer, status = self.run_modot("eval", "while true: pass", "--limit", "1s")
+        self.assertEqual(status, 1)
+        self.assertIn("the game was ended", answer["error"])
+        self.assertLess(time.monotonic() - began, 30)
+        self.assertTrue(gone(pid, 0))  # the process itself, not only its answers
+        self.assertFalse(session.info_file.exists())
+        self.assertEqual(self.run_modot("stop")[0], {"stopped": False})
+        self.assertEqual(self.run_modot("eval", "1 + 1")[0]["value"], 2)  # a new game takes its place
+
+    def test_eval_always_answers(self):
+        self.start()
+        session = Session.for_project(find_project(self.game), "controls")  # as modot finds it: /var is /private/var on a Mac
+        ask = lambda code, ticks=600: session.ask({"cmd": "eval", "code": code, "ticks": ticks}, timeout=60)
+        right = session.info()["token"]
+        for wrong in ("0" * 32, right[:-1] + ("1" if right[-1] == "0" else "0"), right + "0"):
+            self.assertEqual(session._send({**session.info(), "token": wrong},
+                                           {"cmd": "eval", "code": "game.hp = 0", "ticks": 60}, timeout=10), "")
+        self.assertEqual(ask("game.hp")["value"], 10)  # refused before it ran
+        self.assertEqual(ask("var gone = Node.new()\ngone.free()\ngone")["value"], "a freed object")
+        with self.assertRaisesRegex(ModotError, "still waited after 60 ticks"):
+            ask("await tree.create_timer(3600).timeout", 60)
+        self.assertEqual(ask("await tree.create_timer(0.5).timeout\n7")["value"], 7)
+        # While code waits, the game doesn't spin as fast as it can: frames come at most every 2 ms.
+        frames = ask("var start = Time.get_ticks_msec()\nvar frames = 0\n"
+                     "while Time.get_ticks_msec() - start < 300:\n\tawait tree.process_frame\n\tframes += 1\nframes", 10 ** 6)["value"]
+        self.assertLess(frames, 200)
+        self.assertEqual(session.ask({"cmd": "feel"})["hp"], 10)
+
+    def test_debug_stops_at_errors_and_lines(self):
+        stop = self.run_modot("debug", "hold key:d 2s")[0]["stops"][0]
+        self.assertIn("null", stop["why"])
+        self.assertEqual((stop["locals"]["amount"], stop["locals"]["left"]), ("3", "-2"))
+        self.assertIn("_physics_process", stop["called_by"][1])
+        line = 1 + CONTROLS_GAME.split("\n").index("\thp = left")
+        stops = self.run_modot("debug", "hold key:d 2s", "--at", f"./main.gd:{line}", "--stops", "2", "--watch", "left * 2",
+                               "--members")[0]["stops"]
+        self.assertEqual([s["watch"]["left * 2"] for s in stops], ["14", "8"])
+        self.assertEqual([s["members"]["hp"] for s in stops], ["10", "7"])
+
+    def test_debug_names_the_slowest_functions(self):
+        answer = self.run_modot("debug", "wait 0.5s", "--slowest", "3")[0]
+        self.assertRegex(answer["slowest"][0]["function"], r"^res://main.gd:\d+ slow_thing$")
+        self.assertEqual((answer["slowest"][0]["calls"], answer["ticks"]), (30, 30))
+        self.assertLessEqual(len(answer["slowest"]), 3)
+        self.assertFalse(any("modot/" in f["function"] for f in answer["slowest"]))
+
+    def test_debug_is_not_fooled_by_what_the_game_prints(self):
+        answer, code = self.run_modot("debug", "wait 0.5s", "--arg=--tease")
+        self.assertEqual((code, answer["stops"], answer["ticks"]), (0, [], 30))
+        self.assertIn("without stopping", answer["note"])
+        stop = self.run_modot("debug", "hold key:d 2s", "--arg=--tease")[0]["stops"][0]
+        self.assertIn("null", stop["why"])
+        self.assertEqual(stop["locals"]["amount"], "3")
 
 
 def read_png(path):
@@ -963,6 +1391,68 @@ class Building(unittest.TestCase):
         self.assertNotIn(b"secret.gd", contents)
         self.assertNotIn(b"modot/bot.gd", contents)
 
+    def test_the_finished_game_has_no_harness_or_eval(self):
+        session = Session(self.game, self.temp / "session")  # played with eval first, as a game being made is
+        try:
+            session.start(code=True)
+            self.assertEqual(session.ask({"cmd": "eval", "code": "1 + 1", "ticks": 60})["value"], 2)
+        finally:
+            session.stop()
+        package.make_pack(self.game, self.temp / "game.pck")
+        contents = (self.temp / "game.pck").read_bytes()
+        self.assertIn(b"main.gd", contents)
+        for name in (b"harness", b"eye.gd", b"allow-eval", b"modot-token"):
+            self.assertFalse(name in contents, name)
+
+    def test_the_finished_game_ignores_the_harness(self):
+        """Run as modot runs a game: the program that plays the finished game doesn't take a script from outside its
+        pack, so nobody can drive it with modot's harness. Godot's own export templates and modot's are tried, where
+        they are here; the stand-in template, a whole Godot, would take it."""
+        package.make_pack(self.game, self.temp / "game.pck")
+        programs = {}
+        if os.environ.get("MODOT_TEST_TEMPLATE"):
+            programs["modot's template"] = self.real_template_program()
+        version = subprocess.run([find_godot(), "--version"], capture_output=True, text=True).stdout.strip()
+        stock = {"linux": Path.home() / ".local/share/godot/export_templates", "win32": Path(os.environ.get("APPDATA", "")) / "Godot/export_templates"}
+        folder = stock.get(sys.platform, Path("/nowhere")) / ".".join(version.split(".")[:4]).replace(".official", "")
+        for kind in ("release", "debug"):
+            name = f"windows_{kind}_x86_64.exe" if sys.platform == "win32" else f"linux_{kind}.x86_64"
+            if (folder / name).is_file():
+                programs[f"Godot's {kind} template"] = folder / name
+        if not programs:
+            self.skipTest("no export template here: Godot's own aren't installed, and MODOT_TEST_TEMPLATE isn't set")
+        harness = Path(package.__file__).with_name("harness.gd")
+        for kind, template in programs.items():
+            with self.subTest(kind):
+                place = self.temp / kind.replace("'", "").replace(" ", "-")
+                place.mkdir()
+                program = place / ("game.exe" if sys.platform == "win32" else "game")
+                shutil.copy(template, program)
+                program.chmod(0o755)
+                shutil.copy(self.temp / "game.pck", place / "game.pck")
+                (place / "token").write_text("0" * 32)
+                subprocess.run([str(program), "--headless", "--fixed-fps", "60", "--quit-after", "60", "--script", str(harness),
+                                "--", f"--modot-ready={(place / 'ready').as_posix()}", f"--modot-token-file={(place / 'token').as_posix()}",
+                                "--modot-allow-eval=on"], cwd=place, capture_output=True, timeout=60, env=game_environment())
+                self.assertFalse((place / "ready").exists())  # it never listened
+                self.assertTrue((place / "token").exists())  # nor read its token
+
+    def real_template_program(self):
+        with zipfile.ZipFile(os.environ["MODOT_TEST_TEMPLATE"]) as archive:
+            name = next(n for n in archive.namelist() if Path(n).stem == "game")
+            archive.extract(name, self.temp / "template")
+        return self.temp / "template" / name
+
+    @unittest.skipUnless(os.environ.get("MODOT_TEST_TEMPLATE"), "the stand-in template is a whole Godot, debugger and all")
+    def test_the_finished_game_has_no_debugger(self):
+        main = self.game / "main.gd"
+        main.write_text(main.read_text().replace("func _ready() -> void:", "func _ready() -> void:\n	breakpoint", 1))
+        built = package.build(self.game, [package.this_system()], self.temp / "out")["built"][package.this_system()]
+        done = subprocess.run([built["program"], "--headless", "--debug", "--quit-after", "30"], input="c\n" * 20,
+                              capture_output=True, text=True, timeout=60, env=game_environment())
+        self.assertNotIn("Debugger Break", done.stdout + done.stderr)
+        self.assertNotIn("debug>", done.stdout + done.stderr)
+
     def test_a_game_that_breaks_is_not_called_good(self):
         main = self.game / "main.gd"
         main.write_text(main.read_text().replace("func _ready() -> void:", "func _ready() -> void:\n	get_node(\"Nope\").free()", 1))
@@ -1089,6 +1579,17 @@ class Pictures(unittest.TestCase):
         self.assertEqual(pixel(x + 2, y + 2), (255, 0, 0))
         for outside in ((x - 3, y + h // 2), (x + w + 3, y + h // 2), (x + w // 2, y - 3)):
             self.assertNotEqual(pixel(*outside), (255, 0, 0))
+
+    def test_the_mouse_moves_only_as_told(self):
+        """Moving the pointer of the display itself would add movements of the system's own, at times nobody chose."""
+        self.session.start(draw=DRAW)
+        turned = lambda: self.session.ask({"cmd": "feel", "node": "Main"})["turned"]
+        for moves, moved in (("point 100 100, point 300 250, turn 10 -5, wait 100ms", [310, 245]),
+                             ("point 300 250, turn 10 -5, wait 100ms", [0, 0])):
+            events, ticks = parse_moves(moves)
+            before = turned()
+            self.session.ask({"cmd": "play", "events": events, "ticks": ticks})
+            self.assertEqual([round(a - b, 3) for a, b in zip(turned(), before)], moved)
 
     def test_zoom_and_off_screen(self):
         self.session.start(draw=DRAW)

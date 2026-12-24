@@ -5,18 +5,32 @@ What is planned is in the [milestones](https://github.com/deucebucket/modot/mile
 
 ## Unreleased
 
+## 0.5.0
+
+- **3D in standalone modot:** a second trimmed Godot with 3D drawn by OpenGL (glTF, CSG, GridMap, Godot Physics
+  3D, Jolt, 3D navigation) comes in the download and is picked by itself when a project uses 3D. The importer
+  takes glTF and FBX, and `modot build` packages 3D games with a template that has 3D.
+- **`look` in 3D:** `seen` gives real boxes around 3D things, and `--from x,y,z` with `--at` puts the camera
+  elsewhere for one picture.
 - **`modot new`** makes a project that already runs.
 - **`modot edit`** makes and changes scenes and resources with Godot's own checks. All steps are saved, or none,
   and it refuses to save anything Godot would drop.
   Steps for sprite sheets, tile sets and painting tile maps.
 - **`modot project`** changes settings, input actions, autoloads and audio buses.
 - **`modot move`**, **`uses`**, **`unused`** and **`import`** do what the editor's FileSystem and Import docks do.
+- `modot import` without files imports now and names the files that failed; with files it shows or changes
+  their import settings. It counts only what really imported, and says when Blender is needed and not set.
 - **`modot doc`** looks up or searches Godot 4.8's whole class reference, without a network.
 - A game without a main scene says so at once.
 - **`modot eval`** runs GDScript inside the running game and returns the last line's value, what it printed and what
   changed. `play --until '<condition>'` stops as soon as something is true.
 - **`modot debug`** plays a new game under Godot's debugger and stops at the first script error, or at a line, with
   the call stack and every variable. `debug --slowest` lists the script functions that take the time.
+- **`modot profile`** plays like `play` and measures frame times, draw calls, memory and node counts.
+- **`modot log`** shows the last lines the game printed, also after it ended.
+- `look --quiet` and `film --quiet` answer with only the files made and the warnings.
+- `do`, `feel` and `over` use the running scene's root when no node is in the `modot` group, so a scene started
+  by name works without setup.
 - `play` takes key combinations (`key ctrl+s`), actions held part way (`hold right@0.5 1s`), and a finger
   (`touch`, `swipe`).
 - The game's keys and mouse buttons are bound once to a device of modot's own, so no `play` starts with an action
@@ -30,6 +44,9 @@ What is planned is in the [milestones](https://github.com/deucebucket/modot/mile
   without a command with an error instead of leaving it waiting. A new connection can't cut off the one talking
   to the game until it has sent the right token.
 - `stop` leaves a program alone that has taken over a closed game's process number.
+- `play` with a bot that doesn't load answers at once with the reason, instead of waiting.
+- Wrong words on the command line get one JSON answer with the usage, and a hint for `--arg=-x`.
+- `check` and the file commands leave alone folders that are projects of their own.
 
 ## 0.4.0
 

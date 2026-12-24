@@ -14,6 +14,7 @@ from pathlib import Path
 from .platform import (NO_DRAWING, ModotError, detached, drawing_options, find_godot, game_environment,
                        session_folder, start_display, wait_until_gone)
 
+PIPES = {"stdin": subprocess.PIPE, "stdout": subprocess.PIPE, "stderr": subprocess.STDOUT}
 HARNESS = Path(__file__).with_name("harness.gd")
 
 
@@ -89,7 +90,7 @@ class Session:
             return None
         return info if reply else None
 
-    def start(self, seed=None, scene=None, game_args=(), draw="off", renderer="auto"):
+    def start(self, seed=None, scene=None, game_args=(), draw="off", renderer="auto", debugger=None, options=()):
         self.stop()
         self.folder.mkdir(parents=True, exist_ok=True, mode=0o700)
         os.chmod(self.folder, 0o700)
@@ -105,12 +106,18 @@ class Session:
         if draw != "off":
             args.append(f"--modot-draw={draw}")
         command = godot_command(self.project, *args, draw=draw, renderer=renderer)
+        if debugger:
+            command[1:1] = ["--debug", *options]
         env, display = game_environment(), None
         if draw == "hidden":
             display, env["DISPLAY"] = start_display(self.folder / "display.log")
-        with open(self.log, "w") as log:
-            process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log,
-                                       stderr=subprocess.STDOUT, env=env, **detached())
+        if debugger:
+            process = subprocess.Popen(command, **PIPES, env=env, **detached())
+            debugger.attach(process, open(self.log, "wb"))
+        else:
+            with open(self.log, "w") as log:
+                process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log,
+                                           stderr=subprocess.STDOUT, env=env, **detached())
         deadline = time.time() + 60
         while not (ready.exists() and ready.read_text().strip()):
             if process.poll() is not None or time.time() > deadline:
@@ -146,11 +153,24 @@ class Session:
         if "error" in answer:
             if answer["error"] == "cannot draw":
                 answer["error"] = NO_DRAWING
-            raise ModotError(answer.pop("error"), **answer)
+            errors = read_errors(self.log, offset)
+            raise ModotError(answer.pop("error"), **answer, **({"errors": errors} if errors else {}))
         errors = read_errors(self.log, offset)
         if errors:
             answer["errors"] = errors
+        if request["cmd"] == "eval":
+            printed = self._printed(offset)
+            if printed:
+                answer["printed"] = printed
         return answer
+
+    def _printed(self, offset):
+        """What the game printed, without errors and their details."""
+        with open(self.log, encoding="utf-8", errors="replace") as log:
+            log.seek(offset)
+            text = re.sub(r"\x1b\[[0-9;]*m", "", log.read())
+        text = re.sub(r"^\s*(SCRIPT ERROR|USER ERROR|USER WARNING|ERROR|WARNING|SCRIPT WARNING):.*\n(?:\s+(?:at: |GDScript backtrace|\[\d+\]).*\n?)*", "", text, flags=re.M)
+        return text.strip("\n")[:4000]
 
     def stop(self):
         info = self.info()

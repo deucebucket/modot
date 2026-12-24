@@ -746,40 +746,13 @@ func _project_unaction(step: Dictionary) -> void:
 	ProjectSettings.set_setting("input/" + step["name"], null)
 
 
-## "key:Space", "key:Ctrl+S", "mouse:left", "pad:a", "stick:left_x-"
 func _input_event(text: String) -> InputEvent:
-	var kind := text.get_slice(":", 0)
-	var what := text.get_slice(":", 1)
-	var mouse := {"left": 1, "right": 2, "middle": 3, "wheel_up": 4, "wheel_down": 5}
-	var pad := {"a": 0, "b": 1, "x": 2, "y": 3, "back": 4, "guide": 5, "start": 6, "left_stick": 7, "right_stick": 8,
-		"left_shoulder": 9, "right_shoulder": 10, "up": 11, "down": 12, "left": 13, "right": 14}
-	var stick := {"left_x": 0, "left_y": 1, "right_x": 2, "right_y": 3, "left_trigger": 4, "right_trigger": 5}
-	var event: InputEvent
-	if kind == "key":
-		var code := OS.find_keycode_from_string(what)
-		if code == KEY_NONE:
-			_fail("There is no key '%s'. Examples: Space, A, Up, Escape, Ctrl+S." % what)
-			return null
-		event = InputEventKey.new()
-		event.physical_keycode = code & KEY_CODE_MASK
-		event.ctrl_pressed = code & KEY_MASK_CTRL != 0
-		event.shift_pressed = code & KEY_MASK_SHIFT != 0
-		event.alt_pressed = code & KEY_MASK_ALT != 0
-	elif kind == "mouse" and mouse.has(what):
-		event = InputEventMouseButton.new()
-		event.button_index = mouse[what]
-	elif kind == "pad" and pad.has(what):
-		event = InputEventJoypadButton.new()
-		event.button_index = pad[what]
-	elif kind == "stick" and stick.has(what.trim_suffix("-").trim_suffix("+")):
-		event = InputEventJoypadMotion.new()
-		event.axis = stick[what.trim_suffix("-").trim_suffix("+")]
-		event.axis_value = -1.0 if what.ends_with("-") else 1.0
-	else:
-		_fail("Can't read the input '%s'." % text, {"kinds": ["key:Space", "mouse:" + "|".join(mouse.keys()),
-			"pad:" + "|".join(pad.keys()), "stick:" + "|".join(stick.keys()) + " then + or -"]})
+	var reader: RefCounted = load(get_script().resource_path.get_base_dir().path_join("inputs.gd")).new()
+	var event: InputEvent = reader.read(text)
+	if event == null:
+		_fail(reader.problem, {"kinds": reader.kinds()})
 		return null
-	event.device = -1
+	event.device = -1  # from any keyboard or controller
 	return event
 
 

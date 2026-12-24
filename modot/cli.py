@@ -13,44 +13,15 @@ from pathlib import Path
 
 from . import __version__, trial
 from . import filing, make
+from .debugging import Debugger, breakpoints, slowest
+from .moves import TICKS, parse_moves, seconds
 from .package import SYSTEMS, build, this_system
 from .platform import ModotError, drawing_mode, picture_folder
 from .ready import import_new, refuse_broken
 from .session import Session, check, find_project, read_errors
 from .tests_of_game import run_tests
 
-TICKS = 60
 DEFAULT_BOT = "res://modot/bot.gd"
-
-
-def seconds(text):
-    match = re.fullmatch(r"(\d+(?:\.\d+)?)(ms|s|m)?", text.strip())
-    if not match:
-        raise ModotError(f"Can't read the time '{text}'. Use 500ms, 2s or 3m.")
-    return float(match[1]) * {"ms": 0.001, "s": 1, "m": 60, None: 1}[match[2]]
-
-
-def parse_moves(text):
-    """'hold right+up 2s, tap jump, wait 1s' -> (input events, total ticks)."""
-    events, tick = [], 0
-    for step in filter(None, (s.strip() for s in text.split(","))):
-        verb, *rest = step.split()
-        if verb == "wait" and len(rest) == 1:
-            tick += round(seconds(rest[0]) * TICKS)
-            continue
-        if verb == "hold" and len(rest) == 2:
-            length = max(round(seconds(rest[1]) * TICKS), 1)
-        elif verb == "tap" and len(rest) == 1:
-            length = 3
-        elif len(step.split()) == 1:  # a bare action is a tap
-            rest, length = [verb], 3
-        else:
-            raise ModotError(f"Can't read '{step}'. Use: hold right 2s, tap jump, wait 1s")
-        for action in rest[0].split("+"):
-            events.append({"tick": tick, "action": action, "down": True})
-            events.append({"tick": tick + length, "action": action, "down": False})
-        tick += length + (1 if verb != "hold" else 0)
-    return events, tick
 
 
 def differences(before, after, path=""):
@@ -125,15 +96,68 @@ def film(session, request, fps, out):
     return result
 
 
+def play_request(args):
+    events, ticks = parse_moves(args.moves or "")
+    if args.time:
+        ticks = round(seconds(args.time) * TICKS)
+    elif args.until and not args.moves:
+        ticks = 60 * TICKS
+    if ticks < 1:
+        raise ModotError("Nothing to play. Give moves, or --bot with --for 30s.")
+    request = {"cmd": "play", "events": events, "ticks": ticks}
+    if args.bot:
+        request["bot"] = args.bot
+    if args.until:
+        request["until"] = args.until
+    return request
+
+
+def investigate(args, project):
+    """Plays a new game of its own under Godot's debugger, to see why something happens or what is slow."""
+    request = play_request(args)
+    with tempfile.TemporaryDirectory(prefix="modot-debug-") as folder:
+        session = Session(project, Path(folder) / "session")
+        if args.command == "profile":
+            debugger = Debugger(0, [], False)
+            options = ["--ignore-error-breaks"]
+            request["profile"] = True
+        else:
+            debugger = Debugger(args.stops, args.watch, args.members)
+            places = breakpoints(project, args.at)
+            options = ["--breakpoints", ",".join(places), *([] if args.errors else ["--ignore-error-breaks"])] if places else []
+        try:
+            session.start(seed=args.seed, scene=args.scene, game_args=args.arg, debugger=debugger, options=options,
+                          draw=drawing_mode("off" if args.command == "debug" else args.draw))
+            result = session.ask(request)
+        except ModotError as error:
+            if not debugger.stops:
+                raise
+            result = {"errors": error.extra.get("errors", [])}  # closed on purpose, after the last stop
+        finally:
+            session.stop()
+            debugger.close()
+        if args.command == "profile":
+            return {"ticks": result["ticks"], "seconds": result["seconds"], "tick_ms": result["tick_ms"],
+                    "slowest": slowest(debugger.output, result["ticks"], args.top), "before_and_after": result["numbers"],
+                    **{k: result[k] for k in ("errors", "over") if result.get(k)}}
+        answer = {"stops": debugger.stops}
+        if not debugger.stops:
+            answer["note"] = "Played to the end without stopping" + (" there." if args.at else ": no script errors.")
+            answer["ticks"] = result["ticks"]
+        if result.get("errors"):
+            answer["errors"] = result["errors"]
+        return answer
+
+
 def run(args):
     if args.command == "new":
         return make.new(args.folder, args.name)
     project = find_project(args.project)
     session = Session.for_project(project, args.session)
-    starts = args.command in ("start", "check", "test", "try", "curve", "build", "edit", "project", "move", "uses", "unused", "import") \
+    starts = args.command in ("start", "check", "test", "try", "curve", "build", "edit", "project", "move", "uses", "unused", "import", "debug", "profile") \
         or args.command != "stop" and session.info() is None
     imported = import_new(project) if starts else []
-    fresh = starts and args.command in ("play", "film", "look", "feel", "do")
+    fresh = starts and args.command in ("play", "film", "look", "feel", "do", "eval")
     result = perform(args, project, session)
     if fresh:
         result["note"] = " ".join(filter(None, [
@@ -172,6 +196,8 @@ def perform(args, project, session):
         bots = [b if b.startswith("res://") else f"res://modot/{b}.gd" for b in args.bots.split(",")]
         return trial.curve(project, bots, args.seeds, round(seconds(args.time) * TICKS),
                            round(seconds(args.slice) * TICKS), args.show, args.jobs, args.arg)
+    if args.command in ("debug", "profile"):
+        return investigate(args, project)
     if args.command == "start":
         session.stop()  # a refused start must not leave the old version answering
         if not args.anyway:
@@ -191,6 +217,12 @@ def perform(args, project, session):
                                     "path": str(picture_path(session, "look", ".png", args.out))}))
     if args.command == "feel":
         return session.ask({"cmd": "feel", "node": args.node})
+    if args.command == "eval":
+        code = sys.stdin.read() if args.code == "-" else args.code
+        before = session.ask({"cmd": "feel"})
+        result = session.ask({"cmd": "eval", "code": code.strip("\n")})
+        changed = differences(before, result.pop("state"))
+        return {**result, "changed": changed} if changed else result
     if args.command == "do":
         values = []
         for value in args.args:
@@ -200,19 +232,13 @@ def perform(args, project, session):
                 values.append(value)
         return session.ask({"cmd": "do", "name": args.name, "args": values})
 
-    events, ticks = parse_moves(args.moves or "")
-    if args.time:
-        ticks = round(seconds(args.time) * TICKS)
-    if ticks < 1:
-        raise ModotError("Nothing to play. Give moves, or --bot with --for 30s.")
-    request = {"cmd": "play", "events": events, "ticks": ticks}
-    if args.bot:
-        request["bot"] = args.bot
+    request = play_request(args)
     before = session.ask({"cmd": "feel"})
     if args.command == "film":
         result = film(session, request, args.fps, args.out)
     else:
         result = session.ask(request)
+    result.pop("numbers")
     after = result.pop("state")
     result["changed"] = differences(before, after)
     if "tree" in after and "scene" in after:
@@ -240,10 +266,13 @@ def build_parser():
 
     play = commands.add_parser("play", help="advance the game with inputs, then report what changed")
     movie = commands.add_parser("film", help="like play, but also makes a video and a sheet of stills")
-    for command in (play, movie):
+    debug = commands.add_parser("debug", help="play a new game and stop at a line, or at the first script error, to see every variable")
+    slow = commands.add_parser("profile", help="play a new game and list which functions take the time")
+    for command in (play, movie, debug, slow):
         command.add_argument("moves", nargs="?", help="e.g. 'hold right 2s, tap jump, wait 1s'")
         command.add_argument("--bot", nargs="?", const=DEFAULT_BOT, help=f"let a bot play (default {DEFAULT_BOT})")
         command.add_argument("--for", dest="time", help="how long to play, e.g. 30s or 2m")
+        command.add_argument("--until", help="stop as soon as this is true, e.g. '$Player.position.x > 500' (default: within 1m)")
     movie.add_argument("--fps", type=float, default=15, help="pictures per second of play (default 15)")
     movie.add_argument("--out", help="where to save the .mp4")
 
@@ -254,6 +283,20 @@ def build_parser():
 
     feel = commands.add_parser("feel", help="the game's state, or one node's")
     feel.add_argument("node", nargs="?", default="")
+
+    debug.add_argument("--at", action="append", default=[], help="a script and line, e.g. player.gd:12. Can be repeated")
+    debug.add_argument("--errors", action="store_true", help="with --at: stop at script errors as well")
+    debug.add_argument("--stops", type=int, default=1, help="how many stops to report (default 1)")
+    debug.add_argument("--watch", action="append", default=[], help="an expression to work out at every stop")
+    debug.add_argument("--members", action="store_true", help="also list the object's own variables")
+    slow.add_argument("--top", type=int, default=12, help="how many functions to list (default 12)")
+    slow.add_argument("--draw", choices=["hidden", "window", "off"], default="off", help="draw as well, to count draw calls")
+    for command in (debug, slow):
+        command.add_argument("--seed", type=int)
+        command.add_argument("--scene", help="res:// path of a scene other than the main one")
+
+    code = commands.add_parser("eval", help="run GDScript inside the running game: read, change or call anything")
+    code.add_argument("code", help="e.g. '$Player.position.x = 50'. Several lines are fine. - reads them from standard input")
 
     do = commands.add_parser("do", help="call one of the game's own modot_<name> actions")
     do.add_argument("name")
@@ -304,7 +347,7 @@ def build_parser():
     package.add_argument("--for", dest="systems", type=lambda s: s.split(","), help=f"any of {','.join(SYSTEMS)} (default: this one)")
     package.add_argument("--out", help="folder for the results (default: builds/ in the project)")
 
-    for command in (start, attempt, many, own):
+    for command in (start, attempt, many, own, debug, slow):
         command.add_argument("--arg", action="append", default=[], help="extra game argument, e.g. --arg=--meta=2")
 
     commands.add_parser("check", help="load every script and scene and list what is broken")

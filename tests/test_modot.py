@@ -1,5 +1,6 @@
 """Runs against real Godot and the tiny game in tests/game."""
 
+import io
 import json
 import os
 import shutil
@@ -14,7 +15,8 @@ from pathlib import Path
 from unittest import mock
 
 from modot import filing, make, package, trial
-from modot.cli import differences, film, parse_moves, shorten
+from modot.cli import differences, film, main, shorten
+from modot.moves import parse_moves
 from modot.platform import ModotError, drawing_mode, find_godot, start_display
 from modot.ready import import_new, refuse_broken
 from modot.session import Session, check
@@ -217,6 +219,52 @@ class Playing(unittest.TestCase):
         self.assertEqual(report["bots"]["bot"]["still_playing"], [2, 2, 2, 2, 0])  # both end in the last slice
 
 
+CONTROLS_GAME = """extends Node2D
+var clicks := []
+var saved := false
+var hp := 10
+
+
+func _ready() -> void:
+	add_to_group("modot")
+	$Buy.pressed.connect(func() -> void: clicks.append("buy"))
+
+
+func _input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.pressed:
+		clicks.append([event.button_index, int(event.position.x), event.double_click])
+	if event is InputEventKey and event.pressed and event.keycode == KEY_S and event.ctrl_pressed:
+		saved = true
+	if event is InputEventScreenTouch and event.pressed:
+		clicks.append("touch")
+
+
+func _physics_process(_delta: float) -> void:
+	slow_thing()
+	if $Player.position.x > 420:
+		hurt(3)
+
+
+func slow_thing() -> int:
+	var sum := 0
+	for i in 3000:
+		sum += i
+	return sum
+
+
+func hurt(amount: int) -> void:
+	var left := hp - amount
+	if left < 0:
+		var nobody: Node = null
+		nobody.queue_free()
+	hp = left
+
+
+func modot_state() -> Dictionary:
+	return {"x": $Player.position.x, "clicks": clicks, "name": $Name.text, "saved": saved, "slider": $Slider.value}
+"""
+
+
 def tiny_png(color=(255, 0, 0)):
     chunk = lambda kind, body: struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
     row = b"\0" + bytes(color) * 4
@@ -358,6 +406,98 @@ class Making(unittest.TestCase):
         with self.assertRaises(ModotError) as caught:
             filing.imports(self.game, ["art/ball.png", "nope=1"])
         self.assertIn("mipmaps/generate", caught.exception.extra["settings"])
+
+
+class Controls(unittest.TestCase):
+    """Mouse, keys, text and touch, and looking inside the running game."""
+
+    @classmethod
+    def setUpClass(cls):
+        temp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(temp.cleanup)
+        cls.game = Path(temp.name) / "game"
+        make.new(cls.game, "Controls")
+        (cls.game / "main.gd").write_text(CONTROLS_GAME)
+        make.edit(cls.game, "main.tscn", [
+            "add Button Buy", "set Buy.text = Buy it", "set Buy.position = Vector2(100, 100)",
+            "add LineEdit Name", "set Name.position = Vector2(100, 200)", "set Name.size = Vector2(200, 30)",
+            "add HSlider Slider", "set Slider.position = Vector2(100, 300)", "set Slider.size = Vector2(200, 20)"], False)
+
+    def run_modot(self, *args):
+        """The whole command, as an agent would run it."""
+        printed = io.StringIO()
+        printed.reconfigure = lambda **_: None
+        with mock.patch("sys.stdout", printed), mock.patch("sys.argv", ["modot", *args, "-p", str(self.game)]), \
+                self.assertRaises(SystemExit) as ended:
+            main()
+        return json.loads(printed.getvalue()), ended.exception.code
+
+    def start(self):
+        self.run_modot("start")
+        self.addCleanup(self.run_modot, "stop")
+
+    def changed(self, moves):
+        return self.run_modot("play", moves)[0]["changed"]
+
+    def test_mouse_keys_text_and_touch(self):
+        self.start()
+        clicks = lambda moves: [new for key, (_, new) in self.changed(moves).items() if key.startswith("clicks")]
+        self.assertEqual(clicks('click Buy, click "Buy it"')[1::2], ["buy", "buy"])
+        self.assertEqual(clicks("click right 500 400, double 600 400"), [[2, 500, False], [1, 600, False], [1, 600, True]])
+        self.assertIn("touch", clicks("touch 700 400"))
+        self.assertEqual(self.changed('click Name, type "Al, Bo!", key Backspace')["name"], ["", "Al, Bo"])
+        self.assertEqual(self.changed("key Ctrl+S")["saved"], [False, True])
+        self.assertGreater(self.changed("drag 105 310 to 250 310 0.3s")["slider"][1], 50)
+        self.assertEqual(clicks("scroll down 2 on Slider"), [[5, 200, False]] * 2)
+
+    def test_keys_and_sticks_press_what_the_game_bound_to_them(self):
+        self.start()
+        moved = lambda moves: round((lambda x: x[1] - x[0])(self.changed(moves).get("x", [0, 0])))
+        self.assertEqual(moved("hold key:D 0.2s"), 40)
+        self.assertEqual(moved("hold stick:left_x- 0.1s"), -20)
+        self.assertEqual(moved("hold pad:right 0.2s"), 40)
+        self.assertEqual(moved("hold right@0.5 0.2s"), 15)  # half a stick, less the deadzone
+        self.assertEqual(moved("hold right+key:Up 0.1s"), 14)  # both at once: diagonally
+        self.assertEqual(moved("wait 0.2s"), 0)  # and nothing stays pressed
+
+    def test_mistakes_say_what_is_there(self):
+        self.start()
+        answer, code = self.run_modot("play", "click Nothing")
+        self.assertEqual(code, 1)
+        self.assertIn("Buy", answer["visible"])
+        self.assertIn("Ctrl+S", self.run_modot("play", "key Bogus")[0]["error"])
+        self.assertIn("examples", self.run_modot("play", "wave at the crowd")[0])
+
+    def test_until_and_eval(self):
+        self.start()
+        answer, _ = self.run_modot("play", "hold right 5s", "--until", "$Player.position.x > 350")
+        self.assertTrue(answer["until"])
+        self.assertLess(answer["changed"]["x"][1], 355)
+        self.assertEqual(self.run_modot("eval", "$Player.position.x = 50")[0]["changed"]["x"][1], 50)
+        self.assertEqual(self.run_modot("eval", "var n := 0\nfor c in scene.get_children():\n\tn += 1\nn")[0]["value"], 4)
+        self.assertEqual(self.run_modot("eval", 'print("hp ", game.hp)')[0]["printed"], "hp 10")
+        self.assertEqual(self.run_modot("eval", "7 % 4")[0]["value"], 3)
+        answer, code = self.run_modot("eval", "this is not code")
+        self.assertEqual(code, 1)
+        self.assertIn("Parse Error", answer["errors"][0])
+
+    def test_debug_stops_at_errors_and_lines(self):
+        stop = self.run_modot("debug", "hold right 2s")[0]["stops"][0]
+        self.assertIn("null", stop["why"])
+        self.assertEqual(stop["locals"]["amount"], "3")
+        self.assertIn("_physics_process", stop["called_by"][1])
+        line = 1 + CONTROLS_GAME.split("\n").index("\thp = left")
+        stops = self.run_modot("debug", "hold right 2s", "--at", f"main.gd:{line}", "--stops", "2", "--watch", "left * 2",
+                               "--members")[0]["stops"]
+        self.assertEqual([s["watch"]["left * 2"] for s in stops], ["14", "8"])
+        self.assertEqual([s["members"]["hp"] for s in stops], ["10", "7"])
+        self.assertIn("without stopping", self.run_modot("debug", "wait 0.1s")[0]["note"])
+
+    def test_profile_names_the_slowest(self):
+        answer = self.run_modot("profile", "wait 0.5s")[0]
+        self.assertIn("slow_thing", answer["slowest"][0]["function"])
+        self.assertEqual(answer["slowest"][0]["calls"], 30)
+        self.assertIn("orphan_nodes", answer["before_and_after"])
 
 
 class Building(unittest.TestCase):

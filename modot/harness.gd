@@ -5,6 +5,7 @@ extends SceneTree
 ##
 ## Protocol: one JSON object per line over localhost TCP, each carrying the session token.
 
+const MY_DEVICE := 77
 const IDLE_LIMIT_MS := 15 * 60 * 1000
 
 var _server := TCPServer.new()
@@ -26,7 +27,16 @@ var _last_usec := 0
 
 var _eye: RefCounted  # only when the game was started able to draw
 var _film := {}
+var _profiling := false
+var _before := {}
+var _surveyor: RefCounted
 var _busy := false
+
+var _inputs: RefCounted
+var _mouse := Vector2.ZERO
+var _buttons := 0
+var _until: Object
+var _problem := {}  # why playing had to stop
 
 
 func _initialize() -> void:
@@ -103,6 +113,7 @@ func _listen() -> void:
 		"play": _play(request)
 		"feel": _reply(_feel(request.get("node", "")))
 		"look": _look(request)
+		"eval": _eval(request["code"])
 		"do": _reply(_do(request["name"], request.get("args", [])))
 		"ping": _reply({"ok": true})
 		"quit":
@@ -121,7 +132,21 @@ func _play(request: Dictionary) -> void:
 	_unplug_real_input()
 	_events = request.get("events", [])
 	_meant = {}
+	_problem = {}
+	_until = null
+	if request.get("until"):
+		_until = _compile(request["until"])
+		if _until == null:
+			_reply({"error": "Can't read the condition '%s'." % request["until"]})
+			return
 	for event: Dictionary in _events:
+		if not event.has("action"):
+			continue
+		if ":" in event["action"]:
+			if _read_input(event["action"].trim_suffix("*2")) == null:
+				_reply({"error": _inputs.problem, "kinds": _inputs.kinds()})
+				return
+			continue
 		var action := _resolve_action(event["action"])
 		if action != event["action"]:
 			_meant[event["action"]] = action
@@ -146,6 +171,10 @@ func _play(request: Dictionary) -> void:
 		_eye.film_start(_film["dir"])
 	_tick_usec.clear()
 	_last_usec = 0
+	_before = _numbers()
+	if request.get("profile", false):
+		EngineDebugger.profiler_enable("scripts", true)
+		_profiling = true
 	_running = true
 	paused = false
 	_advance()
@@ -158,7 +187,7 @@ func _advance() -> void:
 	_last_usec = now
 	if _film and _ticks_done % int(_film["every"]) == 0:
 		_eye.film_frame()
-	if _ticks_done >= _ticks_wanted or _is_over():
+	if _ticks_done >= _ticks_wanted or _is_over() or _problem or _until != null and _until.run(self, current_scene, self):
 		_finish()
 		return
 	if _bot != null:
@@ -166,17 +195,22 @@ func _advance() -> void:
 		for action: String in _held.keys():
 			if not wanted.get(action, false):
 				_hold(action, false)
+		if wanted.has("point"):
+			_point(wanted["point"])
 		for action: String in wanted:
-			if wanted[action] and not _held.has(action):
-				_hold(action, true)
+			if action != "point" and wanted[action] and _held.get(action) != float(wanted[action]):
+				_hold(action, true, float(wanted[action]))
 	for event: Dictionary in _events:
 		if int(event["tick"]) == _ticks_done:
-			_hold(event["action"], event["down"])
+			_send(event)
 	_ticks_done += 1
 
 
 func _finish() -> void:
 	_running = false
+	if _profiling:
+		_profiling = false
+		EngineDebugger.profiler_enable("scripts", false)
 	paused = true
 	for action: String in _held.keys():
 		_hold(action, false)
@@ -196,32 +230,179 @@ func _finish() -> void:
 	}
 	if _meant:
 		result["used"] = _meant
+	if _until != null:
+		result["until"] = _ticks_done < _ticks_wanted and not _is_over() and not _problem
+	var after := _numbers()
+	result["numbers"] = {}
+	for name: String in after:
+		result["numbers"][name] = [_before[name], after[name]]
+	if _problem:
+		result = {"seconds": result["seconds"], "state": result["state"]}
+		result.merge(_problem)
 	if _film:
 		result.erase("tick_ms")  # taking pictures would distort it
 		result["sheet_frames"] = _eye.film_sheet(_film["sheet"])
 	_reply(result)
 
 
-func _hold(action: String, down: bool) -> void:
+func _numbers() -> Dictionary:
+	return {"nodes": int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT)),
+		"orphan_nodes": int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)),
+		"objects": int(Performance.get_monitor(Performance.OBJECT_COUNT)),
+		"memory_mb": snappedf(Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0, 0.1),
+		"draw_calls": int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))}
+
+
+## One planned input. Positions are pixels of the picture `look` takes; names are looked up at that moment.
+func _send(event: Dictionary) -> void:
+	if event.has("action"):
+		_hold(event["action"], event["down"], event.get("strength", 1.0))
+	elif event.has("text"):
+		for letter: String in event["text"]:
+			for down: bool in [true, false]:
+				var key := InputEventKey.new()
+				key.unicode = letter.unicode_at(0)
+				key.keycode = OS.find_keycode_from_string(letter.to_upper())
+				key.pressed = down
+				_raw(key)
+	elif event.has("scroll"):
+		for down: bool in [true, false]:
+			_button("mouse:wheel_" + event["scroll"], down)
+	elif event.has("touch"):
+		var at := _place(event)
+		if _problem:
+			return
+		var in_window := root.get_final_transform() * at
+		if event["touch"] == "move":
+			var drag := InputEventScreenDrag.new()
+			drag.position = in_window
+			drag.relative = in_window - _mouse
+			_raw(drag)
+		else:
+			var touch := InputEventScreenTouch.new()
+			touch.position = in_window
+			touch.pressed = event["touch"] == "down"
+			_raw(touch)
+		_mouse = in_window
+	else:
+		var at := _place(event)
+		if not _problem:
+			_point(at)
+
+
+func _place(event: Dictionary) -> Vector2:
+	var ends := []
+	for end: Variant in [event["at"], event.get("from")]:
+		if end is Array:
+			ends.append(Vector2(end[0], end[1]))
+		elif end is String:
+			var rect := _find_on_screen(end)
+			if _problem:
+				return Vector2.ZERO
+			ends.append(rect.get_center())
+	var at: Vector2 = ends[1].lerp(ends[0], event["part"]) if ends.size() > 1 else ends[0]
+	return _get_eye().to_picture().affine_inverse() * at
+
+
+## Knows where things are even in a game that can't draw.
+func _get_eye() -> RefCounted:
+	if _surveyor == null:
+		_surveyor = load(get_script().resource_path.get_base_dir().path_join("eye.gd")).new()
+		_surveyor.tree = self
+	return _surveyor
+
+
+func _find_on_screen(name: String) -> Rect2:
+	var found: Array[Dictionary] = _get_eye().survey(_contract())
+	for item in found:
+		if item["name"] == name or item["name"].get_file() == name or item.get("text", "") == name:
+			return item["rect"]
+	_problem = {"error": "Nothing visible is called '%s'." % name, "visible": _names(found).slice(0, 40)}
+	return Rect2()
+
+
+## Takes a place in the game's own screen coordinates, as get_global_mouse_position() gives without a camera.
+func _point(place: Vector2) -> void:
+	var at := root.get_final_transform() * place
+	var motion := InputEventMouseMotion.new()
+	motion.position = at
+	motion.global_position = at
+	motion.relative = at - _mouse
+	motion.button_mask = _buttons
+	_mouse = at
+	# Drawing on a display of its own, so this can't take the mouse from anyone. Games that ask where the
+	# mouse is, instead of waiting for events, are told by the display.
+	if _args.get("draw") == "hidden" and OS.get_name() == "Linux":
+		root.warp_mouse(place)
+	_raw(motion)
+
+
+func _read_input(text: String) -> InputEvent:
+	if _inputs == null:
+		_inputs = load(get_script().resource_path.get_base_dir().path_join("inputs.gd")).new()
+	return _inputs.read(text)
+
+
+func _button(name: String, down: bool, strength := 1.0, twice := false) -> void:
+	var event := _read_input(name)
+	if event is InputEventJoypadMotion:
+		event.axis_value = event.axis_value * strength if down else 0.0
+	else:
+		event.pressed = down
+	if event is InputEventKey:
+		event.keycode = event.physical_keycode
+		if down and event.keycode < 128 and not event.ctrl_pressed and not event.alt_pressed and not event.meta_pressed:
+			event.unicode = event.keycode if event.shift_pressed else String.chr(event.keycode).to_lower().unicode_at(0)
+	if event is InputEventMouseButton:
+		if event.button_index <= 3:
+			var bit: int = 1 << (event.button_index - 1)
+			_buttons = _buttons | bit if down else _buttons & ~bit
+		event.position = _mouse
+		event.global_position = _mouse
+		event.button_mask = _buttons
+		event.double_click = twice and down
+	_raw(event)
+
+
+## Real keys and mice are other devices than this one, and have nothing bound to them any more.
+func _raw(event: InputEvent) -> void:
+	event.device = 0 if event is InputEventJoypadButton or event is InputEventJoypadMotion else MY_DEVICE
+	Input.parse_input_event(event)
+	Input.flush_buffered_events()
+
+
+func _hold(action: String, down: bool, strength := 1.0) -> void:
+	if down:
+		_held[action] = strength
+	else:
+		_held.erase(action)
+	if ":" in action:
+		_button(action.trim_suffix("*2"), down, strength, action.ends_with("*2"))  # the second of a double click
+		return
 	# A real event, not Input.action_press(): menus and buttons only react to events.
 	var event := InputEventAction.new()
 	event.action = action
 	event.pressed = down
+	event.strength = strength if down else 0.0
 	Input.parse_input_event(event)
 	Input.flush_buffered_events()
-	if down:
-		_held[action] = true
-	else:
-		_held.erase(action)
 
 
-## A real gamepad's stick drift releases actions the agent is holding, so physical input is
-## unbound from every action, and whatever it was holding at that moment is let go. Pressing
-## actions from code still works without bindings.
+## Someone may be typing or moving the mouse on this computer, so the game's keys and buttons are bound to a
+## device that only modot uses, and whatever was held at that moment is let go. Controllers are hidden from the
+## game before it starts. Repeated for every play, because a game can change its own keys.
 func _unplug_real_input() -> void:
 	for action in InputMap.get_actions():
-		InputMap.action_erase_events(action)
 		Input.action_release(action)
+		var bound := InputMap.action_get_events(action)
+		if bound.all(func(e: InputEvent) -> bool: return e.device == MY_DEVICE or not (e is InputEventKey or e is InputEventMouse)):
+			continue
+		InputMap.action_erase_events(action)
+		for event: InputEvent in bound:
+			var mine := event.duplicate()
+			if mine is InputEventKey or mine is InputEventMouse:
+				mine.device = MY_DEVICE
+			InputMap.action_add_event(action, mine)
 
 
 ## Lets an agent say "right" whether the game calls it right, move_right, paddle_right or ui_right.
@@ -240,6 +421,61 @@ func _own_actions() -> Array:
 	var all := InputMap.get_actions()
 	var own := all.filter(func(a: StringName) -> bool: return not a.begins_with("ui_"))
 	return own if own else all
+
+
+# --- eval ---
+
+const SNIPPET := """extends RefCounted
+var _modot
+func node(path):
+	return _modot._node(path)
+func run(modot, scene, tree):
+	_modot = modot
+	var game = modot._contract()
+	var root = tree.root
+%s
+"""
+const NOT_VALUES := ["var ", "const ", "if ", "for ", "while ", "match ", "return", "pass", "print", "push_", "assert", "seed(", "randomize", "elif ", "else"]
+
+
+## Any GDScript, run inside the game. The last line's value is the answer.
+func _compile(code: String) -> Object:
+	# $Player/Gun and %Bar work as in a script on the scene's first node.
+	var short := RegEx.create_from_string("(?<![\\w\"'%])[$]([\\w/]+|\"[^\"]+\")|(?<![\\w\"')\\]%] )(?<![\\w\"')\\]%])%([A-Za-z_]\\w*)")
+	var out := ""
+	var at := 0
+	for found in short.search_all(code):
+		var name := found.get_string(1).trim_prefix("\"").trim_suffix("\"") if found.get_string(1) else "%" + found.get_string(2)
+		out += code.substr(at, found.get_start() - at) + "node(\"%s\")" % name
+		at = found.get_end()
+	var lines := (out + code.substr(at)).split("\n")
+	var last := lines[-1]
+	var assigns := RegEx.create_from_string("(?<![=!<>])([-+*/%&|^]|<<|>>|\\*\\*)?=(?!=)").search(RegEx.create_from_string("\"[^\"]*\"|'[^']*'|\\([^()]*\\)").sub(last, "", true))
+	if last == last.strip_edges() and assigns == null and not NOT_VALUES.any(func(w: String) -> bool: return last.begins_with(w)):
+		lines[-1] = "return " + last
+	var script := GDScript.new()
+	script.source_code = SNIPPET % "\n".join(Array(lines).map(func(l: String) -> String: return "\t" + l))
+	return script.new() if script.reload() == OK else null
+
+
+func _eval(code: String) -> void:
+	var snippet := _compile(code)
+	if snippet == null:
+		_reply({"error": "Can't read that as GDScript."})
+		return
+	_busy = true
+	var value: Variant = await snippet.run(self, current_scene, self)
+	_busy = false
+	_last_command_ms = Time.get_ticks_msec()
+	_reply({"value": _describe(value) if value is Node else _plain(value), "state": _feel("")})
+
+
+func _node(path: String) -> Node:
+	for from: Node in [current_scene, root]:
+		var found := from.get_node_or_null(path)
+		if found != null:
+			return found
+	return current_scene.find_child(path, true, false)
 
 
 # --- look ---
@@ -310,11 +546,7 @@ func _is_over() -> bool:
 
 func _feel(path: String) -> Dictionary:
 	if path != "":
-		var target := current_scene.get_node_or_null(path)
-		if target == null:
-			target = root.get_node_or_null(path)
-		if target == null:
-			target = current_scene.find_child(path, true, false)
+		var target := _node(path)
 		if target == null:
 			return {"error": "no node '%s'" % path, "tree": _tree(current_scene, 3)}
 		return _describe(target)

@@ -25,12 +25,16 @@ class ModotError(Exception):
 
 
 def find_godot():
+    chosen = os.environ.get("MODOT_GODOT")
+    if chosen and not os.access(chosen, os.X_OK):
+        raise ModotError(f"MODOT_GODOT is set to {chosen}, which is not a program that can be run.")
     local = sorted((Path.home() / ".local/share/modot/godot").glob("Godot_v4*"))
-    for candidate in [os.environ.get("MODOT_GODOT"), shutil.which("godot"), shutil.which("godot4"),
+    for candidate in [chosen, shutil.which("godot"), shutil.which("godot4"),
                       str(local[-1]) if local else None]:
         if candidate and os.access(candidate, os.X_OK):
             return candidate
-    raise ModotError("Godot not found. Put `godot` on PATH or set MODOT_GODOT to the binary.")
+    raise ModotError("Godot not found. Put `godot` on PATH or set MODOT_GODOT to the binary. "
+                     "Download: https://godotengine.org/download")
 
 
 def find_project(start):

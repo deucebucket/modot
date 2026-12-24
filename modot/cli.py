@@ -5,7 +5,7 @@ import json
 import re
 import sys
 
-from . import trial
+from . import __version__, trial
 from .session import ModotError, Session, check, find_project
 
 TICKS = 60
@@ -110,6 +110,7 @@ def run(args):
 
 def build_parser():
     parser = argparse.ArgumentParser(prog="modot", description="Godot, worn by an agent instead of driven.")
+    parser.add_argument("--version", action="version", version=f"modot {__version__}")
     parser.add_argument("-p", "--project", help="Godot project folder (default: here or above)")
     commands = parser.add_subparsers(dest="command", required=True)
 

@@ -190,7 +190,9 @@ func _resolve_action(action: String) -> String:
 
 
 func _own_actions() -> Array:
-	return InputMap.get_actions().filter(func(a: StringName) -> bool: return not a.begins_with("ui_"))
+	var all := InputMap.get_actions()
+	var own := all.filter(func(a: StringName) -> bool: return not a.begins_with("ui_"))
+	return own if own else all
 
 
 # --- feel / do ---

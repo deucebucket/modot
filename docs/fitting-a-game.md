@@ -1,0 +1,83 @@
+# Fitting a game
+
+`check`, `play` with inputs and `feel <node>` work on any Godot 4 project. These additions are
+optional, and each unlocks more. None of them affects normal play.
+
+## State and actions
+
+Add **one** node to the `modot` group, usually the main scene's root, and give it any of these:
+
+```gdscript
+func _ready() -> void:
+	add_to_group("modot")
+
+## What `feel` and `play` report. Top-level numbers are what `try` and `curve` compare.
+func modot_state() -> Dictionary:
+	return {"phase": phase, "time": time, "score": score, "damage_taken": damage_taken}
+
+## True once the run has ended, so `play` stops there.
+func modot_over() -> bool:
+	return phase in ["won", "lost"]
+
+## Any other modot_ method becomes a command: modot do give_coins 50
+func modot_give_coins(amount: int) -> void:
+	coins += amount
+```
+
+Good state is small and answers "how is it going?". Running totals, such as damage taken, are more
+useful than a momentary value, such as current health. `phase` is optional but special: `try` and
+`curve` use it to say how runs ended.
+
+## Bots
+
+A bot is a script with one method, called every tick with the node from the `modot` group. It
+returns the input actions to hold:
+
+```gdscript
+# res://modot/bot.gd
+extends RefCounted
+
+func act(game: Node) -> Dictionary:
+	return {"move_right": game.player.position.x < game.goal.position.x}
+```
+
+For an action that needs a fresh press each time, return `true` on one tick and leave it out on
+the next. Several bots of different skill say much more than one. A useful set:
+
+- **idle** does nothing. If it survives, the game has no pressure.
+- **sloppy** reacts slowly and chooses badly.
+- **bot** plays sensibly.
+- **bare** plays like `bot`, but gets nothing from upgrades. The gap shows what upgrades are worth.
+
+## Seeds
+
+`try` and `curve` compare runs on the same seed, which only means something if a seed always plays
+out the same way:
+
+```gdscript
+var rng := RandomNumberGenerator.new()
+
+func _ready() -> void:
+	rng.randomize()
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--seed="):
+			rng.seed = arg.trim_prefix("--seed=").to_int()
+```
+
+- Use this `rng` for everything that affects play. `randf()`, `randi()`, `shuffle()` and
+  `pick_random()` use a different one.
+- Put gameplay in `_physics_process`, not `_process`, and don't use the real clock.
+- When `--seed=` is present, don't load or write the player's save file.
+
+To test it, run this twice. Everything except `tick_ms` should match.
+
+```sh
+modot start --seed 5 && modot play --bot --for 1m
+```
+
+## Balance in JSON
+
+`try` can change anything in a `.json` file. Give list entries an `id`, so a path reads
+`data/weapons.json:shotgun.damage` rather than `data/weapons.json:3.damage`.
+
+A complete small example is in [tests/game](../tests/game).

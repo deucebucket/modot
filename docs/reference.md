@@ -300,4 +300,5 @@ Closes the game, or the one named by `--session`. It also closes itself after 15
 With Godot 4.5 or newer, games run by modot don't see real controllers, so you can play something else with yours meanwhile. Real
 keyboards are unbound from the game's actions; code that reads keys directly can still see one typed
 into a `--draw window` game.
-The game listens only on localhost and needs a random token that is new each session.
+The game listens only on localhost and needs a random token that is new each session. The token reaches the game in a
+file only you can read, which the game deletes at once, never on its command line, which anyone can list.

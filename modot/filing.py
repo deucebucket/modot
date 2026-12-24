@@ -60,7 +60,7 @@ def _generated(project, note):
     made = re.findall(r'"res://([^"]+)"', "".join(re.findall(r"^(?:dest_files|files)=.*$", _read(note), re.M)))
     root = project.resolve()
     for path in made:
-        real = (project / path).resolve()
+        real = (project / path).resolve() if ".." not in path.split("/") else project.parent  # never up a folder
         hidden = real.is_relative_to(root / ".godot" / "imported")
         translation = real.suffix == ".translation" and real.is_relative_to(root) and not real.is_relative_to(root / ".godot")
         if not (hidden or translation):

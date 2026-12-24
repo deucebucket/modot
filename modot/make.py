@@ -96,11 +96,13 @@ def resource_path(project, name):
     """Accepts res://a/b.tscn, a/b.tscn, or a real path inside the project."""
     if name.startswith("res://"):
         name = name[6:]
+    if ".." in re.split(r"[/\\]", name):
+        raise ModotError(f"{name} goes up a folder with '..'. Name it from the top of the project, such as res://art/hero.png.")
     # Not resolved first: that follows links, and on Windows it also corrects the spelling, which the finished game won't.
     path, root = Path(os.path.normpath(project / name)), Path(os.path.normpath(project))
     if not path.is_relative_to(root):  # a real path, when the project was named through a link
         path, root = (project / name).resolve(), project.resolve()
-    if not path.is_relative_to(root) or not (project / name).resolve().is_relative_to(project.resolve()):
+    if not path.is_relative_to(root) or not path.resolve().is_relative_to(root.resolve()):
         raise ModotError(f"{name} is outside the project.")  # also through a link inside it that points out
     return "res://" + path.relative_to(root).as_posix()
 

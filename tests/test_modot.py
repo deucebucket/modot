@@ -584,11 +584,14 @@ class Keeping(unittest.TestCase):
             (self.game / "out").symlink_to(outside, target_is_directory=True)
         except OSError:
             self.skipTest("this system can't make links here")
-        for move in (("out/theirs.gd", "theirs.gd"), ("weapon.gd", "out/weapon.gd"), ("weapon.gd", "out/")):
+        for move in (("out/theirs.gd", "theirs.gd"), ("weapon.gd", "out/weapon.gd"), ("weapon.gd", "out/"),
+                     ("weapon.gd", "out/../weapon2.gd"), ("out/../weapon.gd", "weapon2.gd")):
             with self.assertRaises(ModotError, msg=move):
                 filing.move(self.game, *move)
-        with self.assertRaises(ModotError):
-            make.edit(self.game, "out/made.tscn", ["new Node2D Made"], False)
+        for made in ("out/made.tscn", "out/../made.tscn"):
+            with self.assertRaises(ModotError, msg=made):
+                make.edit(self.game, made, ["new Node2D Made"], False)
+        self.assertFalse((self.game / "made.tscn").exists())
         with self.assertRaises(ModotError):
             filing.uses(self.game, "out/theirs.gd")
         self.assertEqual(sorted(p.name for p in outside.iterdir()), ["theirs.gd"])

@@ -16,7 +16,7 @@ from modot import package, trial
 from modot.cli import differences, film, parse_moves, shorten
 from modot.platform import ModotError, drawing_mode, find_godot
 from modot.ready import import_new, refuse_broken
-from modot.session import Session, check
+from modot.session import Session, check, dotnet_missing, read_errors
 from modot.tests_of_game import run_tests
 
 # How to draw in tests: hidden, window, or off to skip them where there is no screen.
@@ -48,6 +48,25 @@ class Moves(unittest.TestCase):
             "name": "runner", "type": "mark", "count": 4, "rects": [[0, 0, 5, 5], [10, 0, 5, 5], [20, 0, 5, 5], [30, 0, 5, 5]]}])
         self.assertEqual(shorten({"seen": [boss, *crowd], "crop": [490, 0, 50, 50]})["seen"], [boss])
 
+
+    def test_dotnet_loader_noise_is_not_a_game_error(self):
+        """The .NET build of Godot without .NET installed complains at every start, about itself."""
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "log"
+            log.write_text(
+                "ERROR: sh: line 1: dotnet: command not found\n\n"
+                "   at: try_get_dotnet_root_from_command_line (modules/mono/mono_gd/gd_mono.cpp:119)\n"
+                "ERROR: .NET: One of the dependent libraries is missing.\n"
+                "   at: find_hostfxr (modules/mono/mono_gd/gd_mono.cpp:179)\n\n"
+                "(zenity:1): Gtk-WARNING **: Failed to open display\n"
+                "ERROR: .NET: Failed to load hostfxr\n"
+                "   at: initialize (modules/mono/mono_gd/gd_mono.cpp:673)\n"
+                "SCRIPT ERROR: Invalid call.\n"
+                "          at: _ready (res://main.gd:3)\n")
+            self.assertEqual(read_errors(log), ["SCRIPT ERROR: Invalid call.  [res://main.gd:3]"])
+            self.assertTrue(dotnet_missing(log))
+            log.write_text("ERROR: Something else.\n   at: thing (core/thing.cpp:1)\n")
+            self.assertFalse(dotnet_missing(log))
 
 class Playing(unittest.TestCase):
     def setUp(self):

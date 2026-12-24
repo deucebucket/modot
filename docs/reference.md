@@ -160,6 +160,9 @@ to the slice it ended in, so once runs drop out, only the strong ones are being 
 Loads every script and scene, except in `addons/`, and lists the `broken` ones. It finds code that
 doesn't compile and missing files, not mistakes that only happen during play.
 
+The .NET build of Godot complains at every start when .NET is not installed. Those lines are about
+Godot, not the game, so they are left out of `errors`, and `note` says so. GDScript works; C# doesn't.
+
 ## test
 
 `modot test [NAME ...] [--limit 60s] [--jobs 2] [--arg ARG]`
@@ -223,6 +226,7 @@ Closes the game, or the one named by `--session`. It also closes itself after 15
 | Textures, sounds or fonts fail to load | modot imports what changed when the game starts, so run `modot start` again. To import everything: `godot --headless --path <project> --import` |
 | `Not started: these files are broken` | Fix the files in `broken`; `errors` has the lines |
 | `The game did not start` | Read `errors`, then run `modot check` |
+| `note` says this is the .NET build | Install .NET for C#, or point `MODOT_GODOT` at the standard build |
 | My edit has no effect | Run `modot start` again |
 | The same seed gives different results | Something uses `randf()` or the real clock. See [seeds](fitting-a-game.md#seeds) |
 | `try` says there was no difference | The changed value wasn't used in that time. Play longer with `--for` |

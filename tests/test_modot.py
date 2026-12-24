@@ -456,13 +456,18 @@ class Places(unittest.TestCase):
     def clicks_and_drags(self, how, draw):
         self.stretch(how)
         self.session.start(draw=draw)
-        menu = [403, 403]  # the button's top left corner is at 400, 400 in the game
+        # In the game: the button's top left corner at 400, 400, a 40 pixel crate at 600, 100, a 60 pixel shelf at 700, 100.
+        menu, crate, shelf = [403, 403], [620, 120], [730, 130]
         if draw != "off":
-            seen = {item["name"]: item["rect"] for item in self.session.ask(
-                {"cmd": "look", "path": str(self.game.parent / "look.png")})["seen"]}
-            self.assertEqual(seen["Menu"][:2], [400, 400], how)
-            self.assertEqual(seen["Crate"], [600, 100, 40, 40], how)
-        self.play(f"click {menu[0]} {menu[1]}, click Menu, drag 620 120 to 730 130")
+            look = self.session.ask({"cmd": "look", "path": str(self.game.parent / "look.png")})
+            seen = {item["name"]: item["rect"] for item in look["seen"]}
+            scale = look["size"][1] / 648  # a screen smaller than the window asked for shrinks it, bars and all
+            for name, rect in (("Menu", [400, 400]), ("Crate", [600, 100, 40, 40])):
+                for got, wanted in zip(seen[name], rect):
+                    self.assertAlmostEqual(got, wanted * scale, delta=1, msg=f"{how}: {name} {seen[name]}, scale {scale}")
+            middle = lambda rect: [round(rect[0] + rect[2] / 2), round(rect[1] + rect[3] / 2)]
+            menu, crate, shelf = middle(seen["Menu"]), middle(seen["Crate"]), middle(seen["Shelf"])
+        self.play(f"click {menu[0]} {menu[1]}, click Menu, drag {crate[0]} {crate[1]} to {shelf[0]} {shelf[1]}")
         feel = self.session.ask({"cmd": "feel", "node": "Main"})
         self.assertEqual((feel["pressed"], feel["dropped"]), (2, 1), f"{how}, drawn {draw}")
 

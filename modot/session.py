@@ -37,6 +37,8 @@ def read_errors(log, offset=0):
     for i, line in enumerate(lines):
         if not re.match(r"\s*(SCRIPT ERROR|ERROR|USER ERROR|Parse Error)", line):
             continue
+        if "Could not load global script cache" in line:
+            continue  # the trimmed Godot says this about every game without a class_name, and nothing is wrong
         where = ""
         for later in lines[i + 1:i + 6]:
             match = re.search(r"\((res://[^)]+:\d+)\)", later)

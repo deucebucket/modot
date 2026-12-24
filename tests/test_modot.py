@@ -11,7 +11,9 @@ from pathlib import Path
 from modot import trial
 from modot.cli import differences, film, parse_moves
 from modot.platform import ModotError, drawing_mode
+from modot.ready import import_new, refuse_broken
 from modot.session import Session, check
+from modot.tests_of_game import run_tests
 
 # How to draw in tests: hidden, window, or off to skip them where there is no screen.
 DRAW = os.environ.get("MODOT_TEST_DRAW") or drawing_mode(None)
@@ -88,6 +90,57 @@ class Playing(unittest.TestCase):
         result = check(self.game)
         self.assertFalse(result["ok"])
         self.assertEqual(result["broken"], ["res://bad.gd"])
+
+    def test_new_art_is_imported_once(self):
+        picture = self.game / "dot.png"
+        def draw(color):
+            row = b"\0" + bytes(color) * 4
+            chunk = lambda kind, body: struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+            picture.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 4, 4, 8, 2, 0, 0, 0))
+                                + chunk(b"IDAT", zlib.compress(row * 4)) + chunk(b"IEND", b""))
+        draw((255, 0, 0))
+        self.assertEqual(import_new(self.game), ["dot.png"])
+        self.assertEqual(import_new(self.game), [])
+        draw((0, 255, 0))
+        self.assertEqual(import_new(self.game), ["dot.png"])
+        os.utime(picture)  # touched, but the same picture
+        self.assertEqual(import_new(self.game), [])
+
+    def test_a_broken_game_is_not_started(self):
+        folder = self.game.parent / "session"
+        refuse_broken(self.game, folder)
+        (self.game / "bad.gd").write_text('extends Node\nvar x: int = "no"\n')
+        with self.assertRaises(ModotError) as caught:
+            refuse_broken(self.game, folder)
+        self.assertEqual(caught.exception.extra["broken"], ["res://bad.gd"])
+
+    def test_two_sessions_at_once(self):
+        one, two = (Session.for_project(self.game, name) for name in ("one", "two"))
+        for session in (one, two):
+            self.addCleanup(session.stop)
+            session.start()
+        one.ask({"cmd": "play", "ticks": 60})
+        self.assertEqual([s.ask({"cmd": "feel"})["steps"] for s in (one, two)], [60, 0])
+        with self.assertRaises(ModotError):
+            Session.for_project(self.game, "../up")
+
+    def test_runs_the_games_own_tests(self):
+        tests = self.game / "tests"
+        tests.mkdir()
+        body = "extends SceneTree\n## modot: --word=hello\n\nfunc _initialize() -> void:\n\t"
+        (tests / "good.gd").write_text(body + 'print(OS.get_cmdline_user_args())\n\tquit()\n')
+        (tests / "bad.gd").write_text(body + 'print("wrong")\n\tquit(1)\n')
+        (tests / "stuck.gd").write_text(body + 'var gone: Node = null\n\tgone.queue_free()\n\tquit()\n')
+        (tests / "endless.gd").write_text(body + 'pass\n')
+        (tests / "helper.gd").write_text("extends RefCounted\n")
+        result = run_tests(self.game, [], 8, 2)
+        self.assertEqual((result["ok"], result["passed"], result["of"]), (False, 1, 4))
+        self.assertIn("--word=hello", result["tests"]["tests/good"]["said"])
+        self.assertEqual(result["tests"]["tests/bad"]["exit_code"], 1)
+        self.assertIn("res://tests/stuck.gd", result["tests"]["tests/stuck"]["errors"][0])
+        self.assertIn("script error", result["tests"]["tests/stuck"]["stopped"])
+        self.assertIn("still running", result["tests"]["tests/endless"]["stopped"])
+        self.assertTrue(run_tests(self.game, ["good"], 8, 1)["ok"])
 
     def test_try_compares_and_leaves_the_project_alone(self):
         before = (self.game / "data/things.json").read_text()

@@ -35,7 +35,10 @@ exit code is still 0. `error` (singular, exit code 1) means the command itself f
 | `do <name> [args]` | Call the game's `modot_<name>()`. A wrong name lists the valid ones |
 | `try "data/x.json:id.field*=1.2" --for 3m` | Compare a data change on the same seeds. Leaves files alone |
 | `curve --bots idle,bot --seeds 1,2,3,4 --show time,level` | How whole runs unfold |
+| `test [name]` | Run the game's own tests in `res://tests` |
 | `stop` | Close the game |
+
+To keep several games open at once, name them: `modot --session a start`, `modot --session b start`.
 
 `changed` in the output maps each value to `[before, after]`.
 
@@ -63,6 +66,6 @@ Bots measure pressure and pacing, not fun. Say so, and ask a person to play it.
 - `feel` shows only a scene tree, or there are no bots: the game hasn't been fitted yet. Follow
   https://raw.githubusercontent.com/deucebucket/modot/main/docs/fitting-a-game.md
 - The same seed gives different results: the game uses unseeded randomness. Same guide, "Seeds".
-- Assets fail to load: run `godot --headless --path <project> --import` once.
+- Art looks old or is missing: run `modot start` again. It imports whatever changed.
 - `look` misses enemies or bullets: they are drawn in code. Same guide, "Marks".
 - All options: https://raw.githubusercontent.com/deucebucket/modot/main/docs/reference.md

@@ -65,8 +65,13 @@ class Session:
         self._process = None  # set when this very command started the game
 
     @classmethod
-    def for_project(cls, project):
-        return cls(project, session_folder(project))
+    def for_project(cls, project, name=None):
+        """The project's session, or one of several going at once when they have names."""
+        name = name or os.environ.get("MODOT_SESSION") or ""
+        if name and not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", name):
+            raise ModotError(f"Can't name a session '{name}'. Use letters, digits, - and _.")
+        folder = session_folder(project)
+        return cls(project, folder.with_name(f"{folder.name}@{name}") if name else folder)
 
     def info(self):
         """Details of the running game, or None. Asking the game itself works on every system."""

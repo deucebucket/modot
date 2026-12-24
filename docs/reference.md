@@ -10,24 +10,28 @@ Each command prints one JSON object on one line.
 | Key | Meaning |
 | --- | --- |
 | `error` | The command failed. Other keys may help, such as `options` or `actions` listing valid names |
+| `imported` | New or changed art, sound and named scripts that modot had Godot import first |
 | `errors` | Godot script or engine errors logged during this command, with `[res://file.gd:line]` |
 
 | Exit code | Meaning |
 | --- | --- |
 | 0 | The command ran. **Still look for `errors`:** the game may have hit a script error |
-| 1 | `error` is set, or `check` found something broken |
+| 1 | `error` is set, `check` found something broken, or a `test` failed |
 | 2 | The command line was wrong. The message is plain text on stderr |
 
 Times are written `500ms`, `2s` or `3m`. The game advances 60 ticks per second of game time.
 
 ## start
 
-`modot start [--seed N] [--scene res://x.tscn] [--draw MODE] [--renderer WHICH] [--arg ARG]`
+`modot start [--seed N] [--scene res://x.tscn] [--draw MODE] [--renderer WHICH] [--anyway] [--arg ARG]`
 
 Starts the game, or restarts it, frozen on its first tick. `--seed` reaches the game as `--seed=N`.
 Repeat `--arg` for other game arguments, joined with `=`: `--arg=--meta=2`.
 
 `--draw` and `--renderer` are explained under [Pictures](#pictures).
+
+If a script or scene is broken, the game is **not started**, and `broken` lists the files.
+`--anyway` starts it regardless. The check is skipped when nothing changed since it last passed.
 
 The other commands start the game themselves if it isn't running. **Use `start` again after
 editing scripts, scenes or data**, because a running game keeps the old version.
@@ -154,11 +158,34 @@ slice. Averages cover only runs still going, so read them next to `still_playing
 Loads every script and scene, except in `addons/`, and lists the `broken` ones. It finds code that
 doesn't compile and missing files, not mistakes that only happen during play.
 
+## test
+
+`modot test [NAME ...] [--limit 60s] [--jobs 2] [--arg ARG]`
+
+Runs the game's own tests: scripts in `res://tests` that extend `SceneTree`. Names pick some of
+them. `ok` is true when all passed, and `tests` has each result. A test fails if it exits with
+anything but 0, logs an error, gets stuck after a script error, or passes the `--limit`. See
+[writing tests](fitting-a-game.md#tests).
+
+## Several games at once
+
+Each project has one running game. Name more with `--session`, before the command, or with the
+`MODOT_SESSION` environment variable:
+
+```sh
+modot --session left start --seed 1
+modot --session right start --seed 2
+modot --session left play "hold right 2s"
+```
+
+They share the project's files and the player's save folder. `test`, `try` and `curve` don't use
+sessions, so they can always run alongside.
+
 ## stop
 
 `modot stop`
 
-Closes the game. It also closes itself after 15 minutes without a command.
+Closes the game, or the one named by `--session`. It also closes itself after 15 minutes without a command.
 
 ## Troubleshooting
 
@@ -168,7 +195,8 @@ Closes the game. It also closes itself after 15 minutes without a command.
 | `Godot not found` | Install it, or set the `MODOT_GODOT` environment variable to the program |
 | `This needs a game that can draw` | See [Pictures](#pictures) |
 | Colors or effects look wrong in pictures | They were drawn with OpenGL. Use `modot start --draw window` |
-| Textures, sounds or fonts fail to load | Import them once: `godot --headless --path <project> --import` |
+| Textures, sounds or fonts fail to load | modot imports what changed when the game starts, so run `modot start` again. To import everything: `godot --headless --path <project> --import` |
+| `Not started: these files are broken` | Fix the files in `broken`; `errors` has the lines |
 | `The game did not start` | Read `errors`, then run `modot check` |
 | My edit has no effect | Run `modot start` again |
 | The same seed gives different results | Something uses `randf()` or the real clock. See [seeds](fitting-a-game.md#seeds) |

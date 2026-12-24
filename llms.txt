@@ -5,7 +5,8 @@
 - modot is a shell command, not an MCP server or a Godot plugin.
 - Install: `pipx install git+https://github.com/deucebucket/modot`, plus a Godot 4 binary on PATH or in `MODOT_GODOT`.
 - Basic loop, inside a Godot project: `modot check`, `modot start --seed 1`, `modot play "hold right 2s"`, `modot feel`.
-- Restart with `modot start` after editing. Read `errors` in the output even when the exit code is 0.
+- `modot test` runs the game's own tests. `modot --session NAME ...` keeps several games open at once.
+- Restart with `modot start` after editing; it imports new art and won't start with broken scripts. Read `errors` in the output even when the exit code is 0.
 - To see the game: `modot look --marks` for a screenshot with positions, `modot film "hold right 2s"` for video and stills. On Linux this uses Xvfb; elsewhere, start with `modot start --draw window`.
 
 ## Docs

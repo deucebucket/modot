@@ -12,7 +12,9 @@ from pathlib import Path
 
 from . import __version__, trial
 from .platform import ModotError, drawing_mode, picture_folder
+from .ready import import_new, refuse_broken
 from .session import Session, check, find_project
+from .tests_of_game import run_tests
 
 TICKS = 60
 DEFAULT_BOT = "res://modot/bot.gd"
@@ -104,8 +106,21 @@ def film(session, request, fps, out):
 
 def run(args):
     project = find_project(args.project)
+    session = Session.for_project(project, args.session)
+    starts = args.command in ("start", "check", "test", "try", "curve") \
+        or args.command != "stop" and session.info() is None
+    imported = import_new(project) if starts else []
+    result = perform(args, project, session)
+    if imported:
+        result["imported"] = imported if len(imported) <= 12 else f"{len(imported)} files"
+    return result
+
+
+def perform(args, project, session):
     if args.command == "check":
         return check(project)
+    if args.command == "test":
+        return run_tests(project, args.tests, seconds(args.limit), args.jobs, args.arg)
     if args.command == "try":
         return trial.compare(project, args.change, args.seeds, round(seconds(args.time) * TICKS),
                              args.bot, args.jobs, args.arg)
@@ -113,14 +128,16 @@ def run(args):
         bots = [b if b.startswith("res://") else f"res://modot/{b}.gd" for b in args.bots.split(",")]
         return trial.curve(project, bots, args.seeds, round(seconds(args.time) * TICKS),
                            round(seconds(args.slice) * TICKS), args.show, args.jobs, args.arg)
-    session = Session.for_project(project)
     if args.command == "start":
+        if not args.anyway:
+            refuse_broken(project, session.folder)
         session.start(seed=args.seed, scene=args.scene, game_args=args.arg,
                       draw=drawing_mode(args.draw), renderer=args.renderer)
         return {"started": str(project), "state": session.ask({"cmd": "feel"})}
     if args.command == "stop":
         return {"stopped": session.stop()}
     if session.info() is None:
+        refuse_broken(project, session.folder)
         session.start(draw=drawing_mode(None))
     if args.command == "look":
         return session.ask({"cmd": "look", "node": args.node, "marks": args.marks,
@@ -158,6 +175,7 @@ def build_parser():
     parser = argparse.ArgumentParser(prog="modot", description="Godot, worn by an agent instead of driven.")
     parser.add_argument("--version", action="version", version=f"modot {__version__}")
     parser.add_argument("-p", "--project", help="Godot project folder (default: here or above)")
+    parser.add_argument("--session", help="name for a separate running game, to have several at once (default: $MODOT_SESSION)")
     commands = parser.add_subparsers(dest="command", required=True)
 
     start = commands.add_parser("start", help="start or restart the game, frozen on its first tick")
@@ -167,6 +185,8 @@ def build_parser():
     start.add_argument("--renderer", choices=["auto", "project", "compatibility"], default="auto",
                        help="auto: the game's own in a window, OpenGL when hidden")
     start.add_argument("--scene", help="res:// path of a scene other than the main one")
+
+    start.add_argument("--anyway", action="store_true", help="start even when some scripts are broken")
 
     play = commands.add_parser("play", help="advance the game with inputs, then report what changed")
     movie = commands.add_parser("film", help="like play, but also makes a video and a sheet of stills")
@@ -204,7 +224,12 @@ def build_parser():
     many.add_argument("--show", type=lambda s: s.split(","), default=[], help="only these metrics")
     many.add_argument("--jobs", type=int, default=2, help="games to run at once")
 
-    for command in (start, attempt, many):
+    own = commands.add_parser("test", help="run the game's own test scripts in res://tests")
+    own.add_argument("tests", nargs="*", help="only these, e.g. rules (default: all)")
+    own.add_argument("--limit", default="60s", help="stop a test that takes longer (default 60s)")
+    own.add_argument("--jobs", type=int, default=2, help="tests to run at once")
+
+    for command in (start, attempt, many, own):
         command.add_argument("--arg", action="append", default=[], help="extra game argument, e.g. --arg=--meta=2")
 
     commands.add_parser("check", help="load every script and scene and list what is broken")

@@ -1,0 +1,101 @@
+"""Gets a project ready to run: imports new art and sound, and refuses to start broken scripts."""
+
+import hashlib
+import re
+import subprocess
+
+from .platform import ModotError, find_godot
+from .session import check
+
+IMPORTED = {".png", ".jpg", ".jpeg", ".webp", ".svg", ".bmp", ".tga", ".hdr", ".exr", ".wav", ".ogg", ".mp3",
+            ".ttf", ".otf", ".woff", ".woff2", ".glb", ".gltf", ".fbx", ".obj", ".dae", ".blend", ".csv", ".po"}
+
+
+def files(project, folder=None):
+    """Every file Godot would look at: nothing hidden, and nothing in a folder with .gdignore."""
+    folder = folder or project
+    entries = sorted(folder.iterdir())
+    if any(e.name == ".gdignore" for e in entries):
+        return
+    for entry in entries:
+        if entry.name.startswith("."):
+            continue
+        if entry.is_dir():
+            yield from files(project, entry)
+        else:
+            yield entry
+
+
+def _is_stale(project, source):
+    """True when Godot has not imported this version of a file."""
+    note = source.with_name(source.name + ".import")
+    if not note.is_file():
+        return True
+    text = note.read_text(encoding="utf-8", errors="replace")
+    if re.search(r'^importer="(keep|skip)"', text, re.M) or "valid=false" in text:
+        return False  # told not to, or it can't: trying again changes nothing
+    made = re.findall(r'"res://(\.godot/imported/[^"]+)"', text)
+    if not made:
+        return False
+    if any(not (project / path).is_file() for path in made):
+        return True
+    stamp = project / re.sub(r"(-[0-9a-f]{32})\..*$", r"\1.md5", made[0])
+    if not stamp.is_file():
+        return True
+    if source.stat().st_mtime <= stamp.stat().st_mtime:
+        return False
+    known = re.search(r'source_md5="([0-9a-f]+)"', stamp.read_text())
+    return not known or known[1] != hashlib.md5(source.read_bytes()).hexdigest()
+
+
+def _unknown_classes(project, scripts):
+    """Scripts with a class_name that Godot has not registered yet."""
+    cache = project / ".godot/global_script_class_cache.cfg"
+    known = cache.read_text(encoding="utf-8", errors="replace") if cache.is_file() else ""
+    out = []
+    for script in scripts:
+        name = re.search(r"^class_name\s+(\w+)", script.read_text(encoding="utf-8", errors="replace"), re.M)
+        if name and f'&"{name[1]}"' not in known:
+            out.append(script)
+    return out
+
+
+def import_new(project):
+    """Imports whatever changed since the last time. Returns those files, usually none."""
+    everything = list(files(project))
+    stale = [f for f in everything if f.suffix.lower() in IMPORTED and _is_stale(project, f)]
+    stale += _unknown_classes(project, [f for f in everything if f.suffix == ".gd"])
+    if not stale:
+        return []
+    try:
+        subprocess.run([find_godot(), "--headless", "--path", str(project), "--import"], stdin=subprocess.DEVNULL,
+                       capture_output=True, timeout=900)
+    except subprocess.TimeoutExpired:
+        raise ModotError("Godot spent 15 minutes importing and was stopped.", files=_names(project, stale)) from None
+    return _names(project, stale)
+
+
+def _names(project, found):
+    return [f.relative_to(project).as_posix() for f in found]
+
+
+def _fingerprint(project):
+    seen = hashlib.sha256()
+    for file in files(project):
+        if file.suffix in (".gd", ".tscn", ".tres", ".godot"):
+            stat = file.stat()
+            seen.update(f"{file}:{stat.st_mtime_ns}:{stat.st_size}\n".encode())
+    return seen.hexdigest()
+
+
+def refuse_broken(project, folder):
+    """Checks every script and scene, unless nothing changed since they were last fine."""
+    note, now = folder / "checked", _fingerprint(project)
+    if note.is_file() and note.read_text() == now:
+        return
+    result = check(project)
+    if result["broken"]:
+        raise ModotError("Not started: these files are broken. Fix them, or use `start --anyway`.",
+                         broken=result["broken"], errors=result.get("errors", []))
+    folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+    note.write_text(now)

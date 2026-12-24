@@ -85,6 +85,27 @@ To test it, run this twice. Everything except `tick_ms` should match.
 modot start --seed 5 && modot play --bot --for 1m
 ```
 
+## Tests
+
+`modot test` runs every script in `res://tests` that extends `SceneTree`. Call `quit()` when all is
+well and `quit(1)` when it isn't. What it prints is shown when it fails. A `## modot:` line holds
+the arguments it needs:
+
+```gdscript
+# res://tests/coins.gd
+extends SceneTree
+## modot: --seed=5
+
+func _initialize() -> void:
+	change_scene_to_file("res://main.tscn")
+	while current_scene == null:
+		await process_frame
+	current_scene.modot_give_coins(50)
+	var right: bool = current_scene.coins == 50
+	print("coins: %d" % current_scene.coins)
+	quit(0 if right else 1)
+```
+
 ## Balance in JSON
 
 `try` can change anything in a `.json` file. Give list entries an `id`, so a path reads

@@ -15,10 +15,13 @@ each do a whole job and report back what happened, as one line of JSON.
 | `curve` | Plays many runs with different bots and shows how they unfold over time |
 | `do` | Calls an action the game offers |
 | `check` | Loads every script and scene and lists what is broken |
+| `test` | Runs the game's own tests, and never hangs on a stuck one |
 
 The game keeps running but stays frozen between commands, so an agent never loses its place. Time
 moves in exact 60 Hz ticks and drawing happens only on request, so play runs as fast as the CPU allows. Script
-errors come back with the command that caused them, with file and line.
+errors come back with the command that caused them, with file and line. New art and sound are imported
+automatically, a game with broken scripts is refused instead of half started, and several games can
+run at once.
 
 **Contents:** [Install](#install) · [First run](#first-run) · [Set up your agent](#set-up-your-agent) ·
 [Your own game](#your-own-game) · [Limits](#limits) · [Help](#help)
@@ -138,7 +141,7 @@ short functions to the game: see [Fitting a game](docs/fitting-a-game.md).
 ## Help
 
 - [Command reference](docs/reference.md): every option, the output format and exit codes
-- [Fitting a game](docs/fitting-a-game.md): state, bots and seeds
+- [Fitting a game](docs/fitting-a-game.md): state, bots, seeds and tests
 - [Troubleshooting](docs/reference.md#troubleshooting)
 - [Report a problem](https://github.com/deucebucket/modot/issues)
 

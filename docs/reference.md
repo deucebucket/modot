@@ -47,9 +47,23 @@ editing scripts, scenes or data**, because a running game keeps the old version.
 | `hold right+up 2s` | Holds several |
 | `tap jump`, or `jump` | Presses for 3 ticks |
 | `wait 1s` | Lets time pass |
+| `hold key:w 2s`, `tap key:space` | Holds or presses a key. Names as Godot writes them: `w`, `shift`, `escape`, `enter`, `up`, `f1` |
+| `hold mouse:left 1s`, `tap mouse:right` | Holds or presses a mouse button |
+| `turn 200 -50 1s` | Moves the mouse by 200 pixels right and 50 up, spread over 1s, as mouse look reads it. Without a time, in one tick |
+| `point 300 200`, `point Menu` | Moves the mouse to a pixel, or to the middle of a node |
+| `click 300 200`, `click Menu`, `click right 300 200` | Moves there and clicks. Without a place, clicks where the mouse is |
+| `drag 100 100 to 300 200 1s` | Holds the left button from one pixel to another |
+| `scroll down 3` | Turns the wheel, `up`, `down`, `left` or `right` |
+| `type "Hello, you"` | Types text, one letter per tick, into whatever has the keyboard |
 
 Separate moves with commas; they run in order. Names are the game's input actions. `right` also
 finds `move_right`, the only action ending in `_right`, or `ui_right`; `used` then says which it was. `--bot` alone uses `res://modot/bot.gd`; a bot needs `--for`.
+
+Keys and mouse buttons press the actions they are bound to, as they would for a player, and reach the
+game's own `_input` as real events. Pixels are those of `look`'s pictures. Mixing them is fine:
+`hold key:w+mouse:left 2s` walks and fires. Without drawing (`--draw off`), Godot can't capture the
+mouse, so `Input.mouse_mode` stays visible: if mouse look only turns while the mouse is captured,
+start with `--draw hidden`.
 
 Returns `ticks`, `seconds`, `over` (the run ended, which also stops `play` early), `tick_ms` (time
 per tick on this machine, without drawing) and `changed`, which maps each changed value to

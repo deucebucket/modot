@@ -5,6 +5,8 @@ var speed := 0.0
 var steps := 0
 var pressed := 0
 var lean := 0.0
+var turned := Vector2.ZERO
+var wheel := 0
 
 
 func _ready() -> void:
@@ -15,6 +17,11 @@ func _ready() -> void:
 	button.pressed.connect(func() -> void: pressed += 1)
 	add_child(button)
 	button.grab_focus()
+	var field := LineEdit.new()
+	field.name = "Name"
+	field.position = Vector2(400, 300)
+	field.size = Vector2(200, 30)
+	add_child(field)
 	var items: Array = JSON.parse_string(FileAccess.get_file_as_string("res://data/things.json"))
 	speed = items[0]["speed"]
 
@@ -24,6 +31,13 @@ func _physics_process(_delta: float) -> void:
 	lean = Input.get_action_raw_strength("ui_right")
 	if Input.is_action_pressed("ui_right"):
 		position.x += speed
+
+
+func _input(event: InputEvent) -> void:
+	if event is InputEventMouseMotion:
+		turned += event.relative
+	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+		wheel += 1
 
 
 func modot_state() -> Dictionary:

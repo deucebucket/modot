@@ -19,7 +19,10 @@ var _ticks_done := 0
 var _ticks_wanted := 0
 var _events: Array = []
 var _bot: RefCounted
-var _held := {}
+var _held := {}  # actions held, and keys and mouse buttons as "key:w" and "mouse:left"
+var _bindings := {}  # the game's own input map, from before real devices were unplugged
+var _pointer := Vector2.ZERO  # where modot's mouse is, in window pixels
+var _hovered: Control  # what modot's mouse is over, since Godot only follows a mouse the system has
 var _meant := {}  # names the agent used -> the action they turned out to be
 var _tick_usec := PackedInt64Array()
 var _last_usec := 0
@@ -117,6 +120,14 @@ func _play(request: Dictionary) -> void:
 	_events = request.get("events", [])
 	_meant = {}
 	for event: Dictionary in _events:
+		if event.has("key") and OS.find_keycode_from_string(event["key"]) == KEY_NONE:
+			_reply({"error": "no key called '%s'. Use names like w, space, shift, escape, enter, up, f1" % event["key"]})
+			return
+		if event.get("point") is String and not _find(event["point"]) is CanvasItem and not _find(event["point"]) is Node3D:
+			_reply({"error": "nothing to point at called '%s'" % event["point"], "tree": _tree(current_scene, 3)})
+			return
+		if not event.has("action"):
+			continue
 		var action := _resolve_action(event["action"])
 		if action != event["action"]:
 			_meant[event["action"]] = action
@@ -166,15 +177,20 @@ func _advance() -> void:
 				_hold(action, true)
 	for event: Dictionary in _events:
 		if int(event["tick"]) == _ticks_done:
-			_hold(event["action"], event["down"])
+			_apply(event)
 	_ticks_done += 1
 
 
 func _finish() -> void:
 	_running = false
 	paused = true
-	for action: String in _held.keys():
-		_hold(action, false)
+	for held: String in _held.keys():
+		if held.begins_with("key:"):
+			_apply({"key": held.trim_prefix("key:"), "down": false})
+		elif held.begins_with("mouse:"):
+			_apply({"button": held.trim_prefix("mouse:"), "down": false})
+		elif _held.has(held):
+			_hold(held, false)
 	_last_command_ms = Time.get_ticks_msec()
 	var sorted := _tick_usec.duplicate()
 	sorted.sort()
@@ -210,10 +226,124 @@ func _hold(action: String, down: bool) -> void:
 		_held.erase(action)
 
 
+## Keys, mouse buttons and the pointer, as the real devices would send them. Actions bound to a key or
+## a button are pressed too, as Godot would, since the bindings themselves are unplugged.
+func _apply(event: Dictionary) -> void:
+	var sent: InputEvent
+	var name := ""
+	if event.has("action"):
+		_hold(event["action"], event["down"])
+		return
+	if event.has("key"):
+		var key := InputEventKey.new()
+		key.keycode = OS.find_keycode_from_string(event["key"])
+		key.physical_keycode = key.keycode
+		key.pressed = event["down"]
+		if key.keycode < 128 and event["key"].length() == 1:
+			key.unicode = event["key"].to_lower().unicode_at(0)
+		name = "key:" + event["key"]
+		sent = key
+	elif event.has("button"):
+		var button := InputEventMouseButton.new()
+		button.button_index = {"left": MOUSE_BUTTON_LEFT, "right": MOUSE_BUTTON_RIGHT, "middle": MOUSE_BUTTON_MIDDLE,
+			"wheel_up": MOUSE_BUTTON_WHEEL_UP, "wheel_down": MOUSE_BUTTON_WHEEL_DOWN,
+			"wheel_left": MOUSE_BUTTON_WHEEL_LEFT, "wheel_right": MOUSE_BUTTON_WHEEL_RIGHT}[event["button"]]
+		button.pressed = event["down"]
+		if event["down"]:
+			button.factor = 1.0
+		name = "mouse:" + event["button"]
+		sent = button
+	elif event.has("text"):
+		for down in [true, false]:
+			var typed := InputEventKey.new()
+			typed.unicode = event["text"].unicode_at(0)
+			typed.keycode = OS.find_keycode_from_string(event["text"].to_upper())
+			typed.pressed = down
+			Input.parse_input_event(typed)
+		Input.flush_buffered_events()
+		return
+	else:
+		var motion := InputEventMouseMotion.new()
+		var to: Vector2 = _pointer + Vector2(event["move"][0], event["move"][1]) if event.has("move") \
+			else _place(event["point"])
+		motion.relative = to - _pointer
+		motion.screen_relative = motion.relative
+		motion.velocity = motion.relative * Engine.physics_ticks_per_second
+		motion.screen_velocity = motion.velocity
+		_pointer = to
+		sent = motion
+	if name != "":
+		if event["down"]:
+			_held[name] = true
+		else:
+			_held.erase(name)
+	if sent is InputEventMouse:
+		_hover()
+		sent.position = _pointer
+		sent.global_position = _pointer
+		for held: String in _held:
+			if held in ["mouse:left", "mouse:right", "mouse:middle"]:
+				sent.button_mask |= {"mouse:left": MOUSE_BUTTON_MASK_LEFT, "mouse:right": MOUSE_BUTTON_MASK_RIGHT,
+					"mouse:middle": MOUSE_BUTTON_MASK_MIDDLE}[held]
+	Input.parse_input_event(sent)
+	Input.flush_buffered_events()
+	if name != "":
+		for action: StringName in _bindings:
+			for bound: InputEvent in _bindings[action]:
+				if bound.is_match(sent, false) and _held.has(String(action)) != event["down"]:
+					_hold(action, event["down"])
+
+
+## Buttons only react to a mouse that is over them. Godot learns that from the system's own mouse,
+## which never enters the window of a game under test, so modot tells the control itself.
+func _hover() -> void:
+	var under := _control_at(current_scene, _pointer)
+	if under == _hovered:
+		return
+	if is_instance_valid(_hovered):
+		_hovered.notification(Control.NOTIFICATION_MOUSE_EXIT)
+	_hovered = under
+	if under != null:
+		under.notification(Control.NOTIFICATION_MOUSE_ENTER)
+
+
+## The control a click at this point would reach: the last drawn one there that takes the mouse.
+func _control_at(node: Node, point: Vector2) -> Control:
+	if node is CanvasItem and not node.is_visible_in_tree():
+		return null
+	for i in range(node.get_child_count() - 1, -1, -1):
+		var found := _control_at(node.get_child(i), point)
+		if found != null:
+			return found
+	if node is Control and node.mouse_filter != Control.MOUSE_FILTER_IGNORE:
+		var area: Rect2 = root.get_final_transform() * node.get_global_transform_with_canvas() * Rect2(Vector2.ZERO, node.size)
+		if area.has_point(point):
+			return node
+	return null
+
+
+## A point in window pixels, the same as in pictures, given as [x, y] or as a node's name.
+func _place(where: Variant) -> Vector2:
+	if where is Array:
+		return Vector2(where[0], where[1])
+	var node := _find(where)
+	var stretch := root.get_final_transform()
+	if node is Control:
+		return stretch * node.get_global_transform_with_canvas() * (node.size / 2.0)
+	if node is Node2D:
+		return stretch * node.get_global_transform_with_canvas().origin
+	if node is Node3D and root.get_camera_3d() != null:
+		return stretch * root.get_camera_3d().unproject_position(node.global_position)
+	return _pointer
+
+
 ## A real gamepad's stick drift releases actions the agent is holding, so physical input is
 ## unbound from every action, and whatever it was holding at that moment is let go. Pressing
 ## actions from code still works without bindings.
 func _unplug_real_input() -> void:
+	if _bindings.is_empty():
+		for action in InputMap.get_actions():
+			_bindings[action] = InputMap.action_get_events(action)
 	for action in InputMap.get_actions():
 		InputMap.action_erase_events(action)
 		Input.action_release(action)
@@ -305,11 +435,7 @@ func _is_over() -> bool:
 
 func _feel(path: String) -> Dictionary:
 	if path != "":
-		var target := current_scene.get_node_or_null(path)
-		if target == null:
-			target = root.get_node_or_null(path)
-		if target == null:
-			target = current_scene.find_child(path, true, false)
+		var target := _find(path)
 		if target == null:
 			return {"error": "no node '%s'" % path, "tree": _tree(current_scene, 3)}
 		return _describe(target)
@@ -317,6 +443,15 @@ func _feel(path: String) -> Dictionary:
 	if node != null and node.has_method("modot_state"):
 		return node.modot_state()
 	return {"scene": current_scene.scene_file_path, "tree": _tree(current_scene, 3)}
+
+
+func _find(path: String) -> Node:
+	var target := current_scene.get_node_or_null(path)
+	if target == null:
+		target = root.get_node_or_null(path)
+	if target == null:
+		target = current_scene.find_child(path, true, false)
+	return target
 
 
 func _describe(node: Node) -> Dictionary:

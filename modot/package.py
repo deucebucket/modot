@@ -15,7 +15,7 @@ from pathlib import Path
 from . import __version__
 from .platform import (MAC, WINDOWS, ModotError, data_folder, engine_folder, find_godot, find_importer,
                        game_environment)
-from .ready import copy_project
+from .ready import copy_project, refuse_3d
 from .session import read_errors
 
 RELEASE = f"https://github.com/deucebucket/modot/releases/download/v{__version__}"
@@ -89,11 +89,29 @@ def _filters(project):
                  for k, ours in (("include", DATA), ("exclude", LEFT_OUT)))
 
 
+def use_opengl(project):
+    """The small players only have Godot's Compatibility renderer. Returns the one the game had asked for."""
+    file = project / "project.godot"
+    text = file.read_text(encoding="utf-8")
+    line = re.compile(r'^renderer/rendering_method(\.\w+)?="(.*)"\n?', re.M)
+    wanted = next((m[2] for m in line.finditer(text) if not m[1]), "forward_plus")  # which is Godot's default
+    text = line.sub("", text)
+    setting = 'renderer/rendering_method="gl_compatibility"\n'
+    if re.search(r"^\[rendering\]\n", text, re.M):
+        text = re.sub(r"^\[rendering\]\n", lambda m: m[0] + "\n" + setting, text, count=1, flags=re.M)
+    else:
+        text = text.rstrip("\n") + "\n\n[rendering]\n\n" + setting
+    file.write_text(text, encoding="utf-8")
+    return wanted
+
+
 def make_pack(project, pack):
-    """Every resource of the game in one file. Works on a copy, so the project gains no presets."""
+    """Every resource of the game in one file. Works on a copy, so the project gains no presets.
+    Returns the renderer the game is set to."""
     with tempfile.TemporaryDirectory(prefix="modot-build-") as temp:
         copy, log = Path(temp) / "game", Path(temp) / "log"
         copy_project(project, copy)  # with .godot, so nothing is imported twice
+        renderer = use_opengl(copy)
         include, exclude = _filters(project)
         (copy / "export_presets.cfg").write_text(
             PRESET.format(include=json.dumps(include), exclude=json.dumps(exclude)), encoding="utf-8")
@@ -105,6 +123,7 @@ def make_pack(project, pack):
                 raise ModotError("Godot spent 15 minutes packing the game and was stopped.") from None
         if not pack.is_file() or not pack.stat().st_size:
             raise ModotError("Godot could not pack the game.", errors=read_errors(log))
+    return renderer
 
 
 def _unzip(archive, folder):
@@ -189,6 +208,7 @@ def build(project, systems, out):
     unknown = [s for s in systems if s not in SYSTEMS]
     if unknown:
         raise ModotError(f"Can't build for {', '.join(unknown)}.", options=list(SYSTEMS))
+    refuse_3d(project, "`modot build` can't package. Export it with Godot itself.")
     title = _setting(project, "config/name") or project.name
     name = re.sub(r"[^\w -]+", "", title).strip() or "game"
     version = _setting(project, "config/version") or "1.0"
@@ -205,7 +225,10 @@ def build(project, systems, out):
     result = {"built": {}}
     with tempfile.TemporaryDirectory(prefix="modot-pack-") as temp:
         pack = Path(temp) / "game.pck"
-        make_pack(project, pack)
+        renderer = make_pack(project, pack)
+        if renderer != "gl_compatibility":
+            result["note"] = (f"This game is set to the {renderer} renderer. The built game uses gl_compatibility, "
+                              "which can look different. Set the project to it as well, so you see what players see.")
         for system in systems:
             program, archive = assemble(system, name, version, pack, out)
             entry = result["built"][system] = {

@@ -57,6 +57,8 @@ def read_errors(log, offset=0):
     for i, line in enumerate(lines):
         if not re.match(r"\s*(SCRIPT ERROR|ERROR|USER ERROR|Parse Error)", line):
             continue
+        if "Could not load global script cache" in line:
+            continue  # the trimmed Godot says this about every game without a class_name, and nothing is wrong
         if without_dotnet and any(DOTNET_LOADER in later for later in lines[i + 1:i + 3]):
             continue
         where = ""

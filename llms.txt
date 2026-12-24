@@ -1,9 +1,9 @@
 # modot
 
-> A command-line tool that lets AI agents play, see, inspect, test and balance Godot 4 games. The game stays frozen between commands, and every command prints one JSON object. Linux, macOS and Windows, Python 3.11+, MIT licensed.
+> A command-line tool that lets AI agents play, see, inspect, test and balance Godot 4 games. The game stays frozen between commands, and every command prints one JSON object. Linux, macOS and Windows, MIT licensed.
 
 - modot is a shell command, not an MCP server or a Godot plugin.
-- Install: `pipx install git+https://github.com/deucebucket/modot`, plus a Godot 4 binary on PATH or in `MODOT_GODOT`.
+- Two versions, same commands. Standalone: one download from https://github.com/deucebucket/modot/releases/latest with a trimmed Godot inside, for 2D games; needs no Godot or Python. Add-on: `pipx install git+https://github.com/deucebucket/modot`, plus a Godot 4 binary on PATH or in `MODOT_GODOT`.
 - Basic loop, inside a Godot project: `modot check`, `modot start --seed 1`, `modot play "hold right 2s"`, `modot feel`. `play` also takes keys, mouse moves, clicks and typed text: `hold key:w 1s, turn 200 0, click Start, type "hi"`.
 - `modot test` runs the game's own tests. `modot --session NAME ...` keeps several games open at once.
 - Restart with `modot start` after editing; it imports new art and won't start with broken scripts. Read `errors` in the output even when the exit code is 0.
@@ -19,5 +19,6 @@
 
 ## Optional
 
+- [The trimmed Godot](https://raw.githubusercontent.com/deucebucket/modot/main/engine/README.md): what was cut, sizes, how to build it
 - [Working on modot](https://raw.githubusercontent.com/deucebucket/modot/main/AGENTS.md): code layout, tests and rules for contributors
 - [Example game](https://github.com/deucebucket/modot/tree/main/tests/game): the smallest fitted game

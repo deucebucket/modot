@@ -60,7 +60,7 @@ def session_folder(project):
 
 def engine_folder():
     """The trimmed Godot that comes with standalone modot, or None for the add-on."""
-    folder = os.environ.get("MODOT_ENGINE") or getattr(sys, "frozen", False) and Path(sys.executable).parent / "engine"
+    folder = os.environ.get("MODOT_ENGINE") or getattr(sys, "frozen", False) and Path(sys.executable).resolve().parent / "engine"
     return Path(folder) if folder else None
 
 
@@ -131,7 +131,9 @@ def drawing_options(mode, renderer):
         options += ["--display-driver", "x11"]
     # An invisible display has no graphics card behind it, and OpenGL is what works everywhere there.
     # A window uses the game's own renderer, so it looks the way players see it.
-    if renderer == "compatibility" or (renderer == "auto" and mode == "hidden"):
+    # The trimmed Godot has only OpenGL, and would not start a game that asks for another.
+    trimmed = engine_folder() and not os.environ.get("MODOT_GODOT")
+    if trimmed or renderer == "compatibility" or (renderer == "auto" and mode == "hidden"):
         options += ["--rendering-method", "gl_compatibility", "--rendering-driver", "opengl3"]
     return options
 

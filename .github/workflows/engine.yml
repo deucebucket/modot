@@ -1,0 +1,173 @@
+name: Standalone
+
+# Builds the trimmed Godot and standalone modot for every system. A pushed tag also makes a release.
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths: [engine/**, .github/workflows/engine.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: standalone-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  engine:
+    name: ${{ matrix.what }} ${{ matrix.system.name }}
+    runs-on: ${{ matrix.system.os }}
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        what: [player, importer, template]
+        system:
+          - { name: linux-x86_64, os: ubuntu-22.04, build: platform=linuxbsd arch=x86_64 }
+          - { name: linux-arm64, os: ubuntu-22.04-arm, build: platform=linuxbsd arch=arm64 }
+          - { name: windows-x86_64, os: windows-latest, build: platform=windows arch=x86_64 }
+          - { name: macos-arm64, os: macos-latest, build: platform=macos arch=arm64 }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # The engine only changes when these files do, so most runs reuse the last build.
+      - uses: actions/cache@v4
+        id: built
+        with:
+          path: out
+          key: engine-${{ matrix.what }}-${{ matrix.system.name }}-${{ matrix.system.os }}-${{ hashFiles('engine/common.txt', 'engine/no-editor.patch', 'engine/cut.sh', 'engine/build.sh', format('engine/{0}.txt', matrix.what)) }}
+      - name: Get what Godot needs to build
+        if: steps.built.outputs.cache-hit != 'true'
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            sudo apt-get update -q
+            sudo apt-get install -yq build-essential pkg-config libx11-dev libxcursor-dev libxinerama-dev libgl1-mesa-dev libglu-dev libasound2-dev libpulse-dev libudev-dev libxi-dev libxrandr-dev
+          fi
+          python -m pip install -q scons==4.11.1 zstandard==0.25.0
+      - name: Build
+        if: steps.built.outputs.cache-hit != 'true'
+        run: engine/build.sh ${{ matrix.what }} ${{ matrix.system.build }}
+      - name: Pack
+        run: |
+          cd out
+          python -c "
+          import zipfile, pathlib
+          with zipfile.ZipFile('../modot-${{ matrix.what }}-${{ matrix.system.name }}.zip', 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+              for f in sorted(pathlib.Path('.').iterdir()):
+                  i = zipfile.ZipInfo.from_file(f); i.create_system = 3; i.compress_type = zipfile.ZIP_DEFLATED
+                  i.external_attr = (0o100644 if f.suffix == '.txt' else 0o100755) << 16
+                  z.writestr(i, f.read_bytes())
+          "
+          ls -l ..
+      - uses: actions/upload-artifact@v4
+        with:
+          name: modot-${{ matrix.what }}-${{ matrix.system.name }}
+          path: modot-${{ matrix.what }}-${{ matrix.system.name }}.zip
+          compression-level: 0
+
+  standalone:
+    name: standalone ${{ matrix.name }}
+    needs: engine
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-x86_64, os: ubuntu-22.04, draw: hidden }
+          - { name: linux-arm64, os: ubuntu-22.04-arm, draw: hidden }
+          - { name: windows-x86_64, os: windows-latest, draw: window }
+          - { name: macos-arm64, os: macos-latest, draw: window }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: modot-*-${{ matrix.name }}
+          merge-multiple: true
+          path: parts
+      - name: Put it together
+        run: |
+          python -m pip install -q pyinstaller==6.16.0
+          sep=":"; [ "$RUNNER_OS" = Windows ] && sep=";"
+          python -m PyInstaller --noconfirm --clean --name modot --console --paths . --exclude-module readline \
+            --add-data "modot/harness.gd${sep}modot" --add-data "modot/eye.gd${sep}modot" engine/launch.py
+          mkdir -p dist/modot/engine
+          python - <<'PY'
+          import pathlib, shutil, sys, zipfile
+          engine = pathlib.Path("dist/modot/engine")
+          for what in ("player", "importer"):
+              with zipfile.ZipFile(f"parts/modot-{what}-${{ matrix.name }}.zip") as z:
+                  z.extractall(engine)
+          for program in engine.glob("modot-*"):
+              program.chmod(0o755)
+          shutil.copy("parts/modot-template-${{ matrix.name }}.zip", engine)
+          shutil.copy("LICENSE", "dist/modot/LICENSE.txt")
+          places = [pathlib.Path(shutil.__file__).parent, pathlib.Path(sys.base_prefix)]
+          shutil.copy(next(p / "LICENSE.txt" for p in places if (p / "LICENSE.txt").is_file()), "dist/modot/PYTHON_LICENSE.txt")
+          shutil.copy("skills/modot/SKILL.md", "dist/modot/SKILL.md")
+          PY
+          du -sh dist/modot dist/modot/*
+      - name: Install Xvfb and ffmpeg
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -yq xvfb ffmpeg
+      - name: modot's own tests, on the trimmed Godot
+        env:
+          MODOT_TEST_DRAW: ${{ matrix.draw }}
+        run: |
+          export MODOT_ENGINE="$PWD/dist/modot/engine" MODOT_TEST_TEMPLATE="$PWD/dist/modot/engine/modot-template-${{ matrix.name }}.zip"
+          if [ "$RUNNER_OS" = Windows ]; then MODOT_ENGINE=$(cygpath -w "$MODOT_ENGINE"); MODOT_TEST_TEMPLATE=$(cygpath -w "$MODOT_TEST_TEMPLATE"); fi
+          python -W ignore -m unittest -v tests.test_modot
+      - name: The program people download, with no Python or Godot around
+        run: |
+          python engine/try_standalone.py dist/modot
+      - name: Pack
+        run: |
+          mv dist/modot "modot-standalone-${{ matrix.name }}"
+          if [ "$RUNNER_OS" = Windows ]; then
+            python -c "import shutil; shutil.make_archive('modot-standalone-${{ matrix.name }}', 'zip', '.', 'modot-standalone-${{ matrix.name }}')"
+          else
+            tar -czf "modot-standalone-${{ matrix.name }}.tar.gz" "modot-standalone-${{ matrix.name }}"
+          fi
+          ls -l modot-standalone-*.*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: modot-standalone-${{ matrix.name }}
+          path: |
+            modot-standalone-${{ matrix.name }}.zip
+            modot-standalone-${{ matrix.name }}.tar.gz
+          compression-level: 0
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: standalone
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: modot-*
+          merge-multiple: true
+          path: parts
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' modot/__init__.py)
+          [ "$GITHUB_REF_NAME" = "v$version" ] || { echo "The tag is $GITHUB_REF_NAME but the code says $version"; exit 1; }
+          rm -f parts/modot-player-* parts/modot-importer-*
+          (cd parts && sha256sum * > SHA256SUMS.txt)
+          gh release create "$GITHUB_REF_NAME" parts/* --title "modot ${GITHUB_REF_NAME#v}" --generate-notes

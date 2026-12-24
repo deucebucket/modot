@@ -11,10 +11,11 @@ import unittest
 import zipfile
 import zlib
 from pathlib import Path
+from unittest import mock
 
 from modot import package, trial
 from modot.cli import differences, film, parse_moves, shorten
-from modot.platform import ModotError, drawing_mode, find_godot
+from modot.platform import ModotError, drawing_mode, find_godot, start_display
 from modot.ready import import_new, refuse_broken
 from modot.session import Session, check, dotnet_missing, read_errors
 from modot.tests_of_game import run_tests
@@ -212,10 +213,13 @@ class Playing(unittest.TestCase):
     def test_command_line_says_what_happened(self):
         def modot(*words):
             done = subprocess.run([sys.executable, "-m", "modot", *words, "-p", str(self.game), "--session", "cli"],
-                                  capture_output=True, text=True, cwd=GAME.parent.parent, env={**os.environ, "MODOT_DRAW": "off"})
+                                  capture_output=True, text=True, encoding="utf-8", cwd=GAME.parent.parent, env={**os.environ, "MODOT_DRAW": "off"})
             return json.loads(done.stdout)
         self.addCleanup(modot, "stop")
+        settings = self.game / "project.godot"
+        settings.write_text(settings.read_text(encoding="utf-8") + "\n; Привет 你好\n", encoding="utf-8")
         self.assertIn("No game was running", modot("feel")["note"])
+        self.assertIn("Привет", modot("do", "Привет")["error"])
         self.assertNotIn("note", modot("feel"))
         main = self.game / "main.gd"
         good = main.read_text()
@@ -328,6 +332,31 @@ class Building(unittest.TestCase):
         shutil.rmtree(self.game)  # the finished game must not need the project
         self.assertEqual(package.try_out(Path(built["program"])), (0, []))
 
+    def test_games_for_other_renderers_still_draw(self):
+        """The test game sets no renderer, which means Forward+, and the small players don't have it."""
+        project = self.game / "project.godot"
+        self.assertEqual(package.use_opengl(self.game), "forward_plus")
+        self.assertIn('[rendering]\n\nrenderer/rendering_method="gl_compatibility"', project.read_text())
+        project.write_text(project.read_text().replace('="gl_compat', '.mobile="mobile"\nrenderer/rendering_method="mobile"\nother="gl_compat'))
+        self.assertEqual(package.use_opengl(self.game), "mobile")
+        self.assertEqual(project.read_text().count("rendering_method"), 1)
+        self.assertEqual(package.use_opengl(self.game), "gl_compatibility")
+
+    @unittest.skipIf(DRAW == "off", "nothing to draw on")
+    def test_the_finished_game_opens_a_window(self):
+        built = package.build(self.game, [package.this_system()], self.temp / "out")["built"][package.this_system()]
+        env, display = dict(os.environ), None
+        if DRAW == "hidden":
+            display, env["DISPLAY"] = start_display(self.temp / "display.log")
+        try:
+            done = subprocess.run([built["program"], "--audio-driver", "Dummy", "--quit-after", "30"], env=env, timeout=60,
+                                  capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        finally:
+            if display:
+                display.kill()
+                display.wait()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
     def test_bots_and_tests_stay_out(self):
         (self.game / "tests").mkdir()
         (self.game / "tests/secret.gd").write_text("extends Node\n")
@@ -368,9 +397,19 @@ class Building(unittest.TestCase):
         served = self.temp / f"modot-template-{package.SYSTEMS['linux']}.zip"
         served.write_bytes(b"PK half a file")
         package.RELEASE, package.data_folder = self.temp.as_uri(), lambda: self.temp / "data"
-        with self.assertRaises(ModotError):
+        with self.assertRaises(ModotError), mock.patch.object(package, "engine_folder", lambda: None):
             self.real_template("linux")
         self.assertEqual([p for p in (self.temp / "data").rglob("*") if p.is_file()], [])
+
+    def test_3d_games_are_refused_clearly(self):
+        (self.game / "sky.tscn").write_text('[gd_scene format=3]\n\n[node name="Glow" type="WorldEnvironment"]\n')
+        with self.assertRaises(ModotError) as caught:
+            package.build(self.game, [package.this_system()], self.temp / "out")
+        self.assertEqual(caught.exception.extra, {"uses": ["WorldEnvironment"], "files": ["sky.tscn"]})
+        with mock.patch.dict(os.environ, MODOT_ENGINE=str(self.temp), MODOT_GODOT=""):
+            with self.assertRaises(ModotError) as caught:
+                import_new(self.game)
+        self.assertIn("standalone modot leaves out", str(caught.exception))
 
     def test_unknown_systems_are_named(self):
         with self.assertRaises(ModotError) as caught:

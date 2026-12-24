@@ -1,0 +1,6 @@
+target=template_release
+disable_3d=yes
+disable_physics_3d=yes
+disable_navigation_3d=yes
+disable_xr=yes
+optimize=speed

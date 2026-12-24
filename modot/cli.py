@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -388,6 +389,14 @@ def build_parser():
 
 
 def main():
+    sys.stdout.reconfigure(encoding="utf-8")  # Windows would refuse to print many letters otherwise
+    if getattr(sys, "frozen", False):
+        # Standalone modot carries its own libraries. Godot, Xvfb and ffmpeg must use the system's instead.
+        for name in ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"):
+            before = os.environ.pop(f"{name}_ORIG", None)
+            os.environ.pop(name, None)
+            if before:
+                os.environ[name] = before
     args = build_parser().parse_args()
     try:
         result = run(args)

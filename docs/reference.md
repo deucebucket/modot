@@ -121,6 +121,7 @@ Set the `MODOT_DRAW` environment variable to change the default.
 `--renderer` is `auto`, `project` or `compatibility`. `auto` uses the game's own renderer in a
 window, and OpenGL (Godot's Compatibility renderer) when hidden, because that works without a
 graphics card. OpenGL on the invisible display is always drawn by the processor, which is slow for 3D.
+Standalone modot always uses OpenGL.
 
 `--draw hidden --renderer project` keeps the game's own renderer. Forward+ and Mobile use Vulkan,
 which draws on the graphics card even on the invisible display, so 3D looks right and is fast, and
@@ -230,6 +231,7 @@ You don't need export presets or Godot's export templates.
 
 - A game with broken scripts is not built. If the finished game has errors, `ok` is false.
 - The first build for a system downloads a small player (from modot's releases) and keeps it.
+- Built games use Godot's Compatibility renderer (OpenGL). If yours is set to another, a `note` says so.
 - `modot/`, `tests/` and `test/` are left out. JSON, text, CSV and config files are included. If the project
   has an `export_presets.cfg`, the first preset's own include and exclude filters are used as well.
 - **Not covered:** 3D games, GDExtension plugins, custom icons, code signing and web or phone builds. Use
@@ -261,10 +263,11 @@ Closes the game, or the one named by `--session`. It also closes itself after 15
 | Problem | Fix |
 | --- | --- |
 | `modot: command not found` | Run `pipx ensurepath` or `uv tool update-shell`, then open a new terminal |
-| `Godot not found` | Install it, or set the `MODOT_GODOT` environment variable to the program |
+| `This game uses 3D parts` | Standalone modot is 2D only. Install Godot and set `MODOT_GODOT` to the program |
+| `Godot not found` | Install it, use standalone modot, or set the `MODOT_GODOT` environment variable to the program |
 | `This needs a game that can draw` | See [Pictures](#pictures) |
 | Colors or effects look wrong in pictures | They were drawn with OpenGL. Use `modot start --draw window` |
-| Textures, sounds or fonts fail to load | modot imports what changed when the game starts, so run `modot start` again. To import everything: `godot --headless --path <project> --import` |
+| Textures, sounds or fonts fail to load | modot imports what changed when the game starts, so run `modot start` again. To import everything again, delete the project's `.godot` folder first |
 | `Not started: these files are broken` | Fix the files in `broken`; `errors` has the lines |
 | `The game did not start` | Read `errors`, then run `modot check` |
 | `note` says this is the .NET build | Install .NET for C#, or point `MODOT_GODOT` at the standard build |

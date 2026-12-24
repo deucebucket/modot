@@ -18,7 +18,7 @@ from modot import filing, make, package, ready, trial
 from modot.cli import differences, film, parse_moves, shorten
 from modot.doc import doc
 from modot.platform import ModotError, drawing_mode, find_godot, start_display
-from modot.ready import import_new, import_now, refuse_broken
+from modot.ready import files, import_new, import_now, refuse_broken
 from modot.platform import find_xvfb
 from modot.session import Session, check, dotnet_missing, project_renderer, read_errors
 from modot.tests_of_game import run_tests
@@ -236,6 +236,17 @@ class Playing(unittest.TestCase):
         result = check(self.game)
         self.assertFalse(result["ok"])
         self.assertEqual(result["broken"], ["res://bad.gd"])
+
+    def test_a_project_inside_the_project_is_left_alone(self):
+        inner = self.game / "vendor" / "other"  # like a copy of a tool with its own test game
+        inner.mkdir(parents=True)
+        (inner / "project.godot").write_text("config_version=5\n")
+        (inner / "main.tscn").write_text('[gd_scene load_steps=2 format=3]\n[ext_resource type="Script" path="res://missing.gd" id="1"]\n'
+                                         '[node name="M" type="Node"]\nscript = ExtResource("1")\n')
+        (inner / "bad.gd").write_text('extends Node\nvar x: int = "no"\n')
+        result = check(self.game)
+        self.assertTrue(result["ok"], result)  # Godot itself skips folders with their own project.godot
+        self.assertFalse(any("vendor" in str(f) for f in files(self.game)))
 
     def test_new_art_is_imported_once(self):
         picture = self.game / "dot.png"

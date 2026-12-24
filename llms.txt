@@ -7,6 +7,7 @@
 - Basic loop, inside a Godot project: `modot check`, `modot start --seed 1`, `modot play "hold right 2s"`, `modot feel`. `play` also takes keys, mouse moves, clicks and typed text: `hold key:w 1s, turn 200 0, click Start, type "hi"`.
 - `modot test` runs the game's own tests. `modot --session NAME ...` keeps several games open at once.
 - Restart with `modot start` after editing; it imports new art and won't start with broken scripts. Read `errors` in the output even when the exit code is 0.
+- `modot new mygame` makes a running project. `modot edit x.tscn "add Sprite2D Body" "set Body.position = Vector2(1, 2)"` changes scenes and resources, checked by Godot. Don't write .tscn files by hand.
 - `modot build --for windows,linux,macos` packages the finished 2D game.
 - To see the game: `modot look --marks` for a screenshot with positions, `modot film "hold right 2s"` for video and stills. On Linux this uses Xvfb; elsewhere, start with `modot start --draw window`. For 3D on the graphics card without a window: `modot start --draw hidden --renderer project`.
 
@@ -15,6 +16,7 @@
 - [Agent guide](https://raw.githubusercontent.com/deucebucket/modot/main/skills/modot/SKILL.md): start here to use modot; also installable as a Claude Code skill
 - [README](https://raw.githubusercontent.com/deucebucket/modot/main/README.md): install, first run, agent setup, limits
 - [Command reference](https://raw.githubusercontent.com/deucebucket/modot/main/docs/reference.md): every option, output format, pictures, exit codes, troubleshooting
+- [Making a game](https://raw.githubusercontent.com/deucebucket/modot/main/docs/making.md): create projects, edit scenes and resources, settings, controls, moving files, import settings
 - [Fitting a game](https://raw.githubusercontent.com/deucebucket/modot/main/docs/fitting-a-game.md): add state, custom actions, bots and seeds to a game
 
 ## Optional

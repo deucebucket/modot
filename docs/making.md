@@ -1,0 +1,94 @@
+# Making a game from the command line
+
+Everything here is done by Godot's own code, without opening its editor. Names and types are checked, and
+files are saved the way the editor saves them. Scripts, shaders and JSON are plain text: write those directly.
+
+```sh
+modot new mygame && cd mygame       # a project that already runs, with a player, controls and a bot
+modot start && modot play "hold right 1s"
+```
+
+## Scenes and resources
+
+`modot edit <file.tscn or .tres> "<step>" "<step>" ...`
+
+Steps run in order, and **the file is saved only if every step worked**. An error names the step and suggests
+what you may have meant. Without steps, it shows what is in the file: each node, and the properties that differ from the
+defaults.
+
+```sh
+modot edit enemy.tscn \
+  "new CharacterBody2D Enemy" \
+  "add Sprite2D Look" \
+  "set Look.texture = res://art/enemy.png" \
+  "add CollisionShape2D Shape" \
+  "set Shape.shape = new CircleShape2D" \
+  "set Shape.shape.radius = 12" \
+  "group Enemy enemies"
+modot edit main.tscn "add res://enemy.tscn Foe" "set Foe.position = Vector2(400, 200)"
+```
+
+| Step | Does |
+| --- | --- |
+| `new Node2D Player` | Starts a file. Must come first. `--replace` allows overwriting one |
+| `add Sprite2D Body in Arm` | Adds a node, or a scene by its `res://` path. Without `in`, it goes in the first node |
+| `set Body.position = Vector2(10, 20)` | Sets a property. `set .x = ...` means the first node, or the open resource |
+| `call Map.set_cell(Vector2i(0, 0), 0, Vector2i(1, 0))` | Calls a method. What it returns is in `results` |
+| `rename Body Torso`, `move Body in Arm at 0`, `copy Body Body2`, `remove Body` | Node paths and animation tracks that point at a renamed or moved node are corrected |
+| `connect Timer.timeout -> Player._on_timer`, `disconnect ...` | Signals. The method must exist |
+| `editable Foe` | Lets this scene change the inside of another scene in it, as "Editable Children" does |
+| `group Body enemies`, `ungroup Body enemies`, `unique Body` | Groups, and `%Body` names |
+
+**Values** are written as in GDScript: `5`, `true`, `Vector2(1, 2)`, `"text"`, `[1, 2]`. Also:
+
+- `res://art/a.png` loads a file, and `new CircleShape2D` makes a resource inside this one
+- `#ff8800` is a color
+- `Center` works for a property with a list of choices, and `Timer.TIMER_PROCESS_PHYSICS` for any constant
+- text for a text property needs no quotes
+- inside `call`, use `res("res://a.png")`, `make("CircleShape2D")` and `node("Arm/Body")`
+
+A resource with its own file is changed in that file, not through a scene that uses it. In the same way, the
+inside of an instanced or inherited scene is changed in its own file, unless you make it `editable`.
+
+**Nothing is lost quietly.** Godot leaves out what it can't load when it saves, such as the properties of a script with
+a typo. So `edit` refuses to change a scene while anything it needs is missing or broken, and names it. Before
+writing the file, it opens the result again and compares.
+
+Godot loads the scene's scripts to do this, so their `_init` and property setters run, and so may autoloads.
+
+### Common jobs
+
+```sh
+# Sprite frames from separate pictures
+modot edit art/run.tres "new SpriteFrames" 'call .add_animation("run")' \
+  'call .add_frame("run", res("res://art/run1.png"))' 'call .add_frame("run", res("res://art/run2.png"))'
+
+# A looping animation that fades a node in
+modot edit fade.tres "new Animation" "set .length = 1.0" "set .loop_mode = Animation.LOOP_LINEAR" "call .add_track(0)" \
+  'call .track_set_path(0, "Body:modulate:a")' "call .track_insert_key(0, 0.0, 0.0)" "call .track_insert_key(0, 1.0, 1.0)"
+
+# A theme
+modot edit ui.tres "new Theme" 'call .set_color("font_color", "Label", Color(1, 0.8, 0))'
+```
+
+## Project settings, controls and autoloads
+
+`modot project` shows what differs from Godot's defaults. With steps, it changes `project.godot`:
+
+| Step | Does |
+| --- | --- |
+| `set display/window/size/viewport_width = 640` | Any setting. Unknown names are refused. Your own can go under `game/` |
+| `get ...`, `reset ...` | Reads one, or puts back its default |
+| `action jump key:Space pad:a mouse:left stick:left_y-` | Makes or replaces an input action. `deadzone 0.3` can follow |
+| `unaction jump` | Removes it |
+| `autoload Score res://score.gd`, `unautoload Score` | Scripts and scenes that are always loaded |
+
+## Files
+
+| Command | Does |
+| --- | --- |
+| `modot move art/a.png art/hero/a.png` | Moves or renames a file or folder, and corrects every scene, resource, script and setting that names it |
+| `modot uses art/a.png` | Lists what uses it: by path, by Godot's id, or by `class_name` |
+| `modot unused` | Lists files nothing seems to use. It can't see paths that scripts build while running |
+| `modot import "art/*.png"` | Shows import settings |
+| `modot import "art/*.png" mipmaps/generate=true` | Changes them and imports again |

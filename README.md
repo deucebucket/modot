@@ -16,6 +16,8 @@ each do a whole job and report back what happened, as one line of JSON.
 | `do` | Calls an action the game offers |
 | `check` | Loads every script and scene and lists what is broken |
 | `test` | Runs the game's own tests, and never hangs on a stuck one |
+| `new`, `edit`, `project` | Makes projects, and changes scenes, resources, settings and controls with Godot's own checks |
+| `move`, `uses`, `unused`, `import` | Moves files without breaking what points at them, and changes how art is imported |
 | `build` | Packages the finished game for Linux, Windows and macOS, and checks that it starts |
 
 The game keeps running but stays frozen between commands, so an agent never loses its place. Time
@@ -187,6 +189,7 @@ short functions to the game: see [Fitting a game](docs/fitting-a-game.md).
 
 ## Help
 
+- [Making a game](docs/making.md): projects, scenes, resources, settings and files
 - [Command reference](docs/reference.md): every option, the output format and exit codes
 - [Fitting a game](docs/fitting-a-game.md): state, bots, seeds and tests
 - [What changed in each version](CHANGELOG.md), and [what is planned](https://github.com/deucebucket/modot/milestones)

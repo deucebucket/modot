@@ -3,6 +3,15 @@
 Versions follow [semantic versioning](https://semver.org). Before 1.0, a new minor version may change commands.
 What is planned is in the [milestones](https://github.com/deucebucket/modot/milestones).
 
+## Unreleased
+
+- **`modot new`** makes a project that already runs.
+- **`modot edit`** makes and changes scenes and resources with Godot's own checks. All steps are saved, or none,
+  and it refuses to save anything Godot would drop.
+- **`modot project`** changes settings, input actions and autoloads.
+- **`modot move`**, **`uses`**, **`unused`** and **`import`** do what the editor's FileSystem and Import docks do.
+- A game without a main scene says so at once.
+
 ## 0.4.0
 
 - **Standalone modot:** one download with a trimmed Godot 4.8 inside, for Linux, Windows and macOS. Needs no Godot

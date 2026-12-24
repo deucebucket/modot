@@ -504,7 +504,8 @@ class Places(unittest.TestCase):
         if draw != "off":
             look = self.session.ask({"cmd": "look", "path": str(self.game.parent / "look.png")})
             seen = {item["name"]: item["rect"] for item in look["seen"]}
-            scale = look["size"][1] / 648  # a screen smaller than the window asked for shrinks it, bars and all
+            # A screen smaller than the window asked for shrinks it. Only a stretched game shrinks with it, bars and all.
+            scale = look["size"][1] / 648 if how == "bars" else 1
             for name, rect in (("Menu", [400, 400]), ("Crate", [600, 100, 40, 40])):
                 for got, wanted in zip(seen[name], rect):
                     self.assertAlmostEqual(got, wanted * scale, delta=1, msg=f"{how}: {name} {seen[name]}, scale {scale}")

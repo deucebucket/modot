@@ -60,7 +60,7 @@ def session_folder(project):
 
 def engine_folder():
     """The trimmed Godot that comes with standalone modot, or None for the add-on."""
-    folder = os.environ.get("MODOT_ENGINE") or getattr(sys, "frozen", False) and Path(sys.executable).parent / "engine"
+    folder = os.environ.get("MODOT_ENGINE") or getattr(sys, "frozen", False) and Path(sys.executable).resolve().parent / "engine"
     return Path(folder) if folder else None
 
 

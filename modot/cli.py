@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -70,6 +71,24 @@ def differences(before, after, path=""):
             out[f"{path}[{i}]"] = [None, after[i]]
         return out
     return {} if before == after else {path: [before, after]}
+
+
+def shorten(result):
+    """Lists many things of one kind once, and leaves out what a zoomed picture doesn't show."""
+    crop, groups = result.get("crop"), {}
+    for item in result["seen"]:
+        x, y, w, h = item["rect"]
+        if crop and not (x < crop[0] + crop[2] and x + w > crop[0] and y < crop[1] + crop[3] and y + h > crop[1]):
+            continue
+        same = tuple((k, v) for k, v in item.items() if k != "rect")
+        groups.setdefault(same, []).append(item["rect"])
+    seen = []
+    for same, rects in groups.items():
+        if len(rects) > 2:
+            seen.append({**dict(same), "count": len(rects), "rects": rects})
+        else:
+            seen += [{**dict(same), "rect": rect} for rect in rects]
+    return {**result, "seen": seen}
 
 
 def picture_path(session, kind, suffix, out=None):
@@ -153,8 +172,8 @@ def perform(args, project, session):
         refuse_broken(project, session.folder)
         session.start(draw=drawing_mode(None))
     if args.command == "look":
-        return session.ask({"cmd": "look", "node": args.node, "marks": args.marks,
-                            "path": str(picture_path(session, "look", ".png", args.out))})
+        return shorten(session.ask({"cmd": "look", "node": args.node, "marks": args.marks,
+                                    "path": str(picture_path(session, "look", ".png", args.out))}))
     if args.command == "feel":
         return session.ask({"cmd": "feel", "node": args.node})
     if args.command == "do":
@@ -261,6 +280,13 @@ def build_parser():
 
 
 def main():
+    if getattr(sys, "frozen", False):
+        # Standalone modot carries its own libraries. Godot, Xvfb and ffmpeg must use the system's instead.
+        for name in ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"):
+            before = os.environ.pop(f"{name}_ORIG", None)
+            os.environ.pop(name, None)
+            if before:
+                os.environ[name] = before
     args = build_parser().parse_args()
     try:
         result = run(args)

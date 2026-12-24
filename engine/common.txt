@@ -33,3 +33,6 @@ module_enet_enabled=yes
 module_websocket_enabled=yes
 module_mbedtls_enabled=yes
 module_zip_enabled=yes
+d3d12=no
+metal=no
+angle=no

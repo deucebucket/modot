@@ -1,0 +1,287 @@
+extends SceneTree
+## Runs inside the game in place of the normal main loop. The game stays frozen between
+## commands and advances an exact number of ticks per command, so an agent never loses its
+## place and the same inputs always give the same result.
+##
+## Protocol: one JSON object per line over localhost TCP, each carrying the session token.
+
+const IDLE_LIMIT_MS := 15 * 60 * 1000
+
+var _server := TCPServer.new()
+var _peer: StreamPeerTCP
+var _inbox := ""
+var _args := {}
+var _announced := false
+var _last_command_ms := 0
+
+var _running := false
+var _ticks_done := 0
+var _ticks_wanted := 0
+var _events: Array = []
+var _bot: RefCounted
+var _held := {}
+var _tick_usec := PackedInt64Array()
+var _last_usec := 0
+
+
+func _initialize() -> void:
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--modot-"):
+			var pair := arg.trim_prefix("--modot-").split("=", true, 1)
+			_args[pair[0]] = pair[1]
+	paused = true
+	_last_command_ms = Time.get_ticks_msec()
+	if _args.has("check"):
+		return
+	var error := _server.listen(0, "127.0.0.1")
+	if error != OK:
+		push_error("modot: cannot listen: %s" % error_string(error))
+		quit(1)
+		return
+	change_scene_to_file(_args.get("scene", ProjectSettings.get_setting("application/run/main_scene")))
+
+
+func _physics_process(_delta: float) -> bool:
+	if _args.has("check"):
+		_check_scripts()
+		return true
+	if _running:
+		_advance()
+		return false
+	if not _announced and current_scene != null:
+		_announced = true
+		var ready_file := FileAccess.open(_args["ready"], FileAccess.WRITE)
+		ready_file.store_string(str(_server.get_local_port()))
+	_listen()
+	if not _running:
+		OS.delay_msec(2)  # idle: keep the CPU free
+	return Time.get_ticks_msec() - _last_command_ms > IDLE_LIMIT_MS
+
+
+func _listen() -> void:
+	if _server.is_connection_available():
+		_peer = _server.take_connection()
+		_inbox = ""
+	if _peer == null:
+		return
+	_peer.poll()
+	if _peer.get_status() != StreamPeerTCP.STATUS_CONNECTED:
+		_peer = null
+		return
+	var waiting := _peer.get_available_bytes()
+	if waiting > 0:
+		_inbox += _peer.get_utf8_string(waiting)
+	if not _inbox.contains("\n"):
+		return
+	var line := _inbox.get_slice("\n", 0)
+	_inbox = ""
+	var request: Variant = JSON.parse_string(line)
+	if not request is Dictionary or request.get("token") != _args["token"]:
+		_peer.disconnect_from_host()
+		_peer = null
+		return
+	_last_command_ms = Time.get_ticks_msec()
+	match request["cmd"]:
+		"play": _play(request)
+		"feel": _reply(_feel(request.get("node", "")))
+		"do": _reply(_do(request["name"], request.get("args", [])))
+		"quit":
+			_reply({"ok": true})
+			quit()
+		_: _reply({"error": "unknown command"})
+
+
+func _reply(data: Dictionary) -> void:
+	_peer.put_data((JSON.stringify(data) + "\n").to_utf8_buffer())
+
+
+# --- play ---
+
+func _play(request: Dictionary) -> void:
+	_events = request.get("events", [])
+	for event: Dictionary in _events:
+		var action := _resolve_action(event["action"])
+		if action == "":
+			_reply({"error": "no input action '%s'" % event["action"], "actions": _own_actions()})
+			return
+		event["action"] = action
+	_bot = null
+	if request.has("bot"):
+		var script: Variant = load(request["bot"])
+		if script == null:
+			_reply({"error": "no bot at %s" % request["bot"]})
+			return
+		_bot = script.new()
+	_ticks_done = 0
+	_ticks_wanted = int(request["ticks"])
+	_tick_usec.clear()
+	_last_usec = 0
+	_running = true
+	paused = false
+	_advance()
+
+
+func _advance() -> void:
+	var now := Time.get_ticks_usec()
+	if _last_usec > 0:
+		_tick_usec.append(now - _last_usec)
+	_last_usec = now
+	if _ticks_done >= _ticks_wanted or _is_over():
+		_finish()
+		return
+	if _bot != null:
+		var wanted: Dictionary = _bot.act(_contract())
+		for action: String in _held.keys():
+			if not wanted.get(action, false):
+				_hold(action, false)
+		for action: String in wanted:
+			if wanted[action] and not _held.has(action):
+				_hold(action, true)
+	for event: Dictionary in _events:
+		if int(event["tick"]) == _ticks_done:
+			_hold(event["action"], event["down"])
+	_ticks_done += 1
+
+
+func _finish() -> void:
+	_running = false
+	paused = true
+	for action: String in _held.keys():
+		_hold(action, false)
+	_last_command_ms = Time.get_ticks_msec()
+	var sorted := _tick_usec.duplicate()
+	sorted.sort()
+	var total := 0
+	for usec in sorted:
+		total += usec
+	var n := maxi(sorted.size(), 1)
+	_reply({
+		"ticks": _ticks_done, "seconds": float(_ticks_done) / Engine.physics_ticks_per_second,
+		"over": _is_over(), "state": _feel(""),
+		"tick_ms": {"avg": snappedf(total / 1000.0 / n, 0.01),
+			"p95": snappedf(sorted[int((n - 1) * 0.95)] / 1000.0, 0.01) if sorted else 0.0,
+			"max": snappedf(sorted[-1] / 1000.0, 0.01) if sorted else 0.0},
+	})
+
+
+func _hold(action: String, down: bool) -> void:
+	if down:
+		Input.action_press(action)
+		_held[action] = true
+	else:
+		Input.action_release(action)
+		_held.erase(action)
+
+
+## Lets an agent say "right" whether the game calls it right, move_right or ui_right.
+func _resolve_action(action: String) -> String:
+	for candidate: String in [action, "move_" + action, "ui_" + action]:
+		if InputMap.has_action(candidate):
+			return candidate
+	return ""
+
+
+func _own_actions() -> Array:
+	return InputMap.get_actions().filter(func(a: StringName) -> bool: return not a.begins_with("ui_"))
+
+
+# --- feel / do ---
+
+## A game joins in by adding one node to the "modot" group with any of:
+## modot_state() -> Dictionary, modot_over() -> bool, and modot_<name>(...) for custom actions.
+func _contract() -> Node:
+	return get_first_node_in_group("modot")
+
+
+func _is_over() -> bool:
+	var node := _contract()
+	return node != null and node.has_method("modot_over") and node.modot_over()
+
+
+func _feel(path: String) -> Dictionary:
+	if path != "":
+		var target := current_scene.get_node_or_null(path)
+		if target == null:
+			target = root.get_node_or_null(path)
+		if target == null:
+			target = current_scene.find_child(path, true, false)
+		if target == null:
+			return {"error": "no node '%s'" % path, "tree": _tree(current_scene, 3)}
+		return _describe(target)
+	var node := _contract()
+	if node != null and node.has_method("modot_state"):
+		return node.modot_state()
+	return {"scene": current_scene.scene_file_path, "tree": _tree(current_scene, 3)}
+
+
+func _describe(node: Node) -> Dictionary:
+	var info := {"node": str(node.get_path()), "type": node.get_class()}
+	for property in ["position", "rotation", "velocity", "visible", "text"]:
+		if property in node:
+			info[property] = _plain(node.get(property))
+	for property in node.get_property_list():
+		if property["usage"] & PROPERTY_USAGE_SCRIPT_VARIABLE:
+			info[property["name"]] = _plain(node.get(property["name"]))
+	if node.get_child_count() > 0:
+		info["children"] = _tree(node, 1)
+	return info
+
+
+func _plain(value: Variant) -> Variant:
+	match typeof(value):
+		TYPE_NIL, TYPE_BOOL, TYPE_INT, TYPE_FLOAT:
+			return value
+		TYPE_VECTOR2:
+			return [snappedf(value.x, 0.01), snappedf(value.y, 0.01)]
+	if typeof(value) >= TYPE_ARRAY and value.size() > 12:
+		return "%d items" % value.size()
+	return str(value).left(400)
+
+
+func _tree(node: Node, depth: int) -> Array:
+	var names := []
+	for child in node.get_children().slice(0, 30):
+		var label := "%s (%s)" % [child.name, child.get_class()]
+		if depth > 1 and child.get_child_count() > 0:
+			names.append({label: _tree(child, depth - 1)})
+		else:
+			names.append(label)
+	return names
+
+
+func _do(action: String, args: Array) -> Dictionary:
+	var node := _contract()
+	var method := "modot_" + action
+	if node == null or not node.has_method(method):
+		var known := []
+		if node != null:
+			for entry in node.get_method_list():
+				if entry["name"].begins_with("modot_"):
+					known.append(entry["name"].trim_prefix("modot_"))
+		return {"error": "game has no action '%s'" % action, "actions": known}
+	return {"result": _plain(node.callv(method, args)), "state": _feel("")}
+
+
+# --- check ---
+
+func _check_scripts() -> void:
+	var bad := []
+	var total := 0
+	for path in _files("res://"):
+		total += 1
+		var resource := load(path)
+		if resource == null or (resource is GDScript and not resource.can_instantiate()):
+			bad.append(path)
+	var out := FileAccess.open(_args["check"], FileAccess.WRITE)
+	out.store_string(JSON.stringify({"checked": total, "broken": bad}))
+
+
+func _files(dir: String) -> Array:
+	var found := []
+	for file in DirAccess.get_files_at(dir):
+		if file.get_extension() in ["gd", "tscn"]:
+			found.append(dir.path_join(file))
+	for sub in DirAccess.get_directories_at(dir):
+		if not sub.begins_with(".") and sub != "addons":
+			found.append_array(_files(dir.path_join(sub)))
+	return found

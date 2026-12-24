@@ -1,0 +1,30 @@
+extends Node2D
+## Walk right to the goal. Small enough to know the right answer to every test.
+
+var speed := 0.0
+var steps := 0
+
+
+func _ready() -> void:
+	add_to_group("modot")
+	var items: Array = JSON.parse_string(FileAccess.get_file_as_string("res://data/things.json"))
+	speed = items[0]["speed"]
+
+
+func _physics_process(_delta: float) -> void:
+	steps += 1
+	if Input.is_action_pressed("ui_right"):
+		position.x += speed
+
+
+func modot_state() -> Dictionary:
+	return {"x": position.x, "steps": steps}
+
+
+func modot_over() -> bool:
+	return position.x >= 1000.0
+
+
+func modot_break() -> void:
+	var nothing: Node = null
+	nothing.queue_free()

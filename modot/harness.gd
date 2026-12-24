@@ -697,6 +697,10 @@ func _files(dir: String) -> Array:
 		if file.get_extension() in ["gd", "tscn"]:
 			found.append(dir.path_join(file))
 	for sub in DirAccess.get_directories_at(dir):
-		if not sub.begins_with(".") and sub != "addons":
-			found.append_array(_files(dir.path_join(sub)))
+		var inside := dir.path_join(sub)
+		# Godot skips folders with .gdignore, and folders that are projects of their own
+		if sub.begins_with(".") or sub == "addons" or FileAccess.file_exists(inside.path_join(".gdignore")) \
+				or FileAccess.file_exists(inside.path_join("project.godot")):
+			continue
+		found.append_array(_files(inside))
 	return found

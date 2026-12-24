@@ -22,7 +22,7 @@ LIST_CAP = 50
 
 
 def files(project, folder=None):
-    """Every file Godot would look at: nothing hidden, and nothing in a folder with .gdignore. Each file comes once,
+    """Every file Godot would look at: nothing hidden, nothing in a folder with .gdignore or its own project.godot. Each file comes once,
     by its own path where it has one: links are followed only where they stay inside the project and lead to
     something not already listed, so a link can't lead out, round in a circle, or hide a file behind another name."""
     root = project.resolve()
@@ -49,8 +49,8 @@ def _walk(folder, root, seen, links):
         entries = sorted(folder.iterdir())
     except OSError:
         return
-    if any(e.name == ".gdignore" for e in entries):
-        return
+    if any(e.name == ".gdignore" for e in entries) or real != root and any(e.name == "project.godot" for e in entries):
+        return  # Godot skips these: hidden on purpose, or a project of its own
     for entry in entries:
         if entry.name.startswith("."):
             continue

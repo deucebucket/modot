@@ -8,10 +8,9 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from .platform import ModotError, find_importer, game_environment
+from .platform import ModotError, find_importer, game_environment, own_scripts
 from .session import read_errors
 
-HAND = Path(__file__).with_name("hand.gd")
 WORD = r'(?:"[^"]+"|\S+)'  # names with spaces go in quotes
 
 EDITS = [  # (pattern, example)
@@ -75,7 +74,7 @@ def ask_godot(project, request):
         asked.write_text(json.dumps(request), encoding="utf-8")
         with open(log, "w") as out:
             try:
-                subprocess.run([find_importer(), "--headless", "--path", str(project), "--script", str(HAND), "--",
+                subprocess.run([find_importer(), "--headless", "--path", str(project), "--script", str(own_scripts() / "hand.gd"), "--",
                                 f"--modot-request={asked.as_posix()}", f"--modot-answer={answer.as_posix()}"],
                                stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, timeout=120,
                                env=game_environment())

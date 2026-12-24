@@ -20,7 +20,7 @@ from modot.cli import differences, film, parse_moves, shorten
 from modot.doc import doc
 from modot.platform import ModotError, drawing_mode, find_godot, start_display
 from modot.ready import import_new, import_now, refuse_broken
-from modot.platform import find_xvfb
+from modot.platform import find_xvfb, own_scripts
 from modot.session import Session, check, dotnet_missing, project_renderer, read_errors
 from modot.tests_of_game import run_tests
 

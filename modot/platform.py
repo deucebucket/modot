@@ -77,6 +77,22 @@ def _session_base():
     raise ModotError(f"Can't make a folder for the game's session in any of {', '.join(map(str, places))}.")
 
 
+def own_scripts():
+    """modot's GDScript files, copied to a folder of this user's. Godot 4.4 and newer write a .uid file beside every
+    script they run, which must not land in the installed package or a clone of the repo."""
+    sources = sorted(Path(__file__).parent.glob("*.gd"))
+    digest = hashlib.sha256(b"".join(s.name.encode() + s.read_bytes() for s in sources)).hexdigest()[:16]
+    folder = _session_base() / f"scripts-{digest}"
+    if not (folder / "copied").is_file():
+        private_folder(folder)
+        for source in sources:  # whole files only, even with two modots starting at once
+            part = folder / f"{source.name}.{os.getpid()}"
+            shutil.copyfile(source, part)
+            os.replace(part, folder / source.name)
+        (folder / "copied").touch()
+    return folder
+
+
 def private_folder(folder, fix=True):
     """Makes sure `folder` is a real folder of this user's that nobody else can write to, or refuses. Someone who
     made it first, or put a link in its place, could read or swap the token that commands the game. With `fix`,

@@ -12,9 +12,8 @@ import time
 from pathlib import Path
 
 from .platform import (NO_DRAWING, RENDERERS, ModotError, detached, drawing_options, find_godot, game_environment,
-                       potato_asked, private_folder, session_folder, start_display, wait_until_gone)
+                       own_scripts, potato_asked, private_folder, session_folder, start_display, wait_until_gone)
 
-HARNESS = Path(__file__).with_name("harness.gd")
 
 
 def find_project(start):
@@ -75,7 +74,7 @@ def read_errors(log, offset=0):
 def godot_command(project, *user_args, draw="off", renderer="auto"):
     # --fixed-fps makes every loop exactly one tick and lets the game run faster than real time.
     return [find_godot(), *drawing_options(draw, renderer), "--path", str(project), "--fixed-fps", "60",
-            "--script", str(HARNESS), "--", *user_args]
+            "--script", str(own_scripts() / "harness.gd"), "--", *user_args]
 
 
 class Session:

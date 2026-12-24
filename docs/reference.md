@@ -110,12 +110,32 @@ Pictures are saved outside the project, so Godot doesn't import them: in `~/.cac
 `~/Library/Caches/modot` on macOS and `%LOCALAPPDATA%\modot\pictures` on Windows. modot doesn't
 delete them.
 
-**Xvfb without admin rights**, on Debian or Ubuntu:
+**Xvfb without admin rights.** modot looks for `~/.local/share/modot/xvfb/usr/bin/Xvfb`, so unpack
+the package there. On Debian or Ubuntu:
 
 ```sh
 cd "$(mktemp -d)" && apt-get download xvfb
 dpkg-deb -x xvfb_*.deb ~/.local/share/modot/xvfb
 ```
+
+On Fedora, including image-based ones where nothing can be installed:
+
+```sh
+cd "$(mktemp -d)" && dnf download xorg-x11-server-Xvfb
+mkdir -p ~/.local/share/modot/xvfb && rpm2cpio xorg-x11-server-Xvfb-*.rpm | (cd ~/.local/share/modot/xvfb && cpio -idm)
+```
+
+On Arch:
+
+```sh
+cd "$(mktemp -d)" && curl -fsSLo xvfb.pkg.tar.zst https://archlinux.org/packages/extra/x86_64/xorg-server-xvfb/download/
+mkdir -p ~/.local/share/modot/xvfb && tar --zstd -xf xvfb.pkg.tar.zst -C ~/.local/share/modot/xvfb usr
+```
+
+If `modot start --draw hidden` then says the display did not start, its log names what is missing.
+`ldd ~/.local/share/modot/xvfb/usr/bin/Xvfb | grep "not found"` lists missing libraries; unpack
+their packages into the same folder and add its `usr/lib` or `usr/lib64` to `LD_LIBRARY_PATH`. A
+desktop computer usually has them all already.
 
 Or point `MODOT_XVFB` at the program, wherever it is.
 

@@ -16,7 +16,7 @@ from . import filing, make
 from .doc import doc
 from .package import SYSTEMS, build, this_system
 from .platform import ModotError, drawing_mode, picture_folder
-from .ready import import_new, refuse_broken
+from .ready import import_new, import_now, refuse_broken
 from .session import Session, check, find_project, read_errors
 from .tests_of_game import run_tests
 
@@ -249,8 +249,10 @@ def run(args):
         return doc(args.words, args.all)
     project = find_project(args.project)
     session = Session.for_project(project, args.session)
-    starts = args.command in ("start", "check", "test", "try", "curve", "build", "edit", "project", "move", "uses", "unused", "import") \
-        or args.command != "stop" and session.info() is None
+    import_now_asked = args.command == "import" and not args.words  # it imports itself, and says what failed
+    starts = not import_now_asked and (
+        args.command in ("start", "check", "test", "try", "curve", "build", "edit", "project", "move", "uses", "unused", "import")
+        or args.command != "stop" and session.info() is None)
     imported = import_new(project) if starts else []
     fresh = starts and args.command in ("play", "film", "look", "feel", "do")
     result = perform(args, project, session)
@@ -274,7 +276,9 @@ def perform(args, project, session):
     if args.command == "unused":
         return filing.unused(project)
     if args.command == "import":
-        return filing.imports(project, args.words)
+        if args.all and args.words:
+            raise ModotError("--all imports everything again, so it takes no files or settings.")
+        return filing.imports(project, args.words) if args.words else import_now(project, args.all)
     if args.command == "project":
         return make.settings(project, args.steps)
     if args.command == "build":
@@ -429,8 +433,10 @@ def build_parser():
     users = commands.add_parser("uses", help="list what uses a file")
     users.add_argument("file")
     commands.add_parser("unused", help="list files nothing seems to use")
-    bring = commands.add_parser("import", help="show or change how art, sound and fonts are imported")
-    bring.add_argument("words", nargs="+", metavar="file or setting=value", help="e.g. 'art/*.png' mipmaps/generate=true")
+    bring = commands.add_parser("import", help="import new art now and say what failed; or show or change import settings")
+    bring.add_argument("words", nargs="*", metavar="file or setting=value",
+                       help="files to show the settings of, and setting=value to change them, e.g. 'art/*.png' mipmaps/generate=true")
+    bring.add_argument("--all", action="store_true", help="import every importable file again, not just what changed")
 
     package = commands.add_parser("build", help="package the finished game for people to play")
     package.add_argument("--for", dest="systems", type=lambda s: s.split(","), help=f"any of {','.join(SYSTEMS)} (default: this one)")

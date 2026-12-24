@@ -225,6 +225,28 @@ doesn't compile and missing files, not mistakes that only happen during play.
 The .NET build of Godot complains at every start when .NET is not installed. Those lines are about
 Godot, not the game, so they are left out of `errors`, and `note` says so. GDScript works; C# doesn't.
 
+## import
+
+`modot import [--all]`, `modot import FILES [setting=value ...]`
+
+Without files, imports new art, sound and models now, and says what failed. With files, it shows
+their import settings, or changes them and imports again: see [Making a game](making.md#files). Other commands do this quietly before
+they start a game. This one tells you whether Godot managed it:
+
+```json
+{"ok": false, "imported": 158, "failed": [{"file": "models/crate.glb", "error": "..."}], "unknown": ["art/logo.psd"], "seconds": 41.2}
+```
+
+`imported` counts the files that went in. `failed` has each file Godot could not import, with its
+`error`, and `ok` is then false. `unknown` lists art, sound and video formats Godot has no importer
+for, such as `.psd` and `.mp4`, so they are not ignored without a word. Plain project files are not
+listed. Long lists are cut at 50, and `more_failed` and `more_unknown` say how many are left.
+
+Without `--all` it imports what changed. A file that failed is not tried again until it changes.
+`--all` looks at every importable file, and reports the ones that failed before as well. When
+nothing changed, Godot is not started and `imported` is 0. To retry a failed file, fix it, or delete
+its `.import` file.
+
 ## test
 
 `modot test [NAME ...] [--limit 60s] [--jobs 2] [--arg ARG]`

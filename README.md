@@ -15,6 +15,7 @@ each do a whole job and report back what happened, as one line of JSON.
 | `curve` | Plays many runs with different bots and shows how they unfold over time |
 | `do` | Calls an action the game offers |
 | `check` | Loads every script and scene and lists what is broken |
+| `import` | Imports new art and sound now, and says which files failed |
 | `test` | Runs the game's own tests, and never hangs on a stuck one |
 | `doc` | Looks up Godot's classes, methods and properties, offline |
 | `new`, `edit`, `project` | Makes projects, and changes scenes, resources, settings and controls with Godot's own checks |

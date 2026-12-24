@@ -18,7 +18,7 @@ from modot import filing, make, package, ready, trial
 from modot.cli import differences, film, parse_moves, shorten
 from modot.doc import doc
 from modot.platform import ModotError, drawing_mode, find_godot, start_display
-from modot.ready import import_new, refuse_broken
+from modot.ready import import_new, import_now, refuse_broken
 from modot.platform import find_xvfb
 from modot.session import Session, check, dotnet_missing, project_renderer, read_errors
 from modot.tests_of_game import run_tests
@@ -234,6 +234,38 @@ class Playing(unittest.TestCase):
         self.assertEqual(import_new(self.game), ["dot.png"])
         os.utime(picture)  # touched, but the same picture
         self.assertEqual(import_new(self.game), [])
+
+    def test_import_says_what_failed(self):
+        chunk = lambda kind, body: struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+        (self.game / "art").mkdir()
+        (self.game / "art/good.png").write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 4, 4, 8, 2, 0, 0, 0))
+                                                + chunk(b"IDAT", zlib.compress((b"\0" + bytes(12)) * 4)) + chunk(b"IEND", b""))
+        (self.game / "art/bad.png").write_bytes(bytes(range(7, 200)))
+        (self.game / "art/bad.wav").write_bytes(bytes(range(7, 200)))
+        (self.game / "art/layers.psd").write_bytes(b"made up")
+        (self.game / "notes.txt").write_text("not art")
+        result = import_now(self.game)
+        self.assertEqual(result["imported"], 1)
+        self.assertEqual([f["file"] for f in result["failed"]], ["art/bad.png", "art/bad.wav"])
+        self.assertTrue(all(f["error"] for f in result["failed"]))
+        self.assertEqual(result["unknown"], ["art/layers.psd"])
+        self.assertIs(result["ok"], False)
+        again = import_now(self.game)  # the png is not tried again, the wav still can't be imported
+        self.assertEqual(again["imported"], 0)
+        self.assertEqual([f["file"] for f in again["failed"]], ["art/bad.wav"])
+        everything = import_now(self.game, everything=True)
+        self.assertEqual(everything["imported"], 1)
+        self.assertIn("art/bad.png", [f["file"] for f in everything["failed"]])
+
+    def test_one_import_command_for_both_jobs(self):
+        def modot(*words):
+            done = subprocess.run([sys.executable, "-m", "modot", "import", *words, "-p", str(self.game)],
+                                  capture_output=True, text=True, encoding="utf-8", cwd=GAME.parent.parent)
+            return json.loads(done.stdout)
+        (self.game / "dot.png").write_bytes(tiny_png())
+        self.assertEqual(modot()["imported"], 1)  # no files: import now, and say how it went
+        self.assertIn("res://dot.png", modot("dot.png")["import_settings"])  # files: their settings
+        self.assertIn("error", modot("--all", "dot.png"))
 
     def test_a_broken_game_is_not_started(self):
         folder = self.game.parent / "session"

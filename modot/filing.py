@@ -81,7 +81,7 @@ def move(project, old, new):
     odd, renamed = [], {}
     for script in (f for f in _texts(project) if f.suffix in (".gd", ".gdshader", ".gdshaderinc")):
         for near in NEAR.findall(_read(script)):
-            if (script in inside) != ((script.parent / near).resolve() in inside):
+            if (script in inside) != (_beside(script, near) in inside):
                 odd.append(f"{resource_path(project, str(script))}: {near}")
     if odd:
         raise ModotError("These scripts load files by a path relative to themselves, which would break. "
@@ -125,10 +125,16 @@ def move(project, old, new):
     return result
 
 
+def _beside(script, near):
+    """The file a script names by a path relative to itself. Not resolved: the project's own paths aren't either,
+    and resolving would follow links, such as the temp folder on macOS."""
+    return Path(os.path.normpath(script.parent / near))
+
+
 def _users(project, path):
     file = project / path[6:]
     pattern, uid = _pattern(path, file.is_dir()), _uid(file) if file.is_file() else None
-    found, real = [], file.resolve()  # resolved like the paths it's compared with: temp folders are often links
+    found = []
     for other in _texts(project):
         if other == file or other.suffix == ".import":
             continue
@@ -136,7 +142,7 @@ def _users(project, path):
         name = re.search(r"^class_name\s+(\w+)", _read(file), re.M) if file.suffix == ".gd" and file.is_file() else None
         if pattern.search(text) or uid and re.search(re.escape(uid) + r"\b", text) \
                 or name and re.search(rf"\b{name[1]}\b", text) \
-                or other.suffix in (".gd", ".gdshader", ".gdshaderinc") and any((other.parent / n).resolve() == real for n in NEAR.findall(text)):
+                or other.suffix in (".gd", ".gdshader", ".gdshaderinc") and any(_beside(other, n) == file for n in NEAR.findall(text)):
             found.append(resource_path(project, str(other)))
     for other in files(project):
         if other.suffix in BINARY and other != file:

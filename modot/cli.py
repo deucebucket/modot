@@ -359,6 +359,7 @@ def debug(args, project):
         answer["errors"] = result["errors"]
     return answer
 
+
 QUIET = ("image", "video", "sheet", "beside", "note", "errors", "not_as_players_see", "potato")
 
 

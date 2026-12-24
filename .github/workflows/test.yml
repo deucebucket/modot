@@ -18,7 +18,7 @@ jobs:
         include:
           - { name: Linux, os: ubuntu-latest, python: "3.11", build: linux.x86_64, draw: hidden }
           - { name: Linux ARM, os: ubuntu-24.04-arm, python: "3.13", build: linux.arm64, draw: hidden }
-          - { name: macOS, os: macos-latest, python: "3.13", build: macos.universal, draw: window }
+          - { name: macOS, os: macos-latest, python: "3.13", build: macos.arm64, draw: window }
           - { name: Windows, os: windows-latest, python: "3.13", build: win64.exe, draw: window }
     defaults:
       run:
@@ -40,7 +40,11 @@ jobs:
             Windows) folder="$(cygpath "$LOCALAPPDATA")/modot/godot" ;;
           esac
           mkdir -p "$folder"
-          unzip -q godot.zip -d "$folder"
+          if [ "$RUNNER_OS" = Windows ]; then
+            python -m zipfile -e godot.zip "$folder"
+          else
+            unzip -q godot.zip -d "$folder"
+          fi
           rm godot.zip
       - name: Install modot
         run: python -m pip install .

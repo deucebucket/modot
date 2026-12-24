@@ -16,7 +16,7 @@ from . import filing, make
 from .doc import doc
 from .debugging import Debugger, breakpoints, slowest
 from .package import SYSTEMS, build, this_system
-from .platform import ModotError, drawing_mode, picture_folder
+from .platform import ModotError, drawing_mode, eval_asked, picture_folder
 from .ready import import_new, import_now, refuse_broken
 from .session import Session, check, find_project, read_errors
 from .tests_of_game import run_tests
@@ -316,9 +316,16 @@ def play_request(args):
     return request
 
 
+EVAL_ON = "on: eval, debug and play --until take any GDScript, and run it"
+EVAL_OFF = "off: eval, debug and play --until run any code, so they need it switched on: modot start --eval, or MODOT_EVAL=1"
+DEBUG_OFF = "debug runs any code it is given, so it needs it switched on: modot debug --eval, or MODOT_EVAL=1"
+
+
 def debug(args, project):
     """Plays a new game of its own under Godot's debugger, which stops at script errors or at given lines, or,
     with --slowest, times every script function."""
+    if not (args.code or eval_asked()):
+        raise ModotError(DEBUG_OFF)
     request = play_request(args)
     if args.slowest:
         if args.at:
@@ -332,7 +339,7 @@ def debug(args, project):
     with tempfile.TemporaryDirectory(prefix="modot-debug-") as folder:
         session = Session(project, Path(folder) / "session")
         try:
-            session.start(seed=args.seed, scene=args.scene, game_args=args.arg, debugger=debugger, options=options)
+            session.start(seed=args.seed, scene=args.scene, game_args=args.arg, debugger=debugger, options=options, code=True)
             result = session.ask(request)
         except ModotError as error:
             if not debugger.stops:
@@ -413,9 +420,11 @@ def perform(args, project, session):
         session.stop()  # a refused start must not leave the old version answering
         if not args.anyway:
             refuse_broken(project, session.folder)
+        code = args.code or eval_asked()
         session.start(seed=args.seed, scene=args.scene, game_args=args.arg,
-                      draw=drawing_mode(args.draw), renderer=args.renderer, potato=args.potato)
-        result = {"started": str(project), "state": session.ask({"cmd": "feel"})}
+                      draw=drawing_mode(args.draw), renderer=args.renderer, potato=args.potato, code=code)
+        result = {"started": str(project), "state": session.ask({"cmd": "feel"}),
+                  "eval": EVAL_ON if code else EVAL_OFF}
         if session.info()["draw"] != "off":
             result["drawing"] = session.info()["screen"]
             result.update(unlike_player(session))
@@ -425,7 +434,7 @@ def perform(args, project, session):
         return {"stopped": session.stop()}
     if session.info() is None:
         refuse_broken(project, session.folder)
-        session.start(draw=drawing_mode(None))
+        session.start(draw=drawing_mode(None), code=eval_asked())
     if args.command == "look":
         beside = str(Path(args.beside).resolve()) if args.beside else ""
         return {**shorten(session.ask({"cmd": "look", "node": args.node, "marks": args.marks, "beside": beside,
@@ -491,6 +500,8 @@ def build_parser():
     start.add_argument("--scene", help="res:// path of a scene other than the main one")
 
     start.add_argument("--anyway", action="store_true", help="start even when some scripts are broken")
+    start.add_argument("--eval", dest="code", action="store_true",
+                       help="let this game take eval and play --until, which run any code (default: $MODOT_EVAL)")
 
     play = commands.add_parser("play", help="advance the game with inputs, then report what changed")
     movie = commands.add_parser("film", help="like play, but also makes a video and a sheet of stills")
@@ -526,6 +537,8 @@ def build_parser():
     stop_at.add_argument("--members", action="store_true", help="also list the variables of the object that stopped")
     stop_at.add_argument("--slowest", type=int, nargs="?", const=12, metavar="N",
                          help="don't stop: list the N script functions that took the most time (default 12)")
+    stop_at.add_argument("--eval", dest="code", action="store_true",
+                         help="switch the debugger on, which runs any code it is given (default: $MODOT_EVAL)")
     stop_at.add_argument("--seed", type=int)
     stop_at.add_argument("--scene", help="res:// path of a scene other than the main one")
 

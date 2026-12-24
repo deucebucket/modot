@@ -24,7 +24,7 @@ Times are written `500ms`, `2s` or `3m`. The game advances 60 ticks per second o
 
 ## start
 
-`modot start [--seed N] [--scene res://x.tscn] [--draw MODE] [--renderer WHICH] [--potato] [--anyway] [--arg ARG]`
+`modot start [--seed N] [--scene res://x.tscn] [--draw MODE] [--renderer WHICH] [--potato] [--anyway] [--eval] [--arg ARG]`
 
 Starts the game, or restarts it, frozen on its first tick. `--seed` reaches the game as `--seed=N`.
 Repeat `--arg` for other game arguments. They reach the game's `OS.get_cmdline_user_args()` as given.
@@ -37,6 +37,10 @@ When the game can draw, `drawing` says what draws it: `adapter`, `vendor`, `rend
 Any game already running is closed first. If a script or scene is broken, the new one is **not
 started**, and `broken` lists the files.
 `--anyway` starts it regardless. The check is skipped when nothing changed since it last passed.
+
+`--eval` lets this game take [eval](#eval), [debug](#debug) and `play --until`, which run any GDScript they are
+given. They are off unless it is given, or `MODOT_EVAL=1` is set, which also covers the games other commands
+start. The answer's `eval` says in one line whether they are on.
 
 The other commands start the game themselves if it isn't running. **Use `start` again after
 editing scripts, scenes or data**, because a running game keeps the old version.
@@ -78,7 +82,8 @@ mouse, so `Input.mouse_mode` stays visible: if mouse look only turns while the m
 start with `--draw hidden`.
 
 `--until '$Player.position.x > 500'` stops as soon as the condition is true, checked before every tick and after the
-last, and `until` says whether it came true. It is written as for [eval](#eval), as one value, without `await`.
+last, and `until` says whether it came true. It is written as for [eval](#eval), as one value, without `await`,
+and like eval it needs `start --eval` or `MODOT_EVAL=1`.
 With `--until` but no moves and no `--for`, play goes on for at most 1m.
 
 Returns `ticks`, `seconds`, `over` (the run ended, which also stops `play` early), `tick_ms` (time
@@ -90,7 +95,8 @@ per tick on this machine, without drawing) and `changed`, which maps each change
 `modot eval '<GDScript>' [--limit TIME]`
 
 Runs code inside the running game, and returns the value of its last line as `value`, what it `printed`, and what
-`changed` in the game's state. The game stays paused.
+`changed` in the game's state. The game stays paused. It runs any code, so the game must be started with it on:
+`modot start --eval`, or `MODOT_EVAL=1`. Otherwise the game refuses it.
 
 ```sh
 modot eval '$Player.health'
@@ -110,11 +116,12 @@ Values that JSON can't hold come out as text: `"inf"`, `"nan"`, and `"a freed ob
 
 ## debug
 
-`modot debug "<moves>" [--at script.gd:LINE] [--errors] [--stops N] [--watch EXPR] [--members] [--slowest [N]]`
+`modot debug "<moves>" [--eval] [--at script.gd:LINE] [--errors] [--stops N] [--watch EXPR] [--members] [--slowest [N]]`
 
 Plays a new game of its own under Godot's debugger, and leaves the running one alone. It stops at the first script
 error, or, with `--at`, only at those lines (add `--errors` to stop at errors too). `--at` takes a path from the
-project folder, `./player.gd`, `res://player.gd` or a full path, and can be repeated.
+project folder, `./player.gd`, `res://player.gd` or a full path, and can be repeated. Godot's debugger runs any
+code it is given, so `debug` needs `--eval` or `MODOT_EVAL=1`, as eval does.
 
 Each of `stops` has `at`, `why`, `called_by` (the call stack) and `locals`, every local variable. `--members` adds
 the object's own variables, and `--watch "hp * 2"` works something out there; both can be repeated. `--stops 3`
@@ -414,5 +421,8 @@ Closes the game, or the one named by `--session`. It also closes itself after 15
 With Godot 4.5 or newer, games run by modot don't see real controllers, so you can play something else with yours meanwhile. Real
 keyboards are unbound from the game's actions; code that reads keys directly can still see one typed
 into a `--draw window` game.
-The game listens only on localhost and needs a random token that is new each session. The token reaches the game in a
-file only you can read, which the game deletes at once, never on its command line, which anyone can list.
+The game listens only on 127.0.0.1, answers only connections from 127.0.0.1, and needs a random token that is new
+each session, compared so that the time taken tells nothing. The token reaches the game in a file only you can read,
+which the game deletes at once, never on its command line, which anyone can list. eval, debug and `play --until`
+run any code, so they are off unless switched on with `start --eval` or `MODOT_EVAL=1`. None of this goes into a
+game made by `modot build`: the harness is never part of the project, and the finished game's program has no debugger.

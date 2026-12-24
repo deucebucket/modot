@@ -38,6 +38,7 @@ var _film := {}
 var _profile := {}  # while profiling: samples per tick, and counts from the start
 var _busy := false
 var _token := ""  # every request must carry it. Read from a file, never from the command line, which anyone can list
+var _code_allowed := false  # eval, debug and play --until run any code, so they are off unless modot was told otherwise
 var _evaluating: Object  # eval's code, while it waits
 var _eval_frames := 0
 var _eval_limit := 0
@@ -48,7 +49,12 @@ func _initialize() -> void:
 		if arg.begins_with("--modot-"):
 			var pair := arg.trim_prefix("--modot-").split("=", true, 1)
 			_args[pair[0]] = pair[1]
+	_code_allowed = _args.get("eval", "") == "on"
 	paused = true
+	if EngineDebugger.is_active() and not _code_allowed:
+		push_error("modot: " + CODE_OFF)  # Godot's debugger runs any code it is given, too
+		quit(1)
+		return
 	_last_command_ms = Time.get_ticks_msec()
 	if _args.has("check"):
 		return
@@ -101,7 +107,13 @@ func _physics_process(_delta: float) -> bool:
 
 func _listen() -> void:
 	if _server.is_connection_available():
-		_peer = _server.take_connection()
+		var peer := _server.take_connection()
+		# It only listens on 127.0.0.1, so nothing from another computer should get here. If anything does, it is
+		# refused before it can send a word, and whoever is connected stays connected.
+		if peer.get_connected_host() != "127.0.0.1":
+			peer.disconnect_from_host()
+			return
+		_peer = peer
 		_inbox = ""
 	if _peer == null:
 		return
@@ -117,7 +129,7 @@ func _listen() -> void:
 	var line := _inbox.get_slice("\n", 0)
 	_inbox = ""
 	var request: Variant = JSON.parse_string(line)
-	if not request is Dictionary or _token.length() < 32 or request.get("token") != _token:
+	if not request is Dictionary or not _is_token(request.get("token")):
 		_peer.disconnect_from_host()
 		_peer = null
 		return
@@ -129,13 +141,29 @@ func _listen() -> void:
 		"look": _look(request)
 		"screen": _reply(_eye.screen() if _eye != null else {"error": "cannot draw"})
 		"potato": _reply(_eye.go_light() if _eye != null else {"error": "cannot draw"})
-		"eval": _eval(request)
+		"eval":
+			if _code_allowed:
+				_eval(request)
+			else:
+				_reply({"error": CODE_OFF})
 		"do": _reply(_do(request["name"], request.get("args", [])))
 		"ping": _reply({"ok": true})
 		"quit":
 			_reply({"ok": true})
 			quit()
 		_: _reply({"error": "unknown command"})
+
+
+## Every byte is looked at, whatever differs, so how long the answer takes tells nothing of how much was right.
+func _is_token(given: Variant) -> bool:
+	if not given is String or _token.length() < 32:
+		return false
+	var wanted := _token.to_utf8_buffer()
+	var got := (given as String).to_utf8_buffer()
+	var differs := wanted.size() ^ got.size()
+	for i in wanted.size():
+		differs |= wanted[i] ^ (got[i] if i < got.size() else 0)
+	return differs == 0
 
 
 func _reply(data: Dictionary) -> void:
@@ -145,6 +173,9 @@ func _reply(data: Dictionary) -> void:
 # --- play ---
 
 func _play(request: Dictionary) -> void:
+	if (request.get("until", "") != "" or request.get("functions", false)) and not _code_allowed:
+		_reply({"error": CODE_OFF})
+		return
 	_take_over_input()
 	_events = request.get("events", [])
 	_meant = {}
@@ -683,6 +714,8 @@ func run(modot, scene, tree):
 	var root = tree.root
 %s
 """
+const CODE_OFF := "eval, debug and play --until run any code, so they need it switched on: modot start --eval, or MODOT_EVAL=1"
+
 ## Words after which % starts a name, as in "return %Health", rather than taking a remainder.
 const KEYWORDS := ["return", "if", "elif", "else", "while", "for", "in", "and", "or", "not", "await", "match", "when"]
 
@@ -690,6 +723,8 @@ const KEYWORDS := ["return", "if", "elif", "else", "while", "for", "in", "and", 
 ## Any GDScript, as the body of a function that runs inside the game. The last line's value is returned, if it has one.
 ## Returns null when the code isn't GDScript; for a value, Godot's own complaint is then in the log.
 func _compile(code: String, value_only := false) -> Object:
+	if not _code_allowed:
+		return null
 	var lines := _shorthand(code).split("\n")
 	var last := _last_statement(lines)
 	if last == -1:

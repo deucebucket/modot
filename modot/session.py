@@ -111,18 +111,20 @@ class Session:
             return None
         return info if reply else None
 
-    def start(self, seed=None, scene=None, game_args=(), draw="off", renderer="auto", potato=False, debugger=None, options=()):
+    def start(self, seed=None, scene=None, game_args=(), draw="off", renderer="auto", potato=False, debugger=None, options=(),
+              code=False):
         """Starts the game. When it draws: on the graphics card with the game's own renderer if there is a card,
         otherwise, or when `potato` is asked for, the light way: OpenGL, by the processor if need be. With a
-        `debugger`, the game runs under Godot's own debugger, with these `options`, and talks to it through pipes."""
+        `debugger`, the game runs under Godot's own debugger, with these `options`, and talks to it through pipes.
+        Only with `code` does the game take eval, play --until and the debugger, which run any code."""
         potato = draw != "off" and (potato or potato_asked())
-        info = self._start(seed, scene, game_args, draw, "potato" if potato else renderer, debugger, options)
+        info = self._start(seed, scene, game_args, draw, "potato" if potato else renderer, debugger, options, code)
         if draw == "off":
             return info
         screen = self._ask_quietly({"cmd": "screen"})
         if (not potato and renderer == "auto" and draw == "hidden" and screen["software"]
                 and screen.get("renderer") != "gl_compatibility"):
-            info = self._start(seed, scene, game_args, draw, "potato")  # no card: OpenGL is far lighter there
+            info = self._start(seed, scene, game_args, draw, "potato", code=code)  # no card: OpenGL is far lighter there
             screen = self._ask_quietly({"cmd": "screen"})
         wanted = project_renderer(self.project)
         if potato or screen["software"]:
@@ -141,7 +143,7 @@ class Session:
         info = json.loads(self.info_file.read_text())
         return json.loads(self._send(info, request, timeout=60))
 
-    def _start(self, seed, scene, game_args, draw, renderer, debugger=None, options=()):
+    def _start(self, seed, scene, game_args, draw, renderer, debugger=None, options=(), code=False):
         self.stop()
         private_folder(self.folder)
         ready = self.folder / "ready"
@@ -159,6 +161,8 @@ class Session:
         args.extend(game_args)
         if draw != "off":
             args.append(f"--modot-draw={draw}")
+        if code:
+            args.append("--modot-eval=on")
         command = godot_command(self.project, *args, draw=draw, renderer=renderer)
         if debugger:
             command[1:1] = ["--debug", *options]
@@ -184,7 +188,7 @@ class Session:
                 time.sleep(0.02)
         finally:
             token_file.unlink(missing_ok=True)  # the game has read it by now, or never will
-        info = {"pid": process.pid, "port": int(ready.read_text()), "token": token, "seed": seed, "draw": draw}
+        info = {"pid": process.pid, "port": int(ready.read_text()), "token": token, "seed": seed, "draw": draw, "eval": code}
         private_write(self.info_file, json.dumps(info))
         self._process = process
         return info

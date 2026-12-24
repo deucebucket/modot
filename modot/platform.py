@@ -187,6 +187,11 @@ def potato_asked():
     return os.environ.get("MODOT_POTATO", "").lower() in ("1", "true", "yes", "on")
 
 
+def eval_asked():
+    """`MODOT_EVAL` lets every game modot starts take eval, debug and play --until, which run any code."""
+    return os.environ.get("MODOT_EVAL", "").lower() in ("1", "true", "yes", "on")
+
+
 def start_display(log):
     """Starts an invisible display and returns (process, name). It closes itself after the game."""
     read_end, write_end = os.pipe()

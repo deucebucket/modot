@@ -4,7 +4,9 @@ import getpass
 import io
 import json
 import os
+import re
 import shutil
+import socket
 import struct
 import subprocess
 import sys
@@ -17,9 +19,9 @@ from unittest import mock
 
 from modot import filing, make, package, ready, trial
 from modot.cli import differences, film, main, parse_moves, shorten
-from modot.debugging import breakpoints
+from modot.debugging import Debugger, breakpoints
 from modot.doc import doc
-from modot.platform import ModotError, drawing_mode, find_godot, start_display
+from modot.platform import ModotError, drawing_mode, find_godot, game_environment, start_display
 from modot.ready import files, import_new, import_now, refuse_broken
 from modot.platform import find_xvfb
 from modot.session import Session, check, find_project, dotnet_missing, project_renderer, read_errors
@@ -175,9 +177,55 @@ class Playing(unittest.TestCase):
         if os.name == "posix":
             self.assertEqual(self.session.folder.stat().st_mode & 0o777, 0o700)
             self.assertEqual(self.session.info_file.stat().st_mode & 0o777, 0o600)
-        for wrong in ("0" * 32, "", None):
-            self.assertEqual(self.session._send({**info, "token": wrong}, {"cmd": "do", "name": "leave"}, timeout=10), "")
+        right = info["token"]
+        flip = lambda i: right[:i] + ("1" if right[i] == "0" else "0") + right[i + 1:]
+        for wrong in ("0" * 32, flip(0), flip(len(right) - 1), right.upper(), right[:-1], right + "0", right + "\0", "",
+                      None, 12345, [right]):
+            with self.subTest(wrong=wrong):
+                self.assertEqual(self.session._send({**info, "token": wrong}, {"cmd": "do", "name": "leave"}, timeout=10), "")
         self.assertEqual(self.session.ask({"cmd": "feel"})["x"], 0)  # nothing was done
+
+    def test_the_token_is_compared_in_constant_time(self):
+        """Timing can't be measured reliably in a test, so this reads the harness: the token is never compared with
+        == or !=, which stop at the first byte that differs."""
+        harness = (Path(package.__file__).with_name("harness.gd")).read_text()
+        self.assertIsNone(re.search(r"[!=]=\s*_token\b|\b_token\s*[!=]=", harness))
+        self.assertIn("differs |= wanted[i] ^", harness)
+
+    def test_only_this_computer_reaches_the_game(self):
+        self.session.start()
+        info = self.session.info()
+        ask = {"cmd": "feel", "token": info["token"]}
+
+        def send(source, to="127.0.0.1"):
+            with socket.socket() as link:
+                link.settimeout(10)
+                link.bind((source, 0))
+                link.connect((to, info["port"]))
+                try:
+                    link.sendall((json.dumps(ask) + "\n").encode())
+                    return link.makefile(encoding="utf-8").readline()
+                except ConnectionResetError:  # closed before it read a word
+                    return ""
+
+        self.assertIn('"x"', send("127.0.0.1"))  # how modot itself connects
+        # Another address of this computer, which a test can make without changing the network. The harness only
+        # answers 127.0.0.1, where modot connects from; a connection from another computer would be refused the same way.
+        try:
+            self.assertEqual(send("127.0.0.2"), "")
+        except OSError as error:  # macOS has no 127.0.0.2 unless it is set up
+            self.assertNotEqual(sys.platform, "linux", error)
+        # It doesn't even listen on the computer's other addresses.
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            try:
+                probe.connect(("192.0.2.1", 9))  # sends nothing: only asks which address leads out
+                outside = probe.getsockname()[0]
+            except OSError:
+                outside = None
+        if outside and not outside.startswith("127."):
+            with self.assertRaises(OSError):
+                send("0.0.0.0", outside)
+        self.assertIn('"x"', send("127.0.0.1"))  # and it still answers
 
     @unittest.skipIf(sys.platform == "win32", "Windows keeps sessions in the user's own temp folder, which is private")
     def test_sessions_are_kept_where_nobody_else_can_reach_them(self):
@@ -568,17 +616,43 @@ class Controls(unittest.TestCase):
         (cls.game / "main.gd").write_text(CONTROLS_GAME)
         (cls.game / "main.tscn").write_text(CONTROLS_SCENE)
 
-    def run_modot(self, *args):
+    def run_modot(self, *args, code="1"):
         printed = io.StringIO()
         printed.reconfigure = lambda **_: None
         with mock.patch("sys.stdout", printed), mock.patch("sys.argv", ["modot", *args, "-p", str(self.game)]), \
-                mock.patch.dict(os.environ, MODOT_DRAW="off", MODOT_SESSION="controls"), self.assertRaises(SystemExit) as ended:
+                mock.patch.dict(os.environ, MODOT_DRAW="off", MODOT_SESSION="controls", MODOT_EVAL=code), \
+                self.assertRaises(SystemExit) as ended:
             main()
         return json.loads(printed.getvalue()), ended.exception.code
 
     def start(self):
         self.assertEqual(self.run_modot("start")[1], 0)
         self.addCleanup(self.run_modot, "stop")
+
+    def test_code_runs_only_when_switched_on(self):
+        answer, _ = self.run_modot("start", code="")
+        self.addCleanup(self.run_modot, "stop")
+        self.assertTrue(answer["eval"].startswith("off:"), answer)
+        for command in (["eval", "game.hp = 0"], ["play", "wait 0.1s", "--until", "game.hp == 10"],
+                        ["debug", "wait 0.1s"], ["debug", "wait 0.1s", "--slowest"]):
+            with self.subTest(command[0]):
+                answer, status = self.run_modot(*command, code="")
+                self.assertEqual(status, 1)
+                self.assertIn("switched on", answer["error"])
+        self.assertEqual(self.run_modot("feel", code="")[0]["hp"], 10)  # nothing ran
+        # The game refuses too, not only modot's own commands.
+        session = Session(self.game, Path(self.game.parent / "under-debugger"))
+        debugger = Debugger(0)
+        try:
+            with self.assertRaises(ModotError) as refused:
+                session.start(debugger=debugger)
+        finally:
+            session.stop()
+            debugger.close()
+        self.assertIn("MODOT_EVAL=1", json.dumps(refused.exception.extra))
+        answer, _ = self.run_modot("start", "--eval", code="")
+        self.assertTrue(answer["eval"].startswith("on:"), answer)
+        self.assertEqual(self.run_modot("eval", "game.hp", code="")[0]["value"], 10)
 
     def changed(self, moves, *options):
         answer, code = self.run_modot("play", moves, *options)
@@ -649,7 +723,7 @@ class Controls(unittest.TestCase):
         self.start()
         printed = io.StringIO()
         printed.reconfigure = lambda **_: None
-        with mock.patch("sys.stdout", printed), mock.patch.dict(os.environ, MODOT_DRAW="off", MODOT_SESSION="controls"), \
+        with mock.patch("sys.stdout", printed), mock.patch.dict(os.environ, MODOT_DRAW="off", MODOT_SESSION="controls", MODOT_EVAL="1"), \
                 mock.patch("sys.argv", ["modot", "eval", "game.swiped = Vector2(INF, 0)\nINF", "-p", str(self.game)]), \
                 self.assertRaises(SystemExit):
             main()
@@ -662,8 +736,10 @@ class Controls(unittest.TestCase):
         self.start()
         session = Session.for_project(find_project(self.game), "controls")  # as modot finds it: /var is /private/var on a Mac
         ask = lambda code, ticks=600: session.ask({"cmd": "eval", "code": code, "ticks": ticks}, timeout=60)
-        wrong = {**session.info(), "token": "0" * 32}
-        self.assertEqual(session._send(wrong, {"cmd": "eval", "code": "game.hp = 0", "ticks": 60}, timeout=10), "")
+        right = session.info()["token"]
+        for wrong in ("0" * 32, right[:-1] + ("1" if right[-1] == "0" else "0"), right + "0"):
+            self.assertEqual(session._send({**session.info(), "token": wrong},
+                                           {"cmd": "eval", "code": "game.hp = 0", "ticks": 60}, timeout=10), "")
         self.assertEqual(ask("game.hp")["value"], 10)  # refused before it ran
         self.assertEqual(ask("var gone = Node.new()\ngone.free()\ngone")["value"], "a freed object")
         with self.assertRaisesRegex(ModotError, "still waited after 60 ticks"):
@@ -1233,6 +1309,29 @@ class Building(unittest.TestCase):
         self.assertIn(b"things.json", contents)
         self.assertNotIn(b"secret.gd", contents)
         self.assertNotIn(b"modot/bot.gd", contents)
+
+    def test_the_finished_game_has_no_harness_or_eval(self):
+        session = Session(self.game, self.temp / "session")  # played with eval first, as a game being made is
+        try:
+            session.start(code=True)
+            self.assertEqual(session.ask({"cmd": "eval", "code": "1 + 1", "ticks": 60})["value"], 2)
+        finally:
+            session.stop()
+        package.make_pack(self.game, self.temp / "game.pck")
+        contents = (self.temp / "game.pck").read_bytes()
+        self.assertIn(b"main.gd", contents)
+        for name in (b"harness", b"eye.gd", b"modot-eval", b"modot-token"):
+            self.assertFalse(name in contents, name)
+
+    @unittest.skipUnless(os.environ.get("MODOT_TEST_TEMPLATE"), "the stand-in template is a whole Godot, debugger and all")
+    def test_the_finished_game_has_no_debugger(self):
+        main = self.game / "main.gd"
+        main.write_text(main.read_text().replace("func _ready() -> void:", "func _ready() -> void:\n	breakpoint", 1))
+        built = package.build(self.game, [package.this_system()], self.temp / "out")["built"][package.this_system()]
+        done = subprocess.run([built["program"], "--headless", "--debug", "--quit-after", "30"], input="c\n" * 20,
+                              capture_output=True, text=True, timeout=60, env=game_environment())
+        self.assertNotIn("Debugger Break", done.stdout + done.stderr)
+        self.assertNotIn("debug>", done.stdout + done.stderr)
 
     def test_a_game_that_breaks_is_not_called_good(self):
         main = self.game / "main.gd"

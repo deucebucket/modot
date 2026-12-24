@@ -21,6 +21,9 @@ What is planned is in the [milestones](https://github.com/deucebucket/modot/mile
   (`touch`, `swipe`).
 - The game's keys and mouse buttons are bound once to a device of modot's own, so no `play` starts with an action
   just released, and a person at the same computer can't press them.
+- eval, debug and `play --until` run any code, so they are off unless switched on: `modot start --eval`, `debug --eval`,
+  or `MODOT_EVAL=1`. `start` says whether they are on.
+- The game answers only connections from 127.0.0.1, and compares the token in constant time.
 
 ## 0.4.0
 

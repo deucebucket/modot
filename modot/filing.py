@@ -54,9 +54,19 @@ def _on_disk(project, path):
     return folder
 
 
-def _generated(note):
-    """What Godot made from an imported file: hidden copies, and translations beside a .csv."""
-    return re.findall(r'"res://([^"]+)"', "".join(re.findall(r"^(?:dest_files|files)=.*$", _read(note), re.M)))
+def _generated(project, note):
+    """What Godot made from an imported file: hidden copies, and translations beside a .csv. These get deleted, so
+    a note that names anything else, such as a file outside the project, is refused."""
+    made = re.findall(r'"res://([^"]+)"', "".join(re.findall(r"^(?:dest_files|files)=.*$", _read(note), re.M)))
+    root = project.resolve()
+    for path in made:
+        real = (project / path).resolve()
+        hidden = real.is_relative_to(root / ".godot" / "imported")
+        translation = real.suffix == ".translation" and real.is_relative_to(root) and not real.is_relative_to(root / ".godot")
+        if not (hidden or translation):
+            raise ModotError(f"{resource_path(project, str(note))} says the import made res://{path}, which is not where "
+                             "Godot puts what it imports. Nothing was changed. Delete the .import file to import again.")
+    return made
 
 
 def _texts(project):
@@ -87,8 +97,10 @@ def move(project, old, new):
         raise ModotError("These scripts load files by a path relative to themselves, which would break. "
                          "Write them as res:// paths first.", relative=odd)
     # What Godot made from the art is named after its old place, so it has to be made again.
-    for note in (f for f in inside | {source.with_name(source.name + ".import")} if f.suffix == ".import" and f.is_file()):
-        for made in _generated(note):
+    notes = {note: _generated(project, note) for note in inside | {source.with_name(source.name + ".import")}
+             if note.suffix == ".import" and note.is_file()}  # all checked before anything is deleted
+    for note, made_from in notes.items():
+        for made in made_from:
             (project / made).unlink(missing_ok=True)
             if not made.startswith(".godot/"):  # text.en.translation, made from text.csv
                 beside, stem = Path(made), Path(note.name[:-len(".import")]).stem
@@ -167,9 +179,20 @@ def unused(project):
 
 def _forget(project, note):
     """Makes Godot import the file again."""
-    for made in _generated(note):
+    for made in _generated(project, note):
         if made.startswith(".godot/"):
             (project / made).unlink(missing_ok=True)
+
+
+def _put_back(project, before):
+    """The import settings as they were, imported again."""
+    for note, text in before.items():
+        _write(note, text)
+        _forget(project, note)
+    try:
+        import_new(project)
+    except ModotError:
+        pass  # the settings are back; the next start imports again
 
 
 def imports(project, words):
@@ -213,20 +236,23 @@ def imports(project, words):
             wanted[note, key] = value
             tail = re.sub(rf"^{re.escape(key)}=.*$", lambda _: f"{key}={value}", tail, flags=re.M)
         texts[note] = head + mark + tail
+    for note in notes.values():
+        _generated(project, note)  # checked before anything is written
     for note, text in texts.items():  # only once all of them are known to be good
         _write(note, text)
         _forget(project, note)
-    import_new(project)
+    try:
+        import_new(project)
+    except BaseException:
+        _put_back(project, before)
+        raise
     broken = {n for n in before if "valid=false" in _read(n)}
     for (note, key), value in wanted.items():
         now = dict(re.findall(r"^([\w/]+)=(.*)$", _read(note).partition("[params]")[2], re.M)).get(key)
         if now != value and not (now and re.fullmatch(r"-?[\d.]+", now) and float(now) == float(value)):
             broken.add(note)
     if broken:
-        for note, text in before.items():
-            _write(note, text)
-            _forget(project, note)
-        import_new(project)
+        _put_back(project, before)
         raise ModotError("Godot could not import these with the new settings, so the old ones are back.",
                          files=[resource_path(project, str(f)) for f, n in notes.items() if n in broken])
     return {"changed": changes, "files": [resource_path(project, str(f)) for f in notes]}

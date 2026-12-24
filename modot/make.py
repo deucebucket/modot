@@ -1,6 +1,7 @@
 """`modot edit`, `modot project` and `modot new`: making a game's files with Godot's own code."""
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -95,10 +96,13 @@ def resource_path(project, name):
     """Accepts res://a/b.tscn, a/b.tscn, or a real path inside the project."""
     if name.startswith("res://"):
         name = name[6:]
-    path = (project / name).resolve()
-    if not path.is_relative_to(project.resolve()):
+    # Not resolved first: that follows links, and on Windows it also corrects the spelling, which the finished game won't.
+    path, root = Path(os.path.normpath(project / name)), Path(os.path.normpath(project))
+    if not path.is_relative_to(root):  # a real path, when the project was named through a link
+        path, root = (project / name).resolve(), project.resolve()
+    if not path.is_relative_to(root):
         raise ModotError(f"{name} is outside the project.")
-    return "res://" + path.relative_to(project.resolve()).as_posix()
+    return "res://" + path.relative_to(root).as_posix()
 
 
 def edit(project, file, steps, replace):

@@ -237,17 +237,36 @@ func _shape(top: Node) -> Dictionary:
 
 
 ## Whether two values say the same, when nodes and resources in them are different copies.
-func _same(a: Variant, b: Variant) -> bool:
+func _same(a: Variant, b: Variant, depth := 0) -> bool:
 	if a is Node and b is Node:
 		return a.name == b.name
+	if a is Resource and b is Resource:
+		var file_a: String = "" if a.resource_path.contains("::") else a.resource_path  # "x.tscn::1" is inside a file
+		var file_b: String = "" if b.resource_path.contains("::") else b.resource_path
+		if file_a != "" or file_b != "":  # a file of its own: the same file
+			return file_a == file_b
+		if a.get_class() != b.get_class() or _script_of(a) != _script_of(b):
+			return false
+		if depth > 8:  # resources that hold each other
+			return true
+		for info in a.get_property_list():  # made here: the same settings
+			if info["usage"] & PROPERTY_USAGE_STORAGE and info["name"] not in ["resource_path", "resource_name", "script"] \
+					and not _same(a.get(info["name"]), b.get(info["name"]), depth + 1):
+				return false
+		return true
 	if a is Object or b is Object:
 		return (a == null) == (b == null)
 	if a is Array and b is Array:
-		return a.size() == b.size() and range(a.size()).all(func(i: int) -> bool: return _same(a[i], b[i]))
+		return a.size() == b.size() and range(a.size()).all(func(i: int) -> bool: return _same(a[i], b[i], depth + 1))
 	var numbers := [TYPE_BOOL, TYPE_INT, TYPE_FLOAT]
 	if typeof(a) != typeof(b) and not (typeof(a) in numbers and typeof(b) in numbers):
 		return str(a) == str(b)  # a String and a NodePath, for example
 	return a == b
+
+
+func _script_of(thing: Object) -> String:
+	var script: Script = thing.get_script()
+	return script.resource_path if script != null else ""
 
 
 func _step_new(step: Dictionary) -> void:
@@ -369,7 +388,7 @@ func _step_copy(step: Dictionary) -> void:
 	twin.name = step["name"]
 	node.get_parent().add_child(twin)
 	_note_doubled(twin)
-	if _root.is_editable_instance(node):
+	if _root.is_editable_instance(node):  # Godot 4.6 already copies this; said here so no version can drop it
 		_root.set_editable_instance(twin, true)
 	for path: NodePath in owned:
 		if twin.has_node(path):

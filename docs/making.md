@@ -12,7 +12,9 @@ modot start && modot play "hold right 1s"
 
 `modot edit <file.tscn or .tres> "<step>" "<step>" ...`
 
-Steps run in order, and **the file is saved only if every step worked**. An error names the step and suggests
+Steps run in order, and **the file is saved only if every step worked**. A step also fails when Godot reports an
+error while doing it; Godot tells modot about its errors from version 4.5 on, so `edit` and `project` need 4.5 or
+newer. An error names the step and suggests
 what you may have meant. Without steps, it shows what is in the file: each node, and the properties that differ from the
 defaults.
 

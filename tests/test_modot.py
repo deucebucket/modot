@@ -525,6 +525,57 @@ class Keeping(unittest.TestCase):
         (self.game / "foe.tscn").unlink()
         self.assertIn("foe.tscn", self.refused("add Node2D New"))
 
+    def test_a_missing_part_deep_inside(self):
+        foe = self.text("foe.tscn").replace('[node name="Foe"', '[ext_resource type="Texture2D" path="res://gone.png" id="9_gone"]\n\n'
+                                             '[node name="Foe"', 1)
+        (self.game / "foe.tscn").write_text(foe + '\n[node name="Look" type="Sprite2D" parent="."]\ntexture = ExtResource("9_gone")\n')
+        self.assertIn("gone.png", self.refused("add Node2D New"))
+
+    def test_a_different_resource_is_not_the_same(self):
+        (self.game / "same.gd").write_text(
+            "extends SceneTree\n\nfunc _initialize() -> void:\n"
+            f"\tvar hand: Object = load({json.dumps(make.HAND.resolve().as_posix())}).new()\n"
+            "\tvar small := CircleShape2D.new()\n\tsmall.radius = 5\n\tvar big := CircleShape2D.new()\n\tbig.radius = 6\n"
+            "\tvar alike := CircleShape2D.new()\n\talike.radius = 5\n"
+            "\tprint(\"same: \", JSON.stringify([hand._same(small, big), hand._same(small, alike), hand._same(small, RectangleShape2D.new())]))\n"
+            "\thand.free()\n\tquit()\n")
+        said = subprocess.run([make.find_importer(), "--headless", "--path", str(self.game), "--script", "res://same.gd"],
+                              capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL).stdout
+        self.assertIn("same: [false,true,false]", said)
+
+    def test_import_notes_cant_reach_outside(self):
+        victim = self.game.parent / "victim.txt"
+        victim.write_text("keep me")
+        (self.game / "dot.png").write_bytes(tiny_png())
+        (self.game / "text.csv").write_text("keys,en\nHI,Hello\n")
+        import_new(self.game)
+        for name, line in (("dot.png.import", "dest_files=["), ("text.csv.import", "files=[")):
+            note = self.game / name
+            note.write_text(note.read_text().replace("\n" + line, "\n" + line + '"res://../victim.txt", ', 1))
+            self.assertIn("res://../victim.txt", note.read_text())
+        before = self.text("dot.png.import")
+        for move in (("dot.png", "art/dot.png"), ("text.csv", "words/text.csv")):
+            with self.assertRaises(ModotError):
+                filing.move(self.game, *move)
+            self.assertTrue((self.game / move[0]).is_file())
+        with self.assertRaises(ModotError):
+            filing.imports(self.game, ["dot.png", "mipmaps/generate=true"])
+        self.assertEqual(self.text("dot.png.import"), before)
+        self.assertEqual(victim.read_text(), "keep me")
+
+    def test_a_project_reached_through_a_link(self):
+        link = self.game.parent / "link"
+        try:
+            link.symlink_to(self.game, target_is_directory=True)
+        except OSError:
+            self.skipTest("this system can't make links here")
+        (self.game / "lib").mkdir()
+        (self.game / "lib/base.gd").write_text("extends Node\n")
+        (self.game / "lib/derived.gd").write_text('extends "base.gd"\n')
+        self.assertEqual(filing.uses(link, "lib/base.gd")["used_by"], ["res://lib/derived.gd"])
+        with self.assertRaises(ModotError):
+            filing.move(link, "lib/base.gd", "base.gd")
+
     def test_the_files_id_stays(self):
         first = self.text().split("\n")[0]
         self.assertIn('uid="uid://', first)
@@ -541,14 +592,16 @@ class Keeping(unittest.TestCase):
             self.assertIn(wanted, self.text())
         self.edit("copy Foe Twin")
         self.assertNotIn("queue_redraw", self.text())  # comes with the scene, and must not be doubled
+        self.assertIn('[editable path="Twin"]', self.text())  # the copy keeps its changes
 
     def test_inherited_scenes(self):
         (self.game / "child.tscn").write_text('[gd_scene format=3]\n\n[ext_resource type="PackedScene" path="res://foe.tscn" id="1"]\n\n'
                                               '[node name="Child" instance=ExtResource("1")]\n')
         self.edit("set Body.position = Vector2(7, 7)", "add Node2D Extra", file="child.tscn")
         self.assertIn("Vector2(7, 7)", self.text("child.tscn"))
-        for step in ("rename Body Torso", "remove Clock", "disconnect Clock.timeout -> .queue_redraw"):
-            self.refused(step, file="child.tscn")
+        for step in ("rename Body Torso", "remove Clock"):
+            self.assertIn("comes from the scene this one inherits", self.refused(step, file="child.tscn"))
+        self.refused("disconnect Clock.timeout -> .queue_redraw", file="child.tscn")
 
     def test_typed_lists_and_own_classes(self):
         self.edit('set .names = ["a", "b"]', "set .spots = [Vector2(1, 2)]", 'set .scores = {"a": 1}', 'set .pals = [node("Pal")]',
@@ -595,6 +648,25 @@ class Keeping(unittest.TestCase):
         self.assertTrue((self.game / "words/all.en.translation").is_file())
         self.assertFalse((self.game / "text.en.translation").exists())
         self.assertIn("res://words/all.en.translation", self.text("project.godot"))
+
+    def test_a_failed_import_puts_the_old_settings_back(self):
+        (self.game / "dot.png").write_bytes(tiny_png())
+        import_new(self.game)
+        note = self.game / "dot.png.import"
+        before = note.read_text()
+
+        def godot_refuses(project, *_, **__):  # as Godot marks a file it could not import with these settings
+            if "mipmaps/generate=true" in note.read_text():
+                note.write_text(note.read_text().replace("[remap]\n", "[remap]\n\nvalid=false\n", 1))
+
+        def godot_fails(project, *_, **__):
+            if "mipmaps/generate=true" in note.read_text():
+                raise ModotError("The import failed.")
+
+        for godot in (godot_refuses, godot_fails):
+            with mock.patch("modot.filing.import_new", godot), self.assertRaises(ModotError):
+                filing.imports(self.game, ["dot.png", "mipmaps/generate=true"])
+            self.assertEqual(note.read_text(), before, godot.__name__)
 
     def test_bad_import_settings_change_nothing(self):
         (self.game / "dot.png").write_bytes(tiny_png())

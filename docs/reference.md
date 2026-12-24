@@ -107,6 +107,25 @@ darkest and brightest hundredth of the pixels), `middle` (the middle brightness)
 (how colorful it is on average). They show at a glance whether a scene came out too dark, washed
 out or grey.
 
+## profile
+
+`modot profile "<moves>" [--for TIME] [--bot [res://path.gd]]`
+
+Plays exactly like `play`, but draws every tick and measures. Under `profile`:
+
+| Field | What it is |
+| --- | --- |
+| `frame_cpu_ms`, `frame_gpu_ms` | Time to draw a frame, on the processor and on the graphics card. Only when the game can draw |
+| `physics_ms`, `process_ms` | Godot's physics and process steps per tick, the game's own code included |
+| `draw_calls`, `objects_drawn`, `primitives` | What each frame drew |
+| `nodes`, `orphan_nodes`, `objects`, `resources`, `memory_mb`, `video_memory_mb` | Counts at the `start` and `end`. Orphan nodes that grow are a leak |
+| `most_nodes` | The five kinds of node there are most of |
+| `slowest_ticks` | The three slowest ticks: play to just before one and `look` |
+
+Times have `avg`, `p95` and `max`. For frame times that mean something, the graphics card must draw:
+start with `--draw hidden` (Linux) or `--draw window`, and not in potato mode. `note` says when frames
+were drawn by the processor or not at all.
+
 ## film
 
 `modot film "<moves>" [--for TIME] [--bot [PATH]] [--fps N] [--out FILE.mp4]`

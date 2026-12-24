@@ -14,6 +14,7 @@ each do a whole job and report back what happened, as one line of JSON.
 | `try` | Tests a data change against the same seeds, side by side, without touching the project |
 | `curve` | Plays many runs with different bots and shows how they unfold over time |
 | `do` | Calls an action the game offers |
+| `profile` | Plays like `play` and measures frame times, draw calls, memory and node counts |
 | `check` | Loads every script and scene and lists what is broken |
 | `import` | Imports new art and sound now, and says which files failed |
 | `test` | Runs the game's own tests, and never hangs on a stuck one |

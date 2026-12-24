@@ -193,6 +193,19 @@ class Playing(unittest.TestCase):
         with self.assertRaisesRegex(ModotError, "nothing to point at"):
             play("click Nobody")
 
+    def test_profile_counts_without_drawing(self):
+        self.session.start()
+        events, ticks = parse_moves("hold right 1s")
+        profile = self.session.ask({"cmd": "play", "events": events, "ticks": ticks, "profile": True})["profile"]
+        self.assertEqual(set(profile["physics_ms"]), {"avg", "p95", "max"})
+        self.assertNotIn("frame_gpu_ms", profile)
+        self.assertIn("--draw hidden", profile["note"])
+        self.assertGreater(profile["nodes"]["end"], 2)
+        self.assertEqual(profile["orphan_nodes"], {"start": 0, "end": 0})
+        self.assertIn("ColorRect", profile["most_nodes"])
+        self.assertEqual(len(profile["slowest_ticks"]), 3)
+        self.assertEqual(self.session.ask({"cmd": "feel"})["x"], 120)  # it played as play does
+
     def test_a_drifting_stick_cannot_steer(self):
         self.session.start()
         self.session.ask({"cmd": "do", "name": "drift"})
@@ -1110,6 +1123,16 @@ class Pictures(unittest.TestCase):
         self.assertEqual((info["screen"]["software"], info["screen"]["renderer"]), (False, "forward_plus"))
         self.assertNotIn("potato", info)
         self.assertNotIn("unlike_player", info)
+
+    def test_profile_measures_frames(self):
+        self.session.start(draw=DRAW)
+        profile = self.session.ask({"cmd": "play", "ticks": 30, "profile": True})["profile"]
+        self.assertGreater(profile["frame_cpu_ms"]["max"], 0)
+        self.assertGreaterEqual(profile["draw_calls"]["max"], 1)
+        software = self.session.ask({"cmd": "screen"})["software"]
+        self.assertEqual("processor" in profile.get("note", ""), software)
+        events, ticks = parse_moves("hold right 1s")
+        self.assertEqual(self.session.ask({"cmd": "play", "events": events, "ticks": ticks})["state"]["x"], 120)
 
     def test_without_drawing_it_says_what_to_do(self):
         self.session.start()

@@ -17,7 +17,7 @@ from modot import package, trial
 from modot.cli import differences, film, parse_moves, shorten
 from modot.platform import ModotError, drawing_mode, find_godot, start_display
 from modot.ready import import_new, refuse_broken
-from modot.session import Session, check
+from modot.session import Session, check, dotnet_missing, read_errors
 from modot.tests_of_game import run_tests
 
 # How to draw in tests: hidden, window, or off to skip them where there is no screen.
@@ -33,8 +33,20 @@ class Moves(unittest.TestCase):
             (150, "jump", True), (153, "jump", False)])
         self.assertEqual(ticks, 154)
 
+    def test_keys_mouse_and_text(self):
+        events, ticks = parse_moves('hold key:w+mouse:right 1s, turn 30 -6 50ms, type "a, b"')
+        self.assertEqual(events[:4], [{"tick": 0, "key": "w", "down": True}, {"tick": 60, "key": "w", "down": False},
+                                      {"tick": 0, "button": "right", "down": True}, {"tick": 60, "button": "right", "down": False}])
+        self.assertEqual([e["move"] for e in events if "move" in e], [[10, -2]] * 3)
+        self.assertEqual("".join(e["text"] for e in events if "text" in e), "a, b")
+        self.assertEqual(ticks, 67)
+        events, _ = parse_moves("drag 0 0 to 10 20 2, scroll down 2")
+        self.assertEqual([e for e in events if "point" in e], [{"tick": 0, "point": [0, 0]}])
+        self.assertEqual(sum(e.get("button") == "wheel_down" and e["down"] for e in events), 2)
+
     def test_nonsense_is_refused(self):
-        for text in ("hold right", "fly to the moon", "hold right soon"):
+        for text in ("hold right", "fly to the moon", "hold right soon", "hold pedal:left 1s", "turn left",
+                     'type hello', 'type "open', "drag 1 2 3 4", "scroll sideways"):
             with self.assertRaises(ModotError):
                 parse_moves(text)
 
@@ -48,6 +60,26 @@ class Moves(unittest.TestCase):
         self.assertEqual(shorten({"seen": [boss, *crowd]})["seen"], [boss, {
             "name": "runner", "type": "mark", "count": 4, "rects": [[0, 0, 5, 5], [10, 0, 5, 5], [20, 0, 5, 5], [30, 0, 5, 5]]}])
         self.assertEqual(shorten({"seen": [boss, *crowd], "crop": [490, 0, 50, 50]})["seen"], [boss])
+
+    def test_dotnet_loader_noise_is_not_a_game_error(self):
+        """The .NET build of Godot without .NET installed complains at every start, about itself."""
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "log"
+            log.write_text(
+                "ERROR: sh: line 1: dotnet: command not found\n\n"
+                "   at: try_get_dotnet_root_from_command_line (modules/mono/mono_gd/gd_mono.cpp:119)\n"
+                "ERROR: .NET: One of the dependent libraries is missing.\n"
+                "   at: find_hostfxr (modules/mono/mono_gd/gd_mono.cpp:179)\n\n"
+                "(zenity:1): Gtk-WARNING **: Failed to open display\n"
+                "ERROR: .NET: Failed to load hostfxr\n"
+                "   at: initialize (modules/mono/mono_gd/gd_mono.cpp:673)\n"
+                "SCRIPT ERROR: Invalid call.\n"
+                "          at: _ready (res://main.gd:3)\n")
+            self.assertEqual(read_errors(log), ["SCRIPT ERROR: Invalid call.  [res://main.gd:3]"])
+            self.assertTrue(dotnet_missing(log))
+            log.write_text("ERROR: .NET: Failed to load project assembly.\n   at: load (modules/mono/mono_gd/gd_mono.cpp:9)\n")
+            self.assertFalse(dotnet_missing(log))
+            self.assertEqual(len(read_errors(log)), 1)  # with .NET there, its errors count
 
 
 class Playing(unittest.TestCase):
@@ -80,6 +112,26 @@ class Playing(unittest.TestCase):
         events, ticks = parse_moves("tap ui_accept, wait 100ms, tap ui_accept, wait 100ms")
         self.session.ask({"cmd": "play", "events": events, "ticks": ticks})
         self.assertEqual(self.session.ask({"cmd": "feel", "node": "Main"})["pressed"], 2)
+
+    def test_keys_reach_the_actions_they_are_bound_to(self):
+        self.session.start()
+        events, ticks = parse_moves("hold key:right 1s")
+        self.assertEqual(self.session.ask({"cmd": "play", "events": events, "ticks": ticks})["state"]["x"], 120)
+        with self.assertRaisesRegex(ModotError, "no key"):
+            self.session.ask({"cmd": "play", "ticks": 1, "events": parse_moves("tap key:nokey")[0]})
+
+    def test_mouse_and_typing(self):
+        self.session.start()
+        play = lambda moves: self.session.ask({"cmd": "play", "events": parse_moves(moves)[0], "ticks": parse_moves(moves)[1]})
+        play("turn 120 -30 100ms")
+        self.assertEqual(self.session.ask({"cmd": "feel", "node": "Main"})["turned"], [120, -30])
+        play('click Name, type "Hi, you", scroll down 2')
+        self.assertEqual(self.session.ask({"cmd": "feel", "node": "Main"})["wheel"], 2)
+        self.assertEqual(self.session.ask({"cmd": "feel", "node": "Name"})["text"], "Hi, you")
+        play("click 403 403, click Menu")
+        self.assertEqual(self.session.ask({"cmd": "feel", "node": "Main"})["pressed"], 2)
+        with self.assertRaisesRegex(ModotError, "nothing to point at"):
+            play("click Nobody")
 
     def test_a_drifting_stick_cannot_steer(self):
         self.session.start()
@@ -405,6 +457,22 @@ class Pictures(unittest.TestCase):
         self.assertTrue(Path(result["sheet"]).stat().st_size > 0)
         self.assertEqual(result["sheet_seconds"][-1], 1.0)
         self.assertEqual(out.exists(), "video" in result)
+
+    def test_says_what_draws(self):
+        self.session.start(draw=DRAW)
+        screen = self.session.ask({"cmd": "screen"})
+        self.assertTrue(screen["adapter"])
+        self.assertIn(screen["renderer"], ["forward_plus", "mobile", "gl_compatibility"])
+        self.assertIsInstance(screen["software"], bool)
+
+    @unittest.skipUnless(os.environ.get("MODOT_TEST_GPU"), "set MODOT_TEST_GPU on a computer with a graphics card")
+    def test_hidden_drawing_can_use_the_graphics_card(self):
+        self.session.start(draw="hidden", renderer="project")
+        screen = self.session.ask({"cmd": "screen"})
+        self.assertFalse(screen["software"], screen)
+        self.assertEqual(screen["renderer"], "forward_plus")
+        width, height, pixel = read_png(self.look()["image"])
+        self.assertIn((255, 0, 0), {pixel(x, y) for x in range(0, width, 8) for y in range(0, height, 8)})
 
     def test_without_drawing_it_says_what_to_do(self):
         self.session.start()

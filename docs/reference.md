@@ -29,6 +29,8 @@ Starts the game, or restarts it, frozen on its first tick. `--seed` reaches the 
 Repeat `--arg` for other game arguments, joined with `=`: `--arg=--meta=2`.
 
 `--draw` and `--renderer` are explained under [Pictures](#pictures).
+When the game can draw, `drawing` says what draws it: `adapter`, `vendor`, `renderer`, `driver`, and
+`software`, which is true when the pictures are made by the processor instead of a graphics card.
 
 Any game already running is closed first. If a script or scene is broken, the new one is **not
 started**, and `broken` lists the files.
@@ -47,9 +49,23 @@ editing scripts, scenes or data**, because a running game keeps the old version.
 | `hold right+up 2s` | Holds several |
 | `tap jump`, or `jump` | Presses for 3 ticks |
 | `wait 1s` | Lets time pass |
+| `hold key:w 2s`, `tap key:space` | Holds or presses a key. Names as Godot writes them: `w`, `shift`, `escape`, `enter`, `up`, `f1` |
+| `hold mouse:left 1s`, `tap mouse:right` | Holds or presses a mouse button |
+| `turn 200 -50 1s` | Moves the mouse by 200 pixels right and 50 up, spread over 1s, as mouse look reads it. Without a time, in one tick |
+| `point 300 200`, `point Menu` | Moves the mouse to a pixel, or to the middle of a node |
+| `click 300 200`, `click Menu`, `click right 300 200` | Moves there and clicks. Without a place, clicks where the mouse is |
+| `drag 100 100 to 300 200 1s` | Holds the left button from one pixel to another |
+| `scroll down 3` | Turns the wheel, `up`, `down`, `left` or `right` |
+| `type "Hello, you"` | Types text, one letter per tick, into whatever has the keyboard |
 
 Separate moves with commas; they run in order. Names are the game's input actions. `right` also
 finds `move_right`, the only action ending in `_right`, or `ui_right`; `used` then says which it was. `--bot` alone uses `res://modot/bot.gd`; a bot needs `--for`.
+
+Keys and mouse buttons press the actions they are bound to, as they would for a player, and reach the
+game's own `_input` as real events. Pixels are those of `look`'s pictures. Mixing them is fine:
+`hold key:w+mouse:left 2s` walks and fires. Without drawing (`--draw off`), Godot can't capture the
+mouse, so `Input.mouse_mode` stays visible: if mouse look only turns while the mouse is captured,
+start with `--draw hidden`.
 
 Returns `ticks`, `seconds`, `over` (the run ended, which also stops `play` early), `tick_ms` (time
 per tick on this machine, without drawing) and `changed`, which maps each changed value to
@@ -104,18 +120,44 @@ Set the `MODOT_DRAW` environment variable to change the default.
 
 `--renderer` is `auto`, `project` or `compatibility`. `auto` uses the game's own renderer in a
 window, and OpenGL (Godot's Compatibility renderer) when hidden, because that works without a
-graphics card. For true colors, lighting and 3D effects, use `--draw window`. Standalone modot always uses OpenGL.
+graphics card. OpenGL on the invisible display is always drawn by the processor, which is slow for 3D.
+Standalone modot always uses OpenGL.
+
+`--draw hidden --renderer project` keeps the game's own renderer. Forward+ and Mobile use Vulkan,
+which draws on the graphics card even on the invisible display, so 3D looks right and is fast, and
+no window appears. Check `drawing` in the answer of `start`: `software: false` means the graphics
+card draws. Without a usable card, Godot falls back to OpenGL on the processor.
 
 Pictures are saved outside the project, so Godot doesn't import them: in `~/.cache/modot` on Linux,
 `~/Library/Caches/modot` on macOS and `%LOCALAPPDATA%\modot\pictures` on Windows. modot doesn't
 delete them.
 
-**Xvfb without admin rights**, on Debian or Ubuntu:
+**Xvfb without admin rights.** modot looks for `~/.local/share/modot/xvfb/usr/bin/Xvfb`, so unpack
+the package there. On Debian or Ubuntu:
 
 ```sh
 cd "$(mktemp -d)" && apt-get download xvfb
 dpkg-deb -x xvfb_*.deb ~/.local/share/modot/xvfb
 ```
+
+On Fedora, including image-based ones where nothing can be installed:
+
+```sh
+cd "$(mktemp -d)" && dnf download xorg-x11-server-Xvfb
+mkdir -p ~/.local/share/modot/xvfb && rpm2cpio xorg-x11-server-Xvfb-*.rpm | (cd ~/.local/share/modot/xvfb && cpio -idm)
+```
+
+On Arch:
+
+```sh
+cd "$(mktemp -d)" && curl -fsSLo xvfb.pkg.tar.zst https://archlinux.org/packages/extra/x86_64/xorg-server-xvfb/download/
+mkdir -p ~/.local/share/modot/xvfb && tar --zstd -xf xvfb.pkg.tar.zst -C ~/.local/share/modot/xvfb usr
+```
+
+If `modot start --draw hidden` then says the display did not start, its log names what is missing.
+`ldd ~/.local/share/modot/xvfb/usr/bin/Xvfb | grep "not found"` lists missing libraries; unpack
+their packages into the same folder and add its `usr/lib` or `usr/lib64` to `LD_LIBRARY_PATH`. A
+desktop computer usually has them all already.
 
 Or point `MODOT_XVFB` at the program, wherever it is.
 
@@ -159,6 +201,9 @@ to the slice it ended in, so once runs drop out, only the strong ones are being 
 
 Loads every script and scene, except in `addons/`, and lists the `broken` ones. It finds code that
 doesn't compile and missing files, not mistakes that only happen during play.
+
+The .NET build of Godot complains at every start when .NET is not installed. Those lines are about
+Godot, not the game, so they are left out of `errors`, and `note` says so. GDScript works; C# doesn't.
 
 ## test
 
@@ -225,6 +270,7 @@ Closes the game, or the one named by `--session`. It also closes itself after 15
 | Textures, sounds or fonts fail to load | modot imports what changed when the game starts, so run `modot start` again. To import everything again, delete the project's `.godot` folder first |
 | `Not started: these files are broken` | Fix the files in `broken`; `errors` has the lines |
 | `The game did not start` | Read `errors`, then run `modot check` |
+| `note` says this is the .NET build | Install .NET for C#, or point `MODOT_GODOT` at the standard build |
 | My edit has no effect | Run `modot start` again |
 | The same seed gives different results | Something uses `randf()` or the real clock. See [seeds](fitting-a-game.md#seeds) |
 | `try` says there was no difference | The changed value wasn't used in that time. Play longer with `--for` |

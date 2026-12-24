@@ -28,6 +28,7 @@ exit code is still 0. `error` (singular, exit code 1) means the command itself f
 | Command | Use |
 | --- | --- |
 | `play "hold right+up 2s, wait 1s, tap fire"` | Inputs, in order. Names are the game's input actions; a wrong name lists the valid ones |
+| `play "hold key:w 1s, turn 300 0 500ms, click Start, type \"Ann\""` | Keys, mouse look, clicks on a pixel or a node, typed text |
 | `play --bot --for 1m` | Let `res://modot/bot.gd` play |
 | `feel` / `feel <node>` | The game's state / one node's script variables and children |
 | `look [node] [--marks]` | Screenshot of this moment, plus `seen`: every known thing with its pixel `rect` |
@@ -52,6 +53,8 @@ To keep several games open at once, name them: `modot --session a start`, `modot
 4. If it says the game can't draw, run `modot start --draw window` and play to that point again. With
    the same `--seed` and moves you get the same moment. On a machine with no screen, install Xvfb.
 5. `drawn_by` names the renderer. If the game uses another one, don't judge lighting or effects from it.
+6. For 3D, start with `modot start --draw hidden --renderer project`: the graphics card draws, with no
+   window. `drawing.software` in the answer must be false, or pictures and times come from the processor.
 
 ## Tuning difficulty
 

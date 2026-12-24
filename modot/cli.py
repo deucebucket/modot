@@ -29,13 +29,71 @@ def seconds(text):
     return float(match[1]) * {"ms": 0.001, "s": 1, "m": 60, None: 1}[match[2]]
 
 
+BUTTONS = ("left", "right", "middle")
+WHEEL = {"up": "wheel_up", "down": "wheel_down", "left": "wheel_left", "right": "wheel_right"}
+MOVES_HELP = ("Use: hold right 2s, tap jump, wait 1s, hold key:w 1s, tap mouse:left, turn 200 -50 1s, "
+              "point 300 200, click 300 200, drag 100 100 to 300 200 1s, scroll down 3, type \"hello\"")
+
+
+def _steps(text):
+    """Splits moves on commas, except inside quotes, where typed text may have them."""
+    steps, step, quoted = [], "", False
+    for char in text:
+        if char == '"':
+            quoted = not quoted
+        if char == "," and not quoted:
+            steps.append(step)
+            step = ""
+        else:
+            step += char
+    if quoted:
+        raise ModotError(f"A quote is not closed in '{text}'.")
+    return [s.strip() for s in steps + [step] if s.strip()]
+
+
+def _numbers(words, count, step):
+    try:
+        values = [float(w) for w in words]
+    except ValueError:
+        values = []
+    if len(values) != count:
+        raise ModotError(f"Can't read '{step}'. {MOVES_HELP}")
+    return values
+
+
+def _press(name, tick, length):
+    """One input held from `tick` for `length` ticks: an action, key:NAME or mouse:BUTTON."""
+    kind, _, which = name.partition(":")
+    if kind == "key" and which:
+        held = {"key": which}
+    elif kind == "mouse" and which in (*BUTTONS, *WHEEL.values()):
+        held = {"button": which}
+    elif not which:
+        held = {"action": name}
+    else:
+        raise ModotError(f"Can't read the input '{name}'. Use an action name, key:w, key:space, "
+                         f"or mouse:left, mouse:right, mouse:middle.")
+    return [{"tick": tick, **held, "down": True}, {"tick": tick + length, **held, "down": False}]
+
+
 def parse_moves(text):
     """'hold right+up 2s, tap jump, wait 1s' -> (input events, total ticks)."""
     events, tick = [], 0
-    for step in filter(None, (s.strip() for s in text.split(","))):
+    for step in _steps(text):
         verb, *rest = step.split()
         if verb == "wait" and len(rest) == 1:
             tick += round(seconds(rest[0]) * TICKS)
+            continue
+        if verb == "type":
+            typed = step[len("type"):].strip()
+            if len(typed) < 3 or typed[0] != '"' or typed[-1] != '"':
+                raise ModotError(f"Can't read '{step}'. Put the text in quotes: type \"hello\"")
+            for char in typed[1:-1]:
+                events.append({"tick": tick, "text": char})
+                tick += 1
+            continue
+        if verb in ("turn", "point", "click", "drag", "scroll"):
+            tick = _pointer_step(verb, rest, step, tick, events)
             continue
         if verb == "hold" and len(rest) == 2:
             length = max(round(seconds(rest[1]) * TICKS), 1)
@@ -44,12 +102,60 @@ def parse_moves(text):
         elif len(step.split()) == 1:  # a bare action is a tap
             rest, length = [verb], 3
         else:
-            raise ModotError(f"Can't read '{step}'. Use: hold right 2s, tap jump, wait 1s")
-        for action in rest[0].split("+"):
-            events.append({"tick": tick, "action": action, "down": True})
-            events.append({"tick": tick + length, "action": action, "down": False})
+            raise ModotError(f"Can't read '{step}'. {MOVES_HELP}")
+        for name in rest[0].split("+"):
+            events += _press(name, tick, length)
         tick += length + (1 if verb != "hold" else 0)
     return events, tick
+
+
+def _spread(dx, dy, ticks, tick, events):
+    """A movement of the mouse, shared evenly over `ticks`, as a hand would move it."""
+    for i in range(ticks):
+        events.append({"tick": tick + i, "move": [dx / ticks, dy / ticks]})
+
+
+def _place(words, step):
+    """X Y in pixels, or the name of a node, whose middle the game works out."""
+    return words[0] if len(words) == 1 else _numbers(words, 2, step)
+
+
+def _pointer_step(verb, rest, step, tick, events):
+    """Mouse moves, which work in the same pixels as `look`. Returns the tick after them."""
+    if verb == "turn":  # relative, as mouse look reads it
+        if len(rest) not in (2, 3):
+            raise ModotError(f"Can't read '{step}'. Use: turn 200 -50, or turn 200 -50 1s")
+        dx, dy = _numbers(rest[:2], 2, step)
+        ticks = max(round(seconds(rest[2]) * TICKS), 1) if len(rest) == 3 else 1
+        _spread(dx, dy, ticks, tick, events)
+        return tick + ticks
+    if verb == "point":
+        events.append({"tick": tick, "point": _place(rest, step)})
+        return tick + 1
+    if verb == "click":
+        button = rest.pop(0) if len(rest) in (2, 3) and rest[0] in BUTTONS else "left"
+        if rest:
+            events.append({"tick": tick, "point": _place(rest, step)})
+            tick += 1
+        events.extend(_press(f"mouse:{button}", tick, 1))
+        return tick + 2
+    if verb == "drag":
+        if len(rest) not in (5, 6) or rest[2] != "to":
+            raise ModotError(f"Can't read '{step}'. Use: drag 100 100 to 300 200, or drag 100 100 to 300 200 1s")
+        start, end = _numbers(rest[:2], 2, step), _numbers(rest[3:5], 2, step)
+        ticks = max(round(seconds(rest[5]) * TICKS), 1) if len(rest) == 6 else 10
+        events.append({"tick": tick, "point": start})
+        events.append({"tick": tick + 1, "button": "left", "down": True})
+        _spread(end[0] - start[0], end[1] - start[1], ticks, tick + 2, events)
+        events.append({"tick": tick + 2 + ticks, "button": "left", "down": False})
+        return tick + 3 + ticks
+    # scroll
+    if not rest or rest[0] not in WHEEL or len(rest) > 2:
+        raise ModotError(f"Can't read '{step}'. Use: scroll down, or scroll up 3")
+    for _ in range(int(_numbers(rest[1:], 1, step)[0]) if len(rest) == 2 else 1):
+        events.extend(_press(f"mouse:{WHEEL[rest[0]]}", tick, 1))
+        tick += 2
+    return tick
 
 
 def differences(before, after, path=""):
@@ -164,6 +270,8 @@ def perform(args, project, session):
         session.start(seed=args.seed, scene=args.scene, game_args=args.arg,
                       draw=drawing_mode(args.draw), renderer=args.renderer)
         result = {"started": str(project), "state": session.ask({"cmd": "feel"})}
+        if session.info()["draw"] != "off":
+            result["drawing"] = session.ask({"cmd": "screen"})
         errors = read_errors(session.log)
         return {**result, "errors": errors} if errors else result
     if args.command == "stop":
@@ -218,7 +326,8 @@ def build_parser():
     start.add_argument("--draw", choices=["auto", "hidden", "window", "off"],
                        help="how look and film can draw (default: $MODOT_DRAW, or auto: hidden if possible, else off)")
     start.add_argument("--renderer", choices=["auto", "project", "compatibility"], default="auto",
-                       help="auto: the game's own in a window, OpenGL when hidden")
+                       help="auto: the game's own in a window, OpenGL when hidden; project: the game's own, "
+                            "which uses the graphics card even when hidden")
     start.add_argument("--scene", help="res:// path of a scene other than the main one")
 
     start.add_argument("--anyway", action="store_true", help="start even when some scripts are broken")

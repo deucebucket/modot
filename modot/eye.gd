@@ -131,6 +131,20 @@ func _drawn_by() -> String:
 	return "%s on %s" % [method, RenderingServer.get_video_adapter_name()]
 
 
+## What draws the pictures, so an agent knows whether looks and times are those of a graphics card.
+func screen() -> Dictionary:
+	var adapter := RenderingServer.get_video_adapter_name()
+	var software := RenderingServer.get_video_adapter_type() == RenderingDevice.DEVICE_TYPE_CPU
+	for name in ["llvmpipe", "lavapipe", "softpipe", "swiftshader", "microsoft basic render"]:
+		software = software or adapter.to_lower().contains(name)
+	var result := {"adapter": adapter, "vendor": RenderingServer.get_video_adapter_vendor(), "software": software}
+	var asks := {"renderer": "get_current_rendering_method", "driver": "get_current_rendering_driver_name"}
+	for key: String in asks:
+		if RenderingServer.has_method(asks[key]):  # not in every Godot 4
+			result[key] = RenderingServer.call(asks[key])
+	return result
+
+
 func plain(rect: Rect2) -> Array:
 	return [roundi(rect.position.x), roundi(rect.position.y), roundi(rect.size.x), roundi(rect.size.y)]
 

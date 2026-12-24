@@ -97,6 +97,22 @@ Plays a new game of its own and stops at the first script error, or at the lines
 `called_by` (the call stack), and every local variable; `--members` adds the object's own, and `--watch "hp * 2"` works
 something out there. Takes `--bot`, `--for`, `--until`, `--seed`, `--scene` and `--arg` as `play` and `start` do.
 
+## doc
+
+`modot doc <class, member or words> [--all]`
+
+Looks things up in the class reference of Godot 4.8, which comes with modot. It needs no project and no network.
+
+| Example | Gives |
+| --- | --- |
+| `modot doc Timer` | What it is, what it inherits, and all its properties, methods and signals. `--all` adds inherited ones |
+| `modot doc Timer.start` | One member in full. Inherited ones are found too |
+| `modot doc lerp`, `modot doc @export` | Global functions and annotations |
+| `modot doc Timer.TimerProcessCallback` | The values of an enum |
+| `modot doc rounded corners` | A search, best matches first |
+
+In standalone modot, a `note` marks classes that its trimmed Godot leaves out.
+
 ## profile
 
 `modot profile "<moves>" [--top 12] [--draw hidden]`

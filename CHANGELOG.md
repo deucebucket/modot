@@ -10,6 +10,7 @@ What is planned is in the [milestones](https://github.com/deucebucket/modot/mile
   and it refuses to save anything Godot would drop.
 - **`modot project`** changes settings, input actions and autoloads.
 - **`modot move`**, **`uses`**, **`unused`** and **`import`** do what the editor's FileSystem and Import docks do.
+- **`modot doc`** looks up or searches Godot 4.8's whole class reference, without a network.
 - `play` can use the mouse, keys, text, touch and analog sticks, and stop at a condition with `--until`.
 - **`modot eval`** runs GDScript in the running game. **`modot debug`** stops at errors and lines and shows every variable.
   **`modot profile`** finds the slowest functions and leaks.

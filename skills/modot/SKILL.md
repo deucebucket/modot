@@ -33,6 +33,7 @@ exit code is still 0. `error` (singular, exit code 1) means the command itself f
 | `play --bot --for 1m` | Let `res://modot/bot.gd` play |
 | `feel` / `feel <node>` | The game's state / one node's script variables and children |
 | `look [node] [--marks]` | Screenshot of this moment, plus `seen`: every known thing with its pixel `rect` |
+| `doc Timer.start`, `doc rounded corners` | Godot 4.8's class reference. Look things up instead of guessing |
 | `eval '$Player.hp = 1'` | Run GDScript in the running game: read, change or call anything |
 | `debug "<moves>"` | Stop at the first script error and show the stack and every variable. `--at player.gd:12` stops at a line |
 | `profile "<moves>"` | Which functions are slow, and what leaks |

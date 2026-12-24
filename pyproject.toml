@@ -20,4 +20,4 @@ packages = ["modot"]
 version = { attr = "modot.__version__" }
 
 [tool.setuptools.package-data]
-modot = ["*.gd"]
+modot = ["*.gd", "godot_docs.json.xz"]

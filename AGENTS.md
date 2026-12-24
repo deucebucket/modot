@@ -11,6 +11,7 @@ For using modot on a game, read [skills/modot/SKILL.md](skills/modot/SKILL.md) i
 | `modot/make.py`, `modot/hand.gd` | `new`, `edit` and `project`: reads the steps, and carries them out inside Godot |
 | `modot/moves.py`, `modot/inputs.gd` | The language of `play`, and real keys and buttons |
 | `modot/debugging.py` | `debug` and `profile`, through Godot's console debugger |
+| `modot/doc.py`, `tools/make_docs.py` | `doc`, and what packs Godot's class reference into `godot_docs.json.xz`. Run it again for a new Godot |
 | `modot/filing.py` | `move`, `uses`, `unused` and `import` |
 | `modot/package.py` | `build`: packages the finished game |
 | `modot/platform.py` | Everything that differs between systems: programs, folders, displays |

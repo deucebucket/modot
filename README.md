@@ -17,6 +17,7 @@ each do a whole job and report back what happened, as one line of JSON.
 | `check` | Loads every script and scene and lists what is broken |
 | `test` | Runs the game's own tests, and never hangs on a stuck one |
 | `eval`, `debug`, `profile` | Runs code in the game, stops at an error or a line with every variable, and finds what is slow |
+| `doc` | Looks up Godot's classes, methods and properties, offline |
 | `new`, `edit`, `project` | Makes projects, and changes scenes, resources, settings and controls with Godot's own checks |
 | `move`, `uses`, `unused`, `import` | Moves files without breaking what points at them, and changes how art is imported |
 | `build` | Packages the finished game for Linux, Windows and macOS, and checks that it starts |

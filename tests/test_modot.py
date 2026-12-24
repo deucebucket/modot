@@ -16,6 +16,7 @@ from unittest import mock
 
 from modot import filing, make, package, trial
 from modot.cli import differences, film, main, shorten
+from modot.doc import doc
 from modot.moves import parse_moves
 from modot.platform import ModotError, drawing_mode, find_godot, start_display
 from modot.ready import import_new, refuse_broken
@@ -310,6 +311,25 @@ def read_png(path):
         rows.append(row)
         above = row
     return width, height, lambda x, y: tuple(rows[y][x * size:x * size + 3])
+
+
+class Docs(unittest.TestCase):
+    def test_looking_things_up(self):
+        self.assertIn("start(time_sec: float = -1) -> void", doc(["Timer.start"])["found"][0]["is"])
+        self.assertEqual(doc(["characterbody2d.position"])["found"][0]["in"], "Node2D")
+        self.assertIn("Supported types: int, float", doc(["lerp"])["found"][0]["about"])
+        self.assertEqual(doc(["@export"])["found"][0]["kind"], "annotation")
+        self.assertEqual(len(doc(["Timer.TimerProcessCallback"])["found"][0]["values"]), 2)
+        self.assertIn("signals", doc(["Timer"]))
+        self.assertIn("from Node", doc(["Timer"], everything=True))
+        with self.assertRaises(ModotError) as caught:
+            doc(["Timer.strat"])
+        self.assertIn("start", caught.exception.extra["alike"])
+
+    def test_searching(self):
+        names = lambda words: [hit["name"] for hit in doc(words.split())["search"]]
+        self.assertEqual(names("move and slide")[0], "CharacterBody2D.move_and_slide")
+        self.assertIn("StyleBoxFlat.corner_radius_top_left", names("rounded corners"))
 
 
 class Making(unittest.TestCase):

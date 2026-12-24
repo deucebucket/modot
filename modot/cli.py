@@ -13,6 +13,7 @@ from pathlib import Path
 
 from . import __version__, trial
 from . import filing, make
+from .doc import doc
 from .debugging import Debugger, breakpoints, slowest
 from .moves import TICKS, parse_moves, seconds
 from .package import SYSTEMS, build, this_system
@@ -152,6 +153,8 @@ def investigate(args, project):
 def run(args):
     if args.command == "new":
         return make.new(args.folder, args.name)
+    if args.command == "doc":
+        return doc(args.words, args.all)
     project = find_project(args.project)
     session = Session.for_project(project, args.session)
     starts = args.command in ("start", "check", "test", "try", "curve", "build", "edit", "project", "move", "uses", "unused", "import", "debug", "profile") \
@@ -321,6 +324,10 @@ def build_parser():
     own.add_argument("tests", nargs="*", help="only these, e.g. rules (default: all)")
     own.add_argument("--limit", default="60s", help="stop a test that takes longer (default 60s)")
     own.add_argument("--jobs", type=int, default=2, help="tests to run at once")
+
+    explain = commands.add_parser("doc", help="look up Godot's classes, properties, methods and signals")
+    explain.add_argument("words", nargs="+", help="Timer, Timer.start, lerp, or words to search for")
+    explain.add_argument("--all", action="store_true", help="list what a class inherits as well")
 
     fresh = commands.add_parser("new", help="make a new project that already runs")
     fresh.add_argument("folder")

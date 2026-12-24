@@ -58,6 +58,8 @@ editing scripts, scenes or data**, because a running game keeps the old version.
 | `scroll down 3` | Turns the wheel, `up`, `down`, `left` or `right` |
 | `type "Hello, you"` | Types text, one letter per tick, into whatever has the keyboard |
 
+Pixels in moves are pixels of the picture `look` takes, so a place `look` lists can be clicked as it is, also when the game is drawn small and enlarged or has black bars. Without drawing, the game gets the window size it asks for, so places, clicks and drag and drop work the same.
+
 Separate moves with commas; they run in order. Names are the game's input actions. `right` also
 finds `move_right`, the only action ending in `_right`, or `ui_right`; `used` then says which it was. `--bot` alone uses `res://modot/bot.gd`; a bot needs `--for`.
 
@@ -94,7 +96,7 @@ Saves a picture of this exact moment and returns its path as `image`. The game d
 | `beside` | With `--beside`: `image`, the shot with that picture to its right, and light numbers for the `shot` and the `reference` |
 | `not_as_players_see`, `potato` | Said when the picture isn't drawn the way players see the game. See [Pictures](#pictures) |
 
-Positions are pixels in the full picture, from the top left. `--marks` draws a named box around
+Positions are pixels in the full picture, from the top left, the same pixels clicks use. Black bars around the game are not part of the picture, and a game drawn small and enlarged (stretch mode `viewport`) gives the small picture. `--marks` draws a named box around
 everything listed. Naming a node, by name or path, zooms in on it. `seen` covers sprites, UI,
 2D hitboxes, 3D objects (their center only) and the game's own [marks](fitting-a-game.md#marks). It
 reports where things are, not whether something covers them: check the picture for that.

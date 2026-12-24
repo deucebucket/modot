@@ -28,6 +28,7 @@ exit code is still 0. `error` (singular, exit code 1) means the command itself f
 | Command | Use |
 | --- | --- |
 | `play "hold right+up 2s, wait 1s, tap fire"` | Inputs, in order. Names are the game's input actions; a wrong name lists the valid ones |
+| `play "hold key:w 1s, turn 300 0 500ms, click Start, type \"Ann\""` | Keys, mouse look, clicks on a pixel or a node, typed text |
 | `play --bot --for 1m` | Let `res://modot/bot.gd` play |
 | `feel` / `feel <node>` | The game's state / one node's script variables and children |
 | `look [node] [--marks]` | Screenshot of this moment, plus `seen`: every known thing with its pixel `rect` |

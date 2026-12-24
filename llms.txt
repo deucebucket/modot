@@ -17,7 +17,7 @@
 - Restart with `modot start` after editing; it imports new art and won't start with broken scripts. Read `errors` in the output even when the exit code is 0.
 - `modot new mygame` makes a running project. `modot edit x.tscn "add Sprite2D Body" "set Body.position = Vector2(1, 2)"` changes scenes and resources, checked by Godot. Don't write .tscn files by hand.
 - `modot build --for windows,linux,macos` packages the finished game.
-- To see the game: `modot look --marks` for a screenshot with positions, `modot film "hold right 2s"` for video and stills. On Linux this uses Xvfb; elsewhere, start with `modot start --draw window`. Pictures use the graphics card and the game's own renderer when there is one; `not_as_players_see` or `potato` in an answer means they don't look the way players see the game.
+- To see the game: `modot look --marks` for a screenshot with positions (in 3D, `--from x,y,z --at NODE` sees it from elsewhere), `modot film "hold right 2s"` for video and stills. On Linux this uses Xvfb; elsewhere, start with `modot start --draw window`. Pictures use the graphics card and the game's own renderer when there is one; `not_as_players_see` or `potato` in an answer means they don't look the way players see the game.
 
 ## Docs
 

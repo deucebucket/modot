@@ -21,7 +21,7 @@ from pathlib import Path
 from unittest import mock
 
 from modot import filing, make, package, ready, trial
-from modot.cli import differences, film, main, parse_moves, shorten
+from modot.cli import camera, differences, film, main, parse_moves, shorten
 from modot.debugging import Debugger, breakpoints
 from modot.doc import doc
 from modot.platform import ModotError, drawing_mode, find_godot, game_environment, gone, start_display
@@ -60,6 +60,16 @@ class Moves(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("--no-such-thing", answer["error"])
         self.assertTrue(answer["usage"].startswith("usage: modot"))
+
+    def test_camera_places(self):
+        self.assertEqual(camera(None, None), {})
+        self.assertEqual(camera("1,2.5,-3", None), {"from": [1, 2.5, -3]})
+        self.assertEqual(camera(" 1, 2, 3", "0,0,-1"), {"from": [1, 2, 3], "at": [0, 0, -1]})
+        self.assertEqual(camera("1,2,3", "Level/Crate"), {"from": [1, 2, 3], "at": "Level/Crate"})
+        with self.assertRaisesRegex(ModotError, "x,y,z"):
+            camera("1,2", None)
+        with self.assertRaisesRegex(ModotError, "--from"):
+            camera(None, "Crate")
 
     def test_hold_then_tap(self):
         events, ticks = parse_moves("hold right+up 2s, wait 500ms, jump")
@@ -1858,6 +1868,56 @@ class ThreeD(unittest.TestCase):
         width, height, pixel = read_png(result["image"])
         colors = {pixel(x, y) for x in range(0, width, 16) for y in range(0, height, 16)}
         self.assertGreater(len(colors), 3, result)  # the sky, and things in front of it
+
+
+@unittest.skipIf(DRAW == "off", "nothing to draw on")
+class LookIn3D(unittest.TestCase):
+    """`look` puts a real box around 3D things, and can see the game from another place for one picture."""
+    setUp = ThreeD.setUp
+
+    def look(self, **options):
+        return self.session.ask({"cmd": "look", "path": str(self.temp / "look.png"), **options})
+
+    def test_3d_things_have_real_boxes(self):
+        ThreeD.needs_3d_player(self)
+        self.session.start(draw=DRAW)
+        result = self.look()
+        seen = {item["name"]: item for item in result["seen"]}
+        self.assertEqual(seen["Dull"]["type"], "MeshInstance3D")
+        x, y, w, h = seen["Dull"]["rect"]
+        self.assertGreater(w, 20, seen)
+        self.assertGreater(h, 20, seen)
+        self.assertLess(seen["Shiny"]["rect"][0], x)  # left of it, as in the game
+        _, _, pixel = read_png(result["image"])
+        r, g, b = pixel(x + w // 2, y + h // 2)
+        self.assertGreater(g, max(r, b), "the box's middle should be the green box")
+        self.assertNotIn("Sun", seen)  # lights light things; they aren't things to see
+
+    def test_the_camera_moves_for_one_picture(self):
+        ThreeD.needs_3d_player(self)
+        self.session.start(draw=DRAW)
+        before = {item["name"]: item["rect"] for item in self.look()["seen"]}
+        above = self.look(**{"from": [0, 8, 0.3], "at": [0, 0, 0]})
+        self.assertEqual(above["camera"], {"from": [0, 8, 0.3], "at": [0, 0, 0]})
+        moved = {item["name"]: item["rect"] for item in above["seen"]}
+        self.assertNotEqual(moved["Dull"], before["Dull"])
+        aimed = self.look(**{"from": [5, 1, 5], "at": "Black"})
+        self.assertEqual(aimed["camera"]["at"], [2, 0, 0])
+        x, y, w, h = next(item["rect"] for item in aimed["seen"] if item["name"] == "Black")
+        middle = [x + w / 2, y + h / 2]
+        self.assertAlmostEqual(middle[0], aimed["size"][0] / 2, delta=aimed["size"][0] / 20)
+        self.assertAlmostEqual(middle[1], aimed["size"][1] / 2, delta=aimed["size"][1] / 20)
+        after = {item["name"]: item["rect"] for item in self.look()["seen"]}
+        self.assertEqual(after, before)  # the game's own camera is back
+
+    def test_moving_the_camera_needs_3d(self):
+        game = self.temp / "flat"
+        shutil.copytree(GAME, game)
+        session = Session(game, self.temp / "flat-session")
+        self.addCleanup(session.stop)
+        session.start(draw=DRAW)
+        with self.assertRaisesRegex(ModotError, "3D camera"):
+            session.ask({"cmd": "look", "path": str(self.temp / "flat.png"), "from": [0, 1, 2]})
 
 
 class Renderers(unittest.TestCase):

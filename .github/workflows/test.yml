@@ -78,7 +78,7 @@ jobs:
       - name: 3D
         env:
           MODOT_TEST_DRAW: ${{ matrix.draw }}
-        run: python -W ignore -m unittest -v tests.test_modot.ThreeD
+        run: python -W ignore -m unittest -v tests.test_modot.ThreeD tests.test_modot.LookIn3D
 
   # Standalone modot runs these scripts on the trimmed Godot, whose 2D player lacks 3D and much else, and refuses a
   # whole script that names a class it doesn't have. So every pull request is tested on it too, with the engines of

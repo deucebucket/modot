@@ -55,15 +55,93 @@ func _survey_node(node: Node, found: Array[Dictionary]) -> void:
 			if "text" in node and str(node.text) != "":
 				entry["text"] = str(node.text).left(80)
 			found.append(entry)
-	# Named in quotes, because the trimmed Godot has no 3D and would refuse a script that uses its types.
-	elif node.is_class("VisualInstance3D") and node.is_visible_in_tree():
+	# Named in quotes, because the 2D player has no 3D and would refuse a script that uses its types.
+	# Geometry only: lights, probes and the like light things but aren't things to see.
+	elif node.is_class("GeometryInstance3D") and node.is_visible_in_tree():
 		var camera: Node = tree.root.call("get_camera_3d")
-		if camera != null and not camera.is_position_behind(node.global_position):
-			var at: Vector2 = stretch * camera.unproject_position(node.global_position)
-			found.append({"name": str(tree.current_scene.get_path_to(node)), "type": node.get_class(),
-				"rect": Rect2(at, Vector2.ZERO)})
+		var seen := _rect_3d(node, camera) if camera != null else {}
+		if not seen.is_empty():
+			var entry := {"name": str(tree.current_scene.get_path_to(node)), "type": node.get_class(),
+				"rect": stretch * seen["rect"]}
+			if seen["behind"]:
+				entry["cut_off"] = true
+			if "text" in node and str(node.text) != "":
+				entry["text"] = str(node.text).left(80)
+			found.append(entry)
 	for child in node.get_children():
 		_survey_node(child, found)
+
+
+## Where a 3D thing's box is in the viewport: around its corners, or where its edges pass the camera's
+## near plane when part of it is behind the camera. Empty when all of it is behind.
+func _rect_3d(node: Node, camera: Node) -> Dictionary:
+	var box: AABB = node.call("get_aabb")
+	var to_world: Transform3D = node.get("global_transform")
+	var eye: Transform3D = camera.get("global_transform")
+	var to_eye := eye.affine_inverse() * to_world
+	var near: float = -float(camera.get("near")) - 0.001
+	var corners: Array[Vector3] = []
+	for i in 8:
+		corners.append(to_eye * box.get_endpoint(i))
+	var points: Array[Vector2] = []
+	var behind := false
+	for i in 8:
+		if corners[i].z <= near:
+			points.append(camera.unproject_position(eye * corners[i]))
+		else:
+			behind = true
+		for bit: int in [1, 2, 4]:
+			var j := i | bit
+			if j == i or (corners[i].z <= near) == (corners[j].z <= near):
+				continue
+			var a := corners[i]
+			var b := corners[j]
+			points.append(camera.unproject_position(eye * a.lerp(b, (near - a.z) / (b.z - a.z))))
+	if points.is_empty():
+		return {}
+	var rect := Rect2(points[0], Vector2.ZERO)
+	for point in points:
+		rect = rect.expand(point)
+	return {"rect": rect, "behind": behind}
+
+
+## Puts a camera at `from` for one picture, aimed at `at` or the way the game's camera faces.
+## Returns what put_camera_back needs, or an error.
+func move_camera(from: Vector3, at: Variant) -> Dictionary:
+	# The 2D player has no 3D, so not even a way to ask for its camera.
+	var game_camera: Node = tree.root.call("get_camera_3d") if tree.root.has_method("get_camera_3d") else null
+	if game_camera == null:
+		return {"error": "--from moves the game's 3D camera, and this game has no 3D camera. Leave it out."}
+	var camera: Node = ClassDB.instantiate("Camera3D")
+	for property in ["projection", "fov", "size", "near", "far", "keep_aspect", "cull_mask", "h_offset", "v_offset",
+			"environment", "attributes", "compositor"]:
+		if property in game_camera:
+			camera.set(property, game_camera.get(property))
+	game_camera.get_parent().add_child(camera)
+	camera.set("global_position", from)
+	var used := {"from": _plain_3d(from)}
+	if at == null:
+		camera.set("global_basis", game_camera.get("global_basis"))
+	else:
+		var target: Vector3 = at
+		if target.is_equal_approx(from):
+			camera.free()
+			return {"error": "--from and --at are the same place, so there is no way to look."}
+		var up := Vector3.UP if absf((target - from).normalized().y) < 0.999 else Vector3.FORWARD
+		camera.call("look_at", target, up)
+		used["at"] = _plain_3d(target)
+	camera.call("make_current")
+	return {"camera": camera, "game_camera": game_camera, "used": used}
+
+
+## Short numbers, as given: the world keeps them in less precision than JSON shows.
+func _plain_3d(point: Vector3) -> Array:
+	return [snappedf(point.x, 0.0001), snappedf(point.y, 0.0001), snappedf(point.z, 0.0001)]
+
+
+func put_camera_back(moved: Dictionary) -> void:
+	moved["game_camera"].call("make_current")
+	moved["camera"].free()
 
 
 func _local_rect(item: CanvasItem) -> Rect2:

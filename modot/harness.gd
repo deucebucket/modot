@@ -937,8 +937,15 @@ func _look(request: Dictionary) -> void:
 		_reply({"error": "cannot draw"})
 		return
 	_busy = true
-	var found: Array[Dictionary] = _eye.survey(_contract())
 	var target: String = request.get("node", "")
+	var moved := {}
+	if request.has("from"):
+		moved = _move_camera(request, target)
+		if moved.has("error"):
+			_busy = false
+			_reply(moved)
+			return
+	var found: Array[Dictionary] = _eye.survey(_contract())
 	var focus := Rect2()
 	var same := 1
 	if target != "":
@@ -958,6 +965,9 @@ func _look(request: Dictionary) -> void:
 	if overlay != null:
 		overlay.queue_free()
 	var result: Dictionary = _eye.report(found, image.get_size())
+	if not moved.is_empty():
+		_eye.put_camera_back(moved)
+		result["camera"] = moved["used"]
 	if target != "":
 		var part: Dictionary = _eye.crop(image, focus)
 		if part.is_empty():
@@ -983,6 +993,22 @@ func _look(request: Dictionary) -> void:
 	_last_command_ms = Time.get_ticks_msec()
 	_busy = false
 	_reply(result)
+
+
+## `from` and `at` are [x, y, z] in the game's 3D world; `at` can also be a 3D node. Without `at`, a named node
+## is looked at, and otherwise the camera keeps facing the way the game's camera does.
+func _move_camera(request: Dictionary, target: String) -> Dictionary:
+	var from: Array = request["from"]
+	var at: Variant = request.get("at", target if target != "" else null)
+	if at is String:
+		var node := _find(at)
+		var place: Variant = node.get("global_position") if node != null else null
+		if not place is Vector3:
+			return {"error": "no 3D node '%s' to look at" % at, "tree": _tree(current_scene, 3)}
+		at = place
+	elif at is Array:
+		at = Vector3(at[0], at[1], at[2])
+	return _eye.move_camera(Vector3(from[0], from[1], from[2]), at)
 
 
 func _names(found: Array) -> Array:

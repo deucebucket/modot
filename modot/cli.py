@@ -255,6 +255,25 @@ def shorten(result):
     return {**result, "seen": seen}
 
 
+def camera(place, aim):
+    """`look --from x,y,z --at x,y,z|node` as the game reads it: where a 3D camera goes for one picture."""
+    def point(text):
+        parts = text.split(",")
+        try:
+            return [float(n) for n in parts] if len(parts) == 3 else None
+        except ValueError:
+            return None
+
+    if place is None:
+        if aim is not None:
+            raise ModotError("--at says where a moved camera looks. Give --from x,y,z as well.")
+        return {}
+    where = point(place)
+    if where is None:
+        raise ModotError(f"--from needs a place in the game's 3D world as x,y,z, such as 0,5,10. Got '{place}'.")
+    return {"from": where, **({"at": point(aim) or aim} if aim is not None else {})}
+
+
 def unlike_player(session):
     """Says so in a picture's own answer when it isn't drawn the way players see the game."""
     info = session.info() or {}
@@ -452,6 +471,7 @@ def perform(args, project, session):
     if args.command == "look":
         beside = str(Path(args.beside).resolve()) if args.beside else ""
         return {**shorten(session.ask({"cmd": "look", "node": args.node, "marks": args.marks, "beside": beside,
+                                       **camera(args.place, args.at),
                                        "path": str(picture_path(session, "look", ".png", args.out))})),
                 **unlike_player(session)}
     if args.command == "feel":
@@ -547,6 +567,9 @@ def build_parser():
     look.add_argument("--marks", action="store_true", help="draw a named box around everything")
     look.add_argument("--beside", help="a picture to put next to the shot, with light numbers for both")
     look.add_argument("--out", help="where to save the .png")
+    look.add_argument("--from", dest="place", help="x,y,z: see a 3D game from this place, for this picture only")
+    look.add_argument("--at", help="x,y,z or a node the moved camera looks at "
+                                   "(default: the node zoomed in on, else the way the game's camera faces)")
     look.add_argument("--quiet", action="store_true", help="answer with the files only, and warnings")
 
     feel = commands.add_parser("feel", help="the game's state, or one node's")

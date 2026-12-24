@@ -330,9 +330,13 @@ for, such as `.psd` and `.mp4`, so they are not ignored without a word. Plain pr
 listed. Long lists are cut at 50, and `more_failed` and `more_unknown` say how many are left.
 
 Without `--all` it imports what changed. A file that failed is not tried again until it changes.
-`--all` looks at every importable file, and reports the ones that failed before as well. When
-nothing changed, Godot is not started and `imported` is 0. To retry a failed file, fix it, or delete
-its `.import` file.
+`--all` looks at every importable file, and reports the ones that failed before as well; `checked`
+says how many it looked at. `imported` counts only what was imported this time: when nothing changed,
+Godot is not started and `imported` is 0. To retry a failed file, fix it, or delete its `.import` file.
+
+`.blend` files are imported by running Blender. Godot finds it through its editor setting
+`filesystem/import/blender/blender_path`. Without it, the file fails with an error that says so;
+exporting the model as `.glb` needs no Blender.
 
 ## test
 

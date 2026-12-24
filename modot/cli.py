@@ -359,6 +359,7 @@ def debug(args, project):
         answer["errors"] = result["errors"]
     return answer
 
+
 QUIET = ("image", "video", "sheet", "beside", "note", "errors", "not_as_players_see", "potato")
 
 
@@ -618,7 +619,7 @@ def build_parser():
     bring = commands.add_parser("import", help="import new art now and say what failed; or show or change import settings")
     bring.add_argument("words", nargs="*", metavar="file or setting=value",
                        help="files to show the settings of, and setting=value to change them, e.g. 'art/*.png' mipmaps/generate=true")
-    bring.add_argument("--all", action="store_true", help="import every importable file again, not just what changed")
+    bring.add_argument("--all", action="store_true", help="also report importable files that failed before, not just what changed")
 
     package = commands.add_parser("build", help="package the finished game for people to play")
     package.add_argument("--for", dest="systems", type=lambda s: s.split(","), help=f"any of {','.join(SYSTEMS)} (default: this one)")

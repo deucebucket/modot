@@ -14,6 +14,7 @@ import sys
 import tempfile
 import time
 import unittest
+import unittest.mock
 import zipfile
 import zlib
 from pathlib import Path
@@ -489,8 +490,17 @@ class Playing(unittest.TestCase):
         self.assertEqual(again["imported"], 0)
         self.assertEqual([f["file"] for f in again["failed"]], ["art/bad.wav"])
         everything = import_now(self.game, everything=True)
-        self.assertEqual(everything["imported"], 1)
+        self.assertEqual(everything["imported"], 0)  # nothing was imported this time
+        self.assertEqual(everything["checked"], 3)
         self.assertIn("art/bad.png", [f["file"] for f in everything["failed"]])
+
+    def test_a_missing_blender_is_named(self):
+        settings = self.game.parent / "settings"  # Godot's editor settings of this test alone, with no Blender in them
+        (self.game / "crate.blend").write_bytes(b"BLENDER-v402 made up")
+        with unittest.mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(settings), "APPDATA": str(settings)}):
+            result = import_now(self.game)
+        self.assertEqual([f["file"] for f in result["failed"]], ["crate.blend"])
+        self.assertIn("no Blender is set", result["failed"][0]["error"])
 
     def test_one_import_command_for_both_jobs(self):
         def modot(*words):

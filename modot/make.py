@@ -27,6 +27,11 @@ EDITS = [  # (pattern, example)
     (rf"(?P<do>group) (?P<node>{WORD}) (?P<group>\w+)", "group Body enemies"),
     (rf"(?P<do>ungroup) (?P<node>{WORD}) (?P<group>\w+)", "ungroup Body enemies"),
     (rf"(?P<do>unique) (?P<node>{WORD})", "unique Body"),
+    (r"(?P<do>frames) (?P<name>\w+) from (?P<file>res://.+?) (?P<columns>\d+)x(?P<rows>\d+)(?: only (?P<first>\d+)-(?P<last>\d+))?"
+     r"(?: at (?P<fps>[\d.]+))?(?: (?P<once>once))?", "frames run from res://art/run.png 8x1 at 12"),
+    (r"(?P<do>tiles) (?P<file>res://.+?) (?P<width>\d+)x(?P<height>\d+)(?: (?P<solid>solid))?", "tiles res://art/walls.png 16x16 solid"),
+    (rf"(?P<do>paint) (?P<node>{WORD}) (?P<x>-?\d+),(?P<y>-?\d+)(?: to (?P<x2>-?\d+),(?P<y2>-?\d+))?"
+     r" with (?:nothing|(?P<tx>\d+),(?P<ty>\d+)(?: source (?P<source>\d+))?)", "paint Map 0,10 to 40,10 with 1,0"),
     (rf"(?P<do>editable) (?P<node>{WORD})", "editable Foe"),
 ]
 SETTINGS = [
@@ -35,6 +40,8 @@ SETTINGS = [
     (r"(?P<do>reset) (?P<name>[\w./-]+)", "reset display/window/size/viewport_width"),
     (r"(?P<do>action) (?P<name>\w+)(?P<inputs>(?: \w+:\S+)*)(?: deadzone (?P<deadzone>\d*\.?\d+))?", "action jump key:Space pad:a"),
     (r"(?P<do>unaction) (?P<name>\w+)", "unaction jump"),
+    (rf"(?P<do>bus) (?P<name>{WORD})(?: (?P<volume>-?[\d.]+))?(?: to (?P<to>{WORD}))?", "bus Music -6 to Master"),
+    (rf"(?P<do>unbus) (?P<name>{WORD})", "unbus Music"),
     (r"(?P<do>autoload) (?P<name>\w+) (?P<path>res://\S+)", "autoload Score res://score.gd"),
     (r"un(?P<do>autoload) (?P<name>\w+)(?P<path>)", "unautoload Score"),
 ]

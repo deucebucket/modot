@@ -36,6 +36,9 @@ modot edit main.tscn "add res://enemy.tscn Foe" "set Foe.position = Vector2(400,
 | `call Map.set_cell(Vector2i(0, 0), 0, Vector2i(1, 0))` | Calls a method. What it returns is in `results` |
 | `rename Body Torso`, `move Body in Arm at 0`, `copy Body Body2`, `remove Body` | Node paths and animation tracks that point at a renamed or moved node are corrected |
 | `connect Timer.timeout -> Player._on_timer`, `disconnect ...` | Signals. The method must exist |
+| `frames run from res://art/run.png 8x1 at 12` | In a SpriteFrames: an animation from a picture with 8 columns and 1 row, at 12 frames a second. `only 0-3` uses some of them, `once` doesn't loop |
+| `tiles res://art/walls.png 16x16 solid` | In a TileSet: every tile of a picture that isn't empty. `solid` gives them collision boxes |
+| `paint Map 0,10 to 40,10 with 1,0` | On a TileMapLayer: fills cells with the tile in column 1, row 0. `with nothing` erases, `source 1` uses the second picture |
 | `editable Foe` | Lets this scene change the inside of another scene in it, as "Editable Children" does |
 | `group Body enemies`, `ungroup Body enemies`, `unique Body` | Groups, and `%Body` names |
 
@@ -59,6 +62,12 @@ Godot loads the scene's scripts to do this, so their `_init` and property setter
 ### Common jobs
 
 ```sh
+# A walking hero, and a level of tiles to stand on
+modot edit art/hero.tres "new SpriteFrames" "frames idle from res://art/idle.png 4x1 at 6" "frames run from res://art/run.png 8x1 at 12"
+modot edit art/walls.tres "new TileSet" "tiles res://art/walls.png 16x16 solid"
+modot edit main.tscn "add AnimatedSprite2D Hero" "set Hero.sprite_frames = res://art/hero.tres" "set Hero.autoplay = run" \
+  "add TileMapLayer Map" "set Map.tile_set = res://art/walls.tres" "paint Map 0,20 to 40,22 with 0,0"
+
 # Sprite frames from separate pictures
 modot edit art/run.tres "new SpriteFrames" 'call .add_animation("run")' \
   'call .add_frame("run", res("res://art/run1.png"))' 'call .add_frame("run", res("res://art/run2.png"))'
@@ -81,6 +90,7 @@ modot edit ui.tres "new Theme" 'call .set_color("font_color", "Label", Color(1, 
 | `get ...`, `reset ...` | Reads one, or puts back its default |
 | `action jump key:Space pad:a mouse:left stick:left_y-` | Makes or replaces an input action. `deadzone 0.3` can follow |
 | `unaction jump` | Removes it |
+| `bus Music -6 to Master`, `unbus Music` | Audio buses, with their volume in decibels |
 | `autoload Score res://score.gd`, `unautoload Score` | Scripts and scenes that are always loaded |
 
 ## Files

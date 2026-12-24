@@ -15,8 +15,22 @@ are Godot's own build options, one small patch, and data left out. It comes as f
 | --- | --- | --- |
 | Official Godot 4.8 editor | 139 MB | |
 | `modot-player` | 52 MB | 20 MB |
-| `modot-importer` | 72 MB | 29 MB |
+| `modot-player3d` | 64 MB | 24 MB |
+| `modot-importer` | 75 MB | 30 MB |
 | template | 48 MB | 18 MB |
+| template3d | | |
+
+On every system, on disk and as a download (a zip, as the workflow packs it), in MB:
+
+| Program | Linux x86_64 | Linux ARM | Windows x86_64 | macOS ARM |
+| --- | --- | --- | --- | --- |
+| `modot-player` | 51.8 / 19.9 | 48.9 / 19.1 | 53.8 / 20.9 | 49.9 / 17.3 |
+| `modot-player3d` | 63.7 / 24.4 | 59.6 / 23.4 | 64.8 / 25.2 | 60.2 / 21.0 |
+| `modot-importer` | 74.6 / 30.1 | 73.6 / 29.0 | 88.6 / 36.5 | 60.1 / 26.0 |
+| template | 47.9 / 18.4 | 45.0 / 17.8 | 49.7 / 19.3 | 43.2 / 15.5 |
+| template3d | | | | |
+
+3D costs the player about 12 MB on disk and 4 to 5 MB of download. glTF and FBX cost the importer about 3 MB.
 
 The player and template are built for speed. Built for size instead, the player was 36 MB but took 12% or more
 longer per tick. On Windows and macOS they also include [ANGLE](https://chromium.googlesource.com/angle/angle),
@@ -27,11 +41,18 @@ which draws through Direct3D or Metal when the graphics driver has no usable Ope
 2D nodes, physics, navigation and tile maps, UI, GDScript, shaders and visual shaders, particles, animation, every
 common image, sound and font format, text in any script, TLS, ENet, WebSocket, and controllers in finished games.
 
+With 3D, in `modot-player3d` and template3d: 3D nodes, meshes, lights, shadows, fog and `WorldEnvironment`, Godot
+Physics and Jolt, 3D navigation, CSG, GridMap, and glTF loaded while the game runs. The importer brings in glTF,
+FBX, and Blender files where Blender is installed.
+
 ## What doesn't
 
-- 3D, and what Godot removes with it: `WorldEnvironment` (so no 2D glow), and meshes such as `QuadMesh`
-- the Forward+ and Mobile renderers. Everything is drawn with Compatibility (OpenGL)
-- C#, XR, WebRTC, UPnP, glTF and FBX
+- 3D in `modot-player` and the template. modot picks the 3D programs by itself for games that use it
+- the Forward+ and Mobile renderers. Everything is drawn with Compatibility (OpenGL), 3D too, so SDFGI, VoxelGI,
+  volumetric fog and other effects of those renderers are missing. With Vulkan, the 3D player on Linux x86_64 was
+  71.5 MB on disk and 28.1 MB as a download: 7.8 and 3.7 MB more. That is measured, and left for later
+- lightmap baking and occlusion culling
+- C#, XR, WebRTC and UPnP
 - Wayland and screen readers. On a Wayland desktop, games run through XWayland
 
 Use the add-on version of modot with a full Godot for those.

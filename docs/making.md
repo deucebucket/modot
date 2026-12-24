@@ -102,6 +102,7 @@ modot edit ui.tres "new Theme" 'call .set_color("font_color", "Label", Color(1, 
 | `modot move art/a.png art/hero/a.png` | Moves or renames a file or folder, and corrects every scene, resource, script and setting that names it |
 | `modot uses art/a.png` | Lists what uses it: by path, by Godot's id, or by `class_name` |
 | `modot unused` | Lists files nothing seems to use. It can't see paths that scripts build while running |
+| `modot import` | Imports what changed now, and lists what failed. `--all` imports everything again |
 | `modot import "art/*.png"` | Shows import settings |
 | `modot import "art/*.png" mipmaps/generate=true` | Changes them and imports again |
 

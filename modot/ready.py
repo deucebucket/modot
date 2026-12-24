@@ -5,6 +5,8 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
+import time
 from pathlib import Path
 
 from .platform import ModotError, engine_folder, find_importer
@@ -12,6 +14,11 @@ from .session import check
 
 IMPORTED = {".png", ".jpg", ".jpeg", ".webp", ".svg", ".bmp", ".tga", ".hdr", ".exr", ".wav", ".ogg", ".mp3",
             ".ttf", ".otf", ".woff", ".woff2", ".glb", ".gltf", ".fbx", ".obj", ".dae", ".blend", ".csv", ".po"}
+
+# Art, sound and model formats that Godot has no importer for. Plain project files are not listed here.
+UNKNOWN = {".psd", ".xcf", ".kra", ".aseprite", ".ase", ".blend1", ".mov", ".mp4", ".avi", ".mkv", ".flac",
+           ".aif", ".aiff", ".m4a", ".3ds", ".max", ".ma", ".mb", ".c4d", ".ai", ".tiff", ".tif", ".gif", ".heic"}
+LIST_CAP = 50
 
 
 def files(project, folder=None):
@@ -145,6 +152,94 @@ def import_new(project, everything=False):
     except subprocess.TimeoutExpired:
         raise ModotError("Godot spent 15 minutes importing and was stopped.", files=_names(project, stale)) from None
     return _names(project, stale)
+
+
+def _run_importer(project, stale):
+    """Runs Godot's importer on the project and returns what it printed."""
+    with tempfile.TemporaryDirectory(prefix="modot-import-") as folder:
+        log = Path(folder) / "import.log"
+        try:
+            with log.open("wb") as out:
+                subprocess.run([find_importer(), "--headless", "--path", str(project), "--import"],
+                               stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, timeout=900)
+        except subprocess.TimeoutExpired:
+            raise ModotError("Godot spent 15 minutes importing and was stopped.",
+                             files=_names(project, stale[:5])) from None
+        return log.read_text(encoding="utf-8", errors="replace")
+
+
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
+WORKING_ON = re.compile(r"^\[\s*\d+%\s*\]\s+reimport \|\s+(\S.*)$")
+RES_PATH = re.compile(r"res://([^'\"\s]+)")
+NOISE = ("Error importing", "Condition ", "Can't save empty resource")
+
+
+def _made_from(project, candidates):
+    """Maps every res:// path Godot names for a file, its own and those of what it imports it into, to the file."""
+    names = {}
+    for file in candidates:
+        names[file.relative_to(project).as_posix()] = file
+        note = file.with_name(file.name + ".import")
+        if note.is_file():
+            for made in re.findall(r'"res://(\.godot/imported/[^"]+)"', note.read_text(encoding="utf-8", errors="replace")):
+                names[made] = file
+    return names
+
+
+def _import_errors(project, log, candidates):
+    """What Godot said about each file: {file: (lines naming it, lines printed while it was being imported)}.
+    Godot imports several files at once, so only the first kind is sure to be about that file."""
+    by_name = {}
+    for file in candidates:
+        by_name.setdefault(file.name, []).append(file)
+    known = _made_from(project, candidates)
+    found, current = {}, None
+    for line in ANSI.sub("", log).splitlines():
+        working = WORKING_ON.match(line)
+        if working:
+            same = by_name.get(working[1].strip(), [])
+            current = same[0] if len(same) == 1 else None
+            continue
+        if not line.startswith("ERROR:"):
+            continue
+        named = [known[m] for m in RES_PATH.findall(line) if m in known]
+        owner = named[0] if named else current
+        message = re.sub(r"[\x00-\x1f\x7f\ufffd]", "?", line.split(":", 1)[1].strip())  # a broken file's bytes
+        if owner is None or message.startswith(NOISE):
+            continue
+        found.setdefault(owner, ([], []))[0 if named else 1].append(message)
+    return found
+
+
+def import_now(project, everything=False):
+    """Imports now, and says which files Godot could not import. Without `everything` only what is stale."""
+    began = time.monotonic()
+    found = list(files(project))
+    if engine_folder() and not os.environ.get("MODOT_GODOT"):
+        refuse_3d(project, "standalone modot leaves out. Install Godot from https://godotengine.org/download "
+                           "and set MODOT_GODOT to it.")
+    importable = [f for f in found if f.suffix.lower() in IMPORTED]
+    stale = [f for f in importable if _is_stale(project, f)]
+    candidates = importable if everything else stale
+    unknown = [f for f in found if f.suffix.lower() in UNKNOWN]
+    scripts = _unknown_classes(project, [f for f in found if f.suffix == ".gd"])
+    said = _import_errors(project, _run_importer(project, stale + scripts), candidates) if stale or scripts else {}
+    failed = []
+    for file in candidates:
+        note = file.with_name(file.name + ".import")
+        marked = note.is_file() and "valid=false" in note.read_text(encoding="utf-8", errors="replace")
+        if marked or file in stale and _is_stale(project, file):  # Godot gave up on it, or made nothing of it
+            named, nearby = said.get(file, ([], []))
+            error = "; ".join(dict.fromkeys((named or nearby)[:2]))
+            failed.append({"file": file.relative_to(project).as_posix(),
+                           "error": error or "Godot could not import it. Replace the file, or fix it and delete its .import file."})
+    result = {"ok": not failed, "imported": len(candidates) - len(failed), "failed": failed[:LIST_CAP],
+              "unknown": _names(project, unknown[:LIST_CAP]), "seconds": round(time.monotonic() - began, 2)}
+    if len(failed) > LIST_CAP:
+        result["more_failed"] = len(failed) - LIST_CAP
+    if len(unknown) > LIST_CAP:
+        result["more_unknown"] = len(unknown) - LIST_CAP
+    return result
 
 
 def _names(project, found):

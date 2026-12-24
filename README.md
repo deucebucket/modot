@@ -130,6 +130,8 @@ short functions to the game: see [Fitting a game](docs/fitting-a-game.md).
 
 ## Limits
 
+- It needs Godot, but never opens the editor. An agent writes the game's files; modot runs, shows, tests
+  and balances them. It doesn't package a finished game: use Godot's own `--export-release` for that.
 - Invisible drawing uses OpenGL in software. Forward+ and Mobile games can look different from what
   players see, and 3D is slow. `--draw window` uses the real renderer and graphics card.
 - `look` finds nodes by itself. Things a game draws in code need [marks](docs/fitting-a-game.md#marks).

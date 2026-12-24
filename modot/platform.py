@@ -58,8 +58,31 @@ def session_folder(project):
     return Path(base) / f"modot-{user}" / f"{re.sub(r'[^A-Za-z0-9]+', '-', project.name)}-{digest}"
 
 
+def engine_folder():
+    """The trimmed Godot that comes with standalone modot, or None for the add-on."""
+    folder = os.environ.get("MODOT_ENGINE") or getattr(sys, "frozen", False) and Path(sys.executable).parent / "engine"
+    return Path(folder) if folder else None
+
+
+def find_importer():
+    """The Godot that turns art into its own formats. In standalone modot that is a separate program."""
+    folder = engine_folder()
+    if folder and not os.environ.get("MODOT_GODOT"):
+        return _engine_part(folder, "importer")
+    return find_godot()
+
+
+def _engine_part(folder, name):
+    program = folder / (f"modot-{name}" + (".exe" if WINDOWS else ""))
+    if not runnable(program):
+        raise ModotError(f"{program} is missing. Unpack standalone modot again.")
+    return str(program)
+
+
 def find_godot():
     chosen = os.environ.get("MODOT_GODOT")
+    if not chosen and engine_folder():
+        return _engine_part(engine_folder(), "player")
     if chosen and not runnable(chosen):
         raise ModotError(f"MODOT_GODOT is set to {chosen}, which is not a program that can be run.")
     candidates = [chosen, shutil.which("godot"), shutil.which("godot4")]
@@ -71,7 +94,8 @@ def find_godot():
         if runnable(candidate):
             return candidate
     raise ModotError("Godot not found. Put `godot` on PATH or set MODOT_GODOT to the program. "
-                     "Download: https://godotengine.org/download")
+                     "Download: https://godotengine.org/download "
+                     "Or use standalone modot, which has its own: https://github.com/deucebucket/modot/releases")
 
 
 def find_xvfb():

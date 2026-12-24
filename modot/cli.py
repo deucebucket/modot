@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 
 from . import __version__, trial
+from .package import SYSTEMS, build, this_system
 from .platform import ModotError, drawing_mode, picture_folder
 from .ready import import_new, refuse_broken
 from .session import Session, check, find_project, read_errors
@@ -125,7 +126,7 @@ def film(session, request, fps, out):
 def run(args):
     project = find_project(args.project)
     session = Session.for_project(project, args.session)
-    starts = args.command in ("start", "check", "test", "try", "curve") \
+    starts = args.command in ("start", "check", "test", "try", "curve", "build") \
         or args.command != "stop" and session.info() is None
     imported = import_new(project) if starts else []
     fresh = starts and args.command in ("play", "film", "look", "feel", "do")
@@ -141,6 +142,11 @@ def run(args):
 def perform(args, project, session):
     if args.command == "check":
         return check(project)
+    if args.command == "build":
+        broken = check(project)
+        if broken["broken"]:
+            raise ModotError("Not built: these files are broken.", broken=broken["broken"], errors=broken.get("errors", []))
+        return build(project, args.systems or [this_system() or "macos"], Path(args.out).resolve() if args.out else None)
     if args.command == "test":
         return run_tests(project, args.tests, seconds(args.limit), args.jobs, args.arg)
     if args.command == "try":
@@ -257,6 +263,10 @@ def build_parser():
     own.add_argument("--limit", default="60s", help="stop a test that takes longer (default 60s)")
     own.add_argument("--jobs", type=int, default=2, help="tests to run at once")
 
+    package = commands.add_parser("build", help="package the finished game for people to play")
+    package.add_argument("--for", dest="systems", type=lambda s: s.split(","), help=f"any of {','.join(SYSTEMS)} (default: this one)")
+    package.add_argument("--out", help="folder for the results (default: builds/ in the project)")
+
     for command in (start, attempt, many, own):
         command.add_argument("--arg", action="append", default=[], help="extra game argument, e.g. --arg=--meta=2")
 
@@ -274,5 +284,7 @@ def main():
         result = run(args)
     except ModotError as error:
         result = {"error": str(error), **error.extra}
+    except OSError as error:  # a locked file, a full disk, no permission
+        result = {"error": f"{type(error).__name__}: {error}"}
     print(json.dumps(result, ensure_ascii=False))
     sys.exit(1 if "error" in result or result.get("ok") is False else 0)

@@ -1,10 +1,13 @@
 """Gets a project ready to run: imports new art and sound, and refuses to start broken scripts."""
 
 import hashlib
+import os
 import re
+import shutil
 import subprocess
+from pathlib import Path
 
-from .platform import ModotError, find_godot
+from .platform import ModotError, engine_folder, find_importer
 from .session import check
 
 IMPORTED = {".png", ".jpg", ".jpeg", ".webp", ".svg", ".bmp", ".tga", ".hdr", ".exr", ".wav", ".ogg", ".mp3",
@@ -24,6 +27,13 @@ def files(project, folder=None):
             yield from files(project, entry)
         else:
             yield entry
+
+
+def copy_project(project, target):
+    """Copies a project, except its history and anything Godot was told to ignore, such as builds."""
+    def skip(folder, names):
+        return [n for n in names if n == ".git" or (Path(folder) / n / ".gdignore").is_file() and n != ".godot"]
+    shutil.copytree(project, target, ignore=skip, ignore_dangling_symlinks=True)
 
 
 def _is_stale(project, source):
@@ -60,15 +70,30 @@ def _unknown_classes(project, scripts):
     return out
 
 
+THREE_D = re.compile(r'^\[node [^\n]*type="\w+3D"|^extends \w+3D\b', re.M)
+
+
+def refuse_3d(project, everything):
+    """The trimmed Godot has no 3D. Say so, instead of letting the game fail in odd ways."""
+    if not engine_folder() or os.environ.get("MODOT_GODOT"):
+        return
+    uses = [f for f in everything if f.suffix in (".gd", ".tscn")
+            and THREE_D.search(f.read_text(encoding="utf-8", errors="replace"))]
+    if uses:
+        raise ModotError("This game uses 3D, which standalone modot leaves out. Install Godot from "
+                         "https://godotengine.org/download and set MODOT_GODOT to it.", files=_names(project, uses[:5]))
+
+
 def import_new(project):
     """Imports whatever changed since the last time. Returns those files, usually none."""
     everything = list(files(project))
+    refuse_3d(project, everything)
     stale = [f for f in everything if f.suffix.lower() in IMPORTED and _is_stale(project, f)]
     stale += _unknown_classes(project, [f for f in everything if f.suffix == ".gd"])
     if not stale:
         return []
     try:
-        subprocess.run([find_godot(), "--headless", "--path", str(project), "--import"], stdin=subprocess.DEVNULL,
+        subprocess.run([find_importer(), "--headless", "--path", str(project), "--import"], stdin=subprocess.DEVNULL,
                        capture_output=True, timeout=900)
     except subprocess.TimeoutExpired:
         raise ModotError("Godot spent 15 minutes importing and was stopped.", files=_names(project, stale)) from None

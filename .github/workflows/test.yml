@@ -1,26 +1,40 @@
 name: Tests
 
+# While a pull request is worked on, only Linux runs, and only when code or tests change. The label `ready`
+# (or a run started by hand) runs every system once, before merging. Main runs Linux after a merge.
 on:
   push:
     branches: [main]
+    paths: [modot/**, tests/**, pyproject.toml, .github/workflows/test.yml]
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
+    paths: [modot/**, tests/**, pyproject.toml, .github/workflows/test.yml]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+# A newer push stops the older run of the same pull request. Other labels than `ready` change nothing.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != 'ready' && format('-{0}', github.run_id) || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
     name: ${{ matrix.name }}
+    if: github.event.action != 'labeled' || github.event.label.name == 'ready'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { name: Linux, os: ubuntu-latest, python: "3.11", build: linux.x86_64, draw: hidden }
-          - { name: Linux ARM, os: ubuntu-24.04-arm, python: "3.13", build: linux.arm64, draw: hidden }
-          - { name: macOS, os: macos-latest, python: "3.13", build: macos.arm64, draw: window }
-          - { name: Windows, os: windows-latest, python: "3.13", build: win64.exe, draw: window }
+        # Linux always; the other systems only when the pull request is ready, or when started by hand.
+        include: ${{ fromJSON(format('[{0}{1}]',
+          '{"name":"Linux","os":"ubuntu-latest","python":"3.11","build":"linux.x86_64","draw":"hidden"}',
+          (github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'ready')) && ',
+          {"name":"Linux ARM","os":"ubuntu-24.04-arm","python":"3.13","build":"linux.arm64","draw":"hidden"},
+          {"name":"macOS","os":"macos-latest","python":"3.13","build":"macos.arm64","draw":"window"},
+          {"name":"Windows","os":"windows-latest","python":"3.13","build":"win64.exe","draw":"window"}' || '')) }}
     defaults:
       run:
         shell: bash
@@ -66,6 +80,7 @@ jobs:
   # the last good Standalone run on main.
   trimmed:
     name: Linux, trimmed Godot
+    if: github.event.action != 'labeled' || github.event.label.name == 'ready'
     runs-on: ubuntu-22.04
     timeout-minutes: 20
     permissions:

@@ -1,34 +1,45 @@
 name: Standalone
 
-# Builds the trimmed Godot and standalone modot for every system. A pushed tag also makes a release.
+# Builds the trimmed Godot and standalone modot. A pushed tag also makes a release.
+# A pull request that changes the engine builds Linux x86_64 only while it is worked on, and every system once
+# when it gets the label `ready`. A tag, and a run started by hand, build every system. The tests of every pull
+# request take their engines from the last good run started by hand on main.
 on:
   push:
     tags: ["v*"]
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
     paths: [engine/**, .github/workflows/engine.yml]
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# A newer push stops the older run of the same pull request. Other labels than `ready` change nothing.
 concurrency:
-  group: standalone-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != 'ready' && format('-{0}', github.run_id) || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # The tests of pull requests use the engines of runs started by hand on main, so those are kept; others for 2 days.
+  KEEP_DAYS: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && 90 || 2 }}
 
 jobs:
   engine:
     name: ${{ matrix.what }} ${{ matrix.system.name }}
+    if: github.event.action != 'labeled' || github.event.label.name == 'ready'
     runs-on: ${{ matrix.system.os }}
     timeout-minutes: 350
     strategy:
       fail-fast: false
       matrix:
         what: [player, importer, template]
-        system:
-          - { name: linux-x86_64, os: ubuntu-22.04, build: platform=linuxbsd arch=x86_64 }
-          - { name: linux-arm64, os: ubuntu-22.04-arm, build: platform=linuxbsd arch=arm64 }
-          - { name: windows-x86_64, os: windows-latest, build: platform=windows arch=x86_64 }
-          - { name: macos-arm64, os: macos-latest, build: platform=macos arch=arm64 }
+        system: ${{ fromJSON(format('[{0}{1}]',
+          '{"name":"linux-x86_64","os":"ubuntu-22.04","build":"platform=linuxbsd arch=x86_64"}',
+          (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ready')) && ',
+          {"name":"linux-arm64","os":"ubuntu-22.04-arm","build":"platform=linuxbsd arch=arm64"},
+          {"name":"windows-x86_64","os":"windows-latest","build":"platform=windows arch=x86_64"},
+          {"name":"macos-arm64","os":"macos-latest","build":"platform=macos arch=arm64"}' || '')) }}
     defaults:
       run:
         shell: bash
@@ -71,6 +82,7 @@ jobs:
           name: modot-${{ matrix.what }}-${{ matrix.system.name }}
           path: modot-${{ matrix.what }}-${{ matrix.system.name }}.zip
           compression-level: 0
+          retention-days: ${{ env.KEEP_DAYS }}
 
   standalone:
     name: standalone ${{ matrix.name }}
@@ -80,11 +92,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { name: linux-x86_64, os: ubuntu-22.04, draw: hidden }
-          - { name: linux-arm64, os: ubuntu-22.04-arm, draw: hidden }
-          - { name: windows-x86_64, os: windows-latest, draw: window }
-          - { name: macos-arm64, os: macos-latest, draw: window }
+        include: ${{ fromJSON(format('[{0}{1}]',
+          '{"name":"linux-x86_64","os":"ubuntu-22.04","draw":"hidden"}',
+          (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ready')) && ',
+          {"name":"linux-arm64","os":"ubuntu-22.04-arm","draw":"hidden"},
+          {"name":"windows-x86_64","os":"windows-latest","draw":"window"},
+          {"name":"macos-arm64","os":"macos-latest","draw":"window"}' || '')) }}
     defaults:
       run:
         shell: bash
@@ -149,6 +162,7 @@ jobs:
             modot-standalone-${{ matrix.name }}.zip
             modot-standalone-${{ matrix.name }}.tar.gz
           compression-level: 0
+          retention-days: ${{ env.KEEP_DAYS }}
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')

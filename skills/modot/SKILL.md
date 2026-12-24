@@ -44,6 +44,7 @@ exit code is still 0. `error` (singular, exit code 1) means the command itself f
 | `stop` | Close the game |
 
 To keep several games open at once, name them: `modot --session a start`, `modot --session b start`.
+Game arguments: `modot start --arg=level=2 --arg=--zoom=2` (join with `=`); the game reads them with `OS.get_cmdline_user_args()`.
 
 `changed` in the output maps each value to `[before, after]`.
 

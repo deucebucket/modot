@@ -29,7 +29,19 @@ python3 -m unittest discover tests
 - Every command prints one JSON object. Errors should say what to do next, or list valid names.
 - The same seed must give the same result. Keep real time and real input devices out of the game.
 - It must work on Linux, macOS and Windows. Keep differences in `platform.py`, and don't assume a
-  desktop, a package manager or an agent. GitHub runs the tests on all three.
+  desktop, a package manager or an agent. GitHub runs the tests on all three, once a pull request is ready.
 - Picture tests are skipped where nothing can draw. Set `MODOT_TEST_DRAW` to `window` to run them there.
 - Fix bugs with a test in `tests/test_modot.py` that fails first.
 - When a command changes, update `docs/reference.md`, `skills/modot/SKILL.md` and `llms.txt`.
+
+## Pull requests
+
+Run the tests on your own computer before you push. GitHub's time is limited and shared:
+
+- While a pull request is worked on, GitHub tests on Linux only, and only when code or tests changed. A
+  change to the engine builds Linux x86_64 only. Docs and pictures alone start nothing.
+- When it is ready to merge, add the label `ready`. Then every system is tested once, and an engine change
+  is built for every system. A push after that runs every system again, so push the last fix first.
+- A newer push stops the older run. Don't rerun a failed run to see it turn green: read the log
+  (`gh run view --log-failed`) and fix the cause.
+- To see how a run went, look once when it should be done, rather than polling.

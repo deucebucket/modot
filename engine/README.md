@@ -57,6 +57,8 @@ To use the results, put `modot-player` and `modot-importer` in one folder and se
 | `build.sh` | Builds one program |
 | `launch.py`, `try_standalone.py` | Where the standalone program starts, and its test |
 
-[The workflow](../.github/workflows/engine.yml) builds all of it on every system, and makes a release from a `v*` tag.
+[The workflow](../.github/workflows/engine.yml) builds all of it on every system for a `v*` tag, and makes a release.
+Started by hand on main, it makes the engines that every pull request's tests use. A pull request that changes the
+engine builds Linux x86_64 only, and every system once it has the label `ready`.
 
 Godot is MIT licensed. Its license and those of its parts come with every download and every built game.

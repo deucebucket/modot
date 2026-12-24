@@ -27,6 +27,15 @@ def _write(file, text):
         out.write(text)
 
 
+def _write_inside(project, file, text):
+    """Writes only a file of the project itself: never through a link, never outside."""
+    if file.is_symlink() or not file.resolve().is_relative_to(project.resolve()):
+        raise ModotError(f"{file.name} would be written outside the project, so it was not.")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    with open(os.open(file, flags, 0o666), "w", encoding="utf-8", errors="surrogateescape", newline="") as out:
+        out.write(text)
+
+
 def _uid(file):
     """The id Godot may use for a file in place of its path."""
     for place in (file.with_name(file.name + ".uid"), file.with_name(file.name + ".import"), file):
@@ -111,6 +120,16 @@ def move(project, old, new):
     sidecars = {} if is_folder else {source.with_name(source.name + end): target.with_name(target.name + end)
                                      for end in SIDECARS if source.with_name(source.name + end).is_file()}
 
+    # A link that moves points somewhere else from its new place, maybe out of the project, so none may move.
+    carried = [source, *sidecars]
+    if is_folder:
+        for at, folders, names in os.walk(source):
+            carried += [Path(at) / n for n in folders + names]
+    links = [resource_path(project, str(p.parent)) + "/" + p.name for p in carried if p.is_symlink()]
+    if links:
+        raise ModotError("This would move links, which would then point somewhere else. Move or remove them first.",
+                         links=links)
+
     def after_move(file):
         if is_folder and file.is_relative_to(source):
             return target / file.relative_to(source)
@@ -119,6 +138,8 @@ def move(project, old, new):
     # Every change is worked out and checked before the first one is made, so a refusal leaves no half move.
     pattern, rewrites, changed = _pattern(old, is_folder), [], []
     for file in _texts(project):
+        if file.is_symlink():  # what it points to is a file of the project, listed on its own
+            continue
         text = _read(file)
         fixed = pattern.sub(lambda _: new, text)
         for before, after in renamed.items():
@@ -143,7 +164,7 @@ def move(project, old, new):
         for beside, there in sidecars.items():
             shutil.move(beside, there)
         for place, fixed in rewrites:
-            _write(place, fixed)
+            _write_inside(project, place, fixed)
     except OSError as error:
         raise ModotError(f"The move stopped half done: {error.strerror or error} ({error.filename}). "
                          "Check the files named, and move the rest by hand.") from None

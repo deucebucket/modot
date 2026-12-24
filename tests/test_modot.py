@@ -628,6 +628,23 @@ class Keeping(unittest.TestCase):
         self.assertEqual({f: f.read_bytes() for f in before}, before)
         self.assertFalse((self.game / "d.png").exists())
 
+    def test_links_dont_move(self):
+        (self.game / "sub/lib").mkdir(parents=True)
+        (self.game / "sub/lib/x.gd").write_text("extends Node\n")
+        for notes in (self.game / "notes.txt", self.game.parent / "notes.txt"):
+            notes.write_text("see res://sub/lib/x.gd\n")
+        try:  # inside the project now, but outside once the folder is one level higher
+            (self.game / "sub/lib/peek.txt").symlink_to(Path("..") / ".." / "notes.txt")
+        except OSError:
+            self.skipTest("this system can't make links here")
+        self.assertEqual((self.game / "sub/lib/peek.txt").resolve(), (self.game / "notes.txt").resolve())
+        with self.assertRaises(ModotError) as refused:
+            filing.move(self.game, "sub/lib", "lib")
+        self.assertIn("res://sub/lib/peek.txt", refused.exception.extra["links"])
+        self.assertEqual((self.game.parent / "notes.txt").read_text(), "see res://sub/lib/x.gd\n")
+        self.assertEqual((self.game / "notes.txt").read_text(), "see res://sub/lib/x.gd\n")
+        self.assertTrue((self.game / "sub/lib/x.gd").is_file())
+
     def test_the_files_id_stays(self):
         first = self.text().split("\n")[0]
         self.assertIn('uid="uid://', first)

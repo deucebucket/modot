@@ -151,11 +151,18 @@ func _play(request: Dictionary) -> void:
 		event["action"] = action
 	_bot = null
 	if request.has("bot"):
-		var script: Variant = load(request["bot"])
-		if script == null:
+		if not ResourceLoader.exists(request["bot"]):
 			_reply({"error": "no bot at %s" % request["bot"]})
 			return
-		_bot = script.new()
+		var script: Variant = load(request["bot"])
+		if not script is Script or not script.can_instantiate():
+			_reply({"error": "%s doesn't load. Its errors are in `errors`." % request["bot"]})
+			return
+		var bot: Variant = script.new()
+		if not bot is Object or not bot.has_method("act"):
+			_reply({"error": "%s has no act(state) that returns the actions to hold." % request["bot"]})
+			return
+		_bot = bot
 	_ticks_done = 0
 	_ticks_wanted = int(request["ticks"])
 	_film = request.get("film", {})

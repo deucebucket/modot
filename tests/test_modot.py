@@ -218,6 +218,20 @@ class Playing(unittest.TestCase):
         self.assertTrue(result["over"])
         self.assertEqual(result["ticks"], 500)
 
+    def test_a_bot_that_does_not_load_is_named(self):
+        (self.game / "broken_bot.gd").write_text("extends RefCounted\nfunc act(state: Dictionary) -> Dictionary\n\treturn {}\n")
+        (self.game / "no_act_bot.gd").write_text("extends RefCounted\n")
+        self.session.start()
+        caught = {}
+        for bot in ("res://broken_bot.gd", "res://no_act_bot.gd"):
+            with self.assertRaises(ModotError) as caught[bot]:
+                self.session.ask({"cmd": "play", "ticks": 30, "bot": bot}, timeout=30)  # it used to wait for ever
+        broken = caught["res://broken_bot.gd"].exception
+        self.assertIn("res://broken_bot.gd doesn't load", str(broken))
+        self.assertTrue(any("broken_bot.gd" in line for line in broken.extra.get("errors", [])), broken.extra)
+        self.assertIn("act(state)", str(caught["res://no_act_bot.gd"].exception))
+        self.assertEqual(self.session.ask({"cmd": "play", "ticks": 2})["ticks"], 2)  # the game still plays
+
     def test_script_errors_reach_the_agent(self):
         self.session.start()
         answer = self.session.ask({"cmd": "do", "name": "break"})

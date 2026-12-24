@@ -1,0 +1,12 @@
+target=template_debug
+disable_path_overrides=no
+disable_xr=yes
+optimize=speed
+module_gltf_enabled=yes
+module_csg_enabled=yes
+module_gridmap_enabled=yes
+module_godot_physics_3d_enabled=yes
+module_jolt_physics_enabled=yes
+module_navigation_3d_enabled=yes
+module_meshoptimizer_enabled=yes
+module_vhacd_enabled=yes

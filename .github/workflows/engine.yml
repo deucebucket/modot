@@ -33,7 +33,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: [player, importer, template]
+        what: [player, player3d, importer, template]
         system: ${{ fromJSON(format('[{0}{1}]',
           '{"name":"linux-x86_64","os":"ubuntu-22.04","build":"platform=linuxbsd arch=x86_64"}',
           (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ready')) && ',
@@ -121,7 +121,7 @@ jobs:
           python - <<'PY'
           import pathlib, shutil, sys, zipfile
           engine = pathlib.Path("dist/modot/engine")
-          for what in ("player", "importer"):
+          for what in ("player", "player3d", "importer"):
               with zipfile.ZipFile(f"parts/modot-{what}-${{ matrix.name }}.zip") as z:
                   z.extractall(engine)
           for program in engine.glob("modot-*"):
@@ -182,6 +182,6 @@ jobs:
         run: |
           version=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' modot/__init__.py)
           [ "$GITHUB_REF_NAME" = "v$version" ] || { echo "The tag is $GITHUB_REF_NAME but the code says $version"; exit 1; }
-          rm -f parts/modot-player-* parts/modot-importer-*
+          rm -f parts/modot-player-* parts/modot-player3d-* parts/modot-importer-*
           (cd parts && sha256sum * > SHA256SUMS.txt)
           gh release create "$GITHUB_REF_NAME" parts/* --title "modot ${GITHUB_REF_NAME#v}" --generate-notes

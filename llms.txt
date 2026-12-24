@@ -3,7 +3,7 @@
 > A command-line tool that lets AI agents play, see, inspect, test and balance Godot 4 games. The game stays frozen between commands, and every command prints one JSON object. Linux, macOS and Windows, MIT licensed.
 
 - modot is a shell command, not an MCP server or a Godot plugin.
-- Two versions, same commands. Standalone: one download from https://github.com/deucebucket/modot/releases/latest with a trimmed Godot inside, for 2D games; needs no Godot or Python. Add-on: `pipx install git+https://github.com/deucebucket/modot`, plus a Godot 4 binary on PATH or in `MODOT_GODOT`.
+- Two versions, same commands. Standalone: one download from https://github.com/deucebucket/modot/releases/latest with a trimmed Godot inside, for 2D games and for 3D drawn with OpenGL; needs no Godot or Python. Add-on: `pipx install git+https://github.com/deucebucket/modot`, plus a Godot 4 binary on PATH or in `MODOT_GODOT`.
 - Basic loop, inside a Godot project: `modot check`, `modot start --seed 1`, `modot play "hold right 2s"`, `modot feel`. `play` also takes keys, mouse moves, clicks, typed text and a finger: `hold key:w 1s, key ctrl+s, turn 200 0, click Start, type "hi", swipe 100 300 to 300 300`. Pixels in clicks are the pixels of `look`'s picture.
 - `modot doc CharacterBody2D.move_and_slide` or `modot doc rounded corners` looks up Godot 4.8's own class reference, offline. Don't guess names.
 - `modot import` imports new art now and lists the files that failed, as `failed`, and formats Godot cannot import, as `unknown`.

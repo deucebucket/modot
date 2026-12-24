@@ -216,7 +216,8 @@ card, hidden or in a window: Forward+ and Mobile use Vulkan, which reaches the c
 invisible display. Only when no card can be used does it fall back to OpenGL (Godot's Compatibility
 renderer) drawn by the processor, which works everywhere but is slow and looks different.
 `project` always keeps the game's own; `compatibility` always uses OpenGL. Standalone modot always
-uses OpenGL. `drawing` in the answer of `start` names the `adapter`, and `software: true` means the
+uses OpenGL, for 3D games too: it plays them with its second, larger Godot, picked by itself when a scene, script or
+model of the game uses 3D. `drawing` in the answer of `start` names the `adapter`, and `software: true` means the
 processor draws.
 
 **When a picture isn't what the player sees,** `look` and `film` say so in their own answer:
@@ -410,7 +411,8 @@ that game's own process, never others by name, and only once it is sure the numb
 | Problem | Fix |
 | --- | --- |
 | `modot: command not found` | Run `pipx ensurepath` or `uv tool update-shell`, then open a new terminal |
-| `This game uses 3D parts` | Standalone modot is 2D only. Install Godot and set `MODOT_GODOT` to the program |
+| `This game uses 3D parts` | `build` packages 2D games only. Export a 3D game with Godot itself |
+| `This game uses 3D, and modot-player3d is missing` | Unpack the latest standalone modot again: older ones had no 3D |
 | `Godot not found` | Install it, use standalone modot, or set the `MODOT_GODOT` environment variable to the program |
 | `This needs a game that can draw` | See [Pictures](#pictures) |
 | Colors or effects look wrong in pictures | They were drawn with OpenGL. Use `modot start --draw window` |

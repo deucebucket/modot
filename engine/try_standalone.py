@@ -30,8 +30,14 @@ with tempfile.TemporaryDirectory() as temp:
     assert modot("stop")["stopped"]
     built = modot("build", "--out", str(Path(temp) / "out"))["built"]
     assert all(entry["starts"] is True for entry in built.values()), built
-    (game / "main.gd").write_text("extends Node3D\n")
-    assert "3D" in modot("start")["error"]
+    # A 3D game is played by the larger player, but not built yet: the small template has no 3D.
+    shutil.rmtree(game)
+    shutil.copytree(Path(__file__).parent.parent / "tests/game3d", game)
+    assert modot("check")["ok"]
+    assert "started" in modot("start")
+    assert modot("feel", "Main")["type"] == "Node3D"
+    assert modot("stop")["stopped"]
+    assert "3D" in modot("build", "--out", str(Path(temp) / "out3d"))["error"]
 
 importer = next((folder / "engine").glob("modot-importer*"))
 for words in (["--editor"], ["--project-manager"], []):

@@ -77,9 +77,10 @@ Steps are saved all together or not at all. All of them: https://raw.githubuserc
 4. If it says the game can't draw, run `modot start --draw window` and play to that point again. With
    the same `--seed` and moves you get the same moment. On a machine with no screen, install Xvfb.
 5. `drawn_by` names the renderer. If the game uses another one, don't judge lighting or effects from it.
-6. modot draws on the graphics card with the game's own renderer when there is one. If an answer has
-   `not_as_players_see` or `potato`, the picture is not what players see: don't judge light, shadows or
-   effects by it. `look --beside ref.png` compares a shot with a reference, with light numbers for both.
+6. modot draws on the graphics card with the game's own renderer when there is one; standalone modot
+   always with OpenGL, 3D games too. If an answer has `not_as_players_see` or `potato`, the picture is
+   not what players see: don't judge light, shadows or effects by it. `look --beside ref.png` compares
+   a shot with a reference, with light numbers for both.
 
 ## Tuning difficulty
 

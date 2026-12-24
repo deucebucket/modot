@@ -120,10 +120,90 @@ def _engine_part(folder, name):
     return str(program)
 
 
-def find_godot():
+def files(project, folder=None):
+    """Every file Godot would look at: nothing hidden, nothing in a folder with .gdignore or its own project.godot. Each file comes once,
+    by its own path where it has one: links are followed only where they stay inside the project and lead to
+    something not already listed, so a link can't lead out, round in a circle, or hide a file behind another name."""
+    root = project.resolve()
+    seen, links = set(), []
+    yield from _walk(folder or project, root, seen, links)
+    while links:
+        link = links.pop(0)
+        real = link.resolve()
+        if not real.is_relative_to(root) or real in seen:
+            continue
+        if link.is_dir():
+            yield from _walk(link, root, seen, links)
+        elif link.is_file():
+            seen.add(real)
+            yield link
+
+
+def _walk(folder, root, seen, links):
+    real = folder.resolve()
+    if real in seen:
+        return
+    seen.add(real)
+    try:
+        entries = sorted(folder.iterdir())
+    except OSError:
+        return
+    if any(e.name == ".gdignore" for e in entries) or real != root and any(e.name == "project.godot" for e in entries):
+        return  # Godot skips these: hidden on purpose, or a project of its own
+    for entry in entries:
+        if entry.name.startswith("."):
+            continue
+        if entry.is_symlink():
+            links.append(entry)
+        elif entry.is_dir():
+            yield from _walk(entry, root, seen, links)
+        elif entry.is_file():
+            seen.add(entry.resolve())
+            yield entry
+
+
+# What the small trimmed Godot leaves out: 3D, and a few things Godot removes along with it.
+CUT = r"\w+3D|WorldEnvironment|GridMap|\w+GI|ReflectionProbe|Decal|FogVolume|(?:Quad|Plane|Box|Sphere|Text|Prism|Torus|Point)Mesh"
+IN_SCENE = re.compile(rf'^\[(?:node|sub_resource)\b[^\n]*\btype="({CUT})"', re.M)
+IN_SCRIPT = re.compile(rf"^extends ({CUT})\b", re.M)
+MODELS = {".glb", ".gltf", ".fbx", ".blend", ".obj", ".dae"}
+
+
+def uses_3d(project):
+    """The 3D parts of Godot a project uses, and the files that use them: ({}, []) for a 2D game."""
+    names, found = set(), []
+    for file in files(project):
+        suffix = file.suffix.lower()
+        if suffix in MODELS:
+            names.add("3D models")
+            found.append(file)
+            continue
+        pattern = {".gd": IN_SCRIPT, ".tscn": IN_SCENE, ".tres": IN_SCENE}.get(suffix)
+        used = pattern and pattern.findall(file.read_text(encoding="utf-8", errors="replace"))
+        if used:
+            names.update(used)
+            found.append(file)
+    return names, found
+
+
+def three_d_error(project, message, names, found):
+    return ModotError(message, uses=sorted(names)[:10], files=[f.relative_to(project).as_posix() for f in found[:5]])
+
+
+def find_godot(project=None):
+    """The Godot that plays games. Standalone modot has two: a small one for 2D, and a larger one for games
+    that use 3D, picked by what the project's scenes and scripts use."""
     chosen = os.environ.get("MODOT_GODOT")
-    if not chosen and engine_folder():
-        return _engine_part(engine_folder(), "player")
+    folder = engine_folder()
+    if not chosen and folder:
+        names, found = uses_3d(project) if project else ((), ())
+        if not names:
+            return _engine_part(folder, "player")
+        program = folder / ("modot-player3d" + (".exe" if WINDOWS else ""))
+        if not runnable(program):
+            raise three_d_error(project, f"This game uses 3D, and {program.name} is missing from {folder}. "
+                                         "Unpack the latest standalone modot again.", names, found)
+        return str(program)
     if chosen and not runnable(chosen):
         raise ModotError(f"MODOT_GODOT is set to {chosen}, which is not a program that can be run.")
     candidates = [chosen, shutil.which("godot"), shutil.which("godot4")]

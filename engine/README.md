@@ -1,12 +1,13 @@
 # The trimmed Godot
 
 Standalone modot carries its own Godot 4.8, cut down from the real source. Nothing was rewritten: these
-are Godot's own build options, one small patch, and data left out. It comes as three programs:
+are Godot's own build options, one small patch, and data left out. It comes as four programs:
 
 | Program | Job | Cut |
 | --- | --- | --- |
-| `modot-player` | Plays, tests and draws a game for an agent | The whole editor, 3D, Vulkan, and unused modules |
-| `modot-importer` | Turns new art, sound and fonts into Godot's formats, and packs finished games | Vulkan, unused modules, translations and help. Refuses to open an editor or project manager |
+| `modot-player` | Plays, tests and draws a 2D game for an agent | The whole editor, 3D, Vulkan, and unused modules |
+| `modot-player3d` | The same for games that use 3D. modot picks it by itself | Like the player, but keeps 3D, its physics and navigation, CSG, GridMap and glTF |
+| `modot-importer` | Turns new art, sound, fonts and 3D models into Godot's formats, and packs finished games | Vulkan, unused modules, translations and help. Refuses to open an editor or project manager |
 | template | Runs the games `modot build` makes, for the people who play them | Like the player, and can't be pointed at other projects |
 
 | Linux, x86_64 | On disk | Download |

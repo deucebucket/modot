@@ -1,5 +1,6 @@
 """Runs against real Godot and the tiny game in tests/game."""
 
+import base64
 import getpass
 import io
 import json
@@ -31,6 +32,7 @@ from modot.tests_of_game import run_tests
 # How to draw in tests: hidden, window, or off to skip them where there is no screen.
 DRAW = os.environ.get("MODOT_TEST_DRAW") or drawing_mode(None)
 GAME = Path(__file__).with_name("game")
+EXE = ".exe" if sys.platform == "win32" else ""
 
 
 class Moves(unittest.TestCase):
@@ -1494,9 +1496,7 @@ class Building(unittest.TestCase):
             package.build(self.game, [package.this_system()], self.temp / "out")
         self.assertEqual(caught.exception.extra, {"uses": ["WorldEnvironment"], "files": ["sky.tscn"]})
         with mock.patch.dict(os.environ, MODOT_ENGINE=str(self.temp), MODOT_GODOT=""):
-            with self.assertRaises(ModotError) as caught:
-                import_new(self.game)
-        self.assertIn("standalone modot leaves out", str(caught.exception))
+            self.assertEqual(import_new(self.game), [])  # standalone modot plays them with its 3D player
 
     def test_unknown_systems_are_named(self):
         with self.assertRaises(ModotError) as caught:
@@ -1679,12 +1679,116 @@ class Pictures(unittest.TestCase):
             self.look()
 
 
+# A triangle each: the smallest models Godot imports. glTF with its data inside, and FBX written as text.
+TRIANGLE = struct.pack("<9f", 0, 0, 0, 1, 0, 0, 0, 1, 0)
+GLTF = json.dumps({
+    "asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0, "name": "Crate"}],
+    "meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}],
+    "buffers": [{"byteLength": 36, "uri": "data:application/octet-stream;base64," + base64.b64encode(TRIANGLE).decode()}],
+    "bufferViews": [{"buffer": 0, "byteLength": 36}],
+    "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0, 0, 0], "max": [1, 1, 0]}]})
+FBX = """; FBX 7.4.0 project file
+FBXHeaderExtension:  {
+	FBXHeaderVersion: 1003
+	FBXVersion: 7400
+}
+Objects:  {
+	Geometry: 1000, "Geometry::Barrel", "Mesh" {
+		Vertices: *9 {
+			a: 0,0,0,1,0,0,0,1,0
+		}
+		PolygonVertexIndex: *3 {
+			a: 0,1,-3
+		}
+	}
+	Model: 2000, "Model::Barrel", "Mesh" {
+		Version: 232
+	}
+}
+Connections:  {
+	C: "OO",1000,2000
+	C: "OO",2000,0
+}
+"""
+MODELS = """[gd_scene load_steps=3 format=3]
+
+[ext_resource type="PackedScene" path="res://crate.gltf" id="1"]
+[ext_resource type="PackedScene" path="res://barrel.fbx" id="2"]
+
+[node name="Models" type="Node3D"]
+
+[node name="Crate" parent="." instance=ExtResource("1")]
+
+[node name="Barrel" parent="." instance=ExtResource("2")]
+"""
+
+
+class ThreeD(unittest.TestCase):
+    """Standalone modot plays 3D games with a second, larger Godot, and imports their models."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.temp = Path(temp.name)
+        self.game = self.temp / "game3d"
+        shutil.copytree(GAME.with_name("game3d"), self.game)
+        self.session = Session(self.game, self.temp / "session")
+        self.addCleanup(self.session.stop)
+
+    def needs_3d_player(self):
+        engine = os.environ.get("MODOT_ENGINE")
+        if engine and not os.environ.get("MODOT_GODOT") and not (Path(engine) / f"modot-player3d{EXE}").is_file():
+            self.skipTest("this trimmed Godot has no 3D player yet")
+
+    def test_3d_games_get_the_3d_player(self):
+        engine = self.temp / "engine"
+        engine.mkdir()
+        for name in ("player", "player3d"):
+            (engine / f"modot-{name}{EXE}").write_text("")
+            (engine / f"modot-{name}{EXE}").chmod(0o755)
+        flat, models = self.temp / "flat", self.temp / "models"
+        shutil.copytree(GAME, flat)
+        shutil.copytree(GAME, models)
+        (models / "crate.glb").write_bytes(b"")
+        with mock.patch.dict(os.environ, MODOT_ENGINE=str(engine), MODOT_GODOT=""):
+            self.assertEqual(Path(find_godot()).name, f"modot-player{EXE}")
+            self.assertEqual(Path(find_godot(flat)).name, f"modot-player{EXE}")
+            self.assertEqual(Path(find_godot(self.game)).name, f"modot-player3d{EXE}")
+            self.assertEqual(Path(find_godot(models)).name, f"modot-player3d{EXE}")
+            (engine / f"modot-player3d{EXE}").unlink()
+            with self.assertRaises(ModotError) as caught:
+                find_godot(self.game)
+        self.assertEqual(caught.exception.extra, {"uses": ["Node3D"], "files": ["main.gd", "main.tscn"]})
+
+    def test_imports_models_checks_and_plays(self):
+        self.needs_3d_player()
+        (self.game / "crate.gltf").write_text(GLTF)
+        (self.game / "barrel.fbx").write_text(FBX)
+        (self.game / "models.tscn").write_text(MODELS)
+        self.assertEqual(import_new(self.game), ["barrel.fbx", "crate.gltf"])
+        for model in ("crate.gltf", "barrel.fbx"):
+            self.assertTrue(list((self.game / ".godot/imported").glob(f"{model}-*.scn")), model)
+        result = check(self.game)
+        self.assertTrue(result["ok"], result)
+        self.session.start()
+        self.session.ask({"cmd": "play", "ticks": 60})
+        self.assertEqual(self.session.ask({"cmd": "feel", "node": "Main"})["type"], "Node3D")
+
+    @unittest.skipIf(DRAW == "off", "nothing to draw on")
+    def test_draws_3d(self):
+        self.needs_3d_player()
+        self.session.start(draw=DRAW)
+        result = self.session.ask({"cmd": "look", "path": str(self.temp / "look.png")})
+        width, height, pixel = read_png(result["image"])
+        colors = {pixel(x, y) for x in range(0, width, 16) for y in range(0, height, 16)}
+        self.assertGreater(len(colors), 3, result)  # the sky, and things in front of it
+
+
 class Renderers(unittest.TestCase):
     """The same 3D scene drawn hidden and in a window on the same graphics card must look the same."""
 
     def setUp(self):
-        if os.environ.get("MODOT_ENGINE"):
-            self.skipTest("the trimmed Godot has no 3D")
+        ThreeD.needs_3d_player(self)
         if not os.environ.get("MODOT_TEST_GPU") or not find_xvfb():
             self.skipTest("needs a graphics card (MODOT_TEST_GPU) and Xvfb, so no comparison was made")
         if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):

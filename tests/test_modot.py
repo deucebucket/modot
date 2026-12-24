@@ -14,6 +14,7 @@ import zlib
 from pathlib import Path
 from unittest import mock
 
+import modot
 from modot import filing, make, package, ready, trial
 from modot.cli import differences, film, parse_moves, shorten
 from modot.doc import doc
@@ -109,6 +110,15 @@ class Playing(unittest.TestCase):
         result = self.session.ask({"cmd": "play", "events": events, "ticks": ticks})
         self.assertEqual(result["state"], {"x": 120, "steps": 120})
         self.assertEqual(self.session.ask({"cmd": "feel"})["steps"], 120)
+
+    def test_nothing_is_written_beside_modots_own_scripts(self):
+        package = Path(modot.__file__).parent
+        before = sorted(p.name for p in package.iterdir())
+        self.session.start()
+        self.session.ask({"cmd": "play", "ticks": 2})
+        make.edit(self.game, "made.tscn", ["new Node2D Made"], False)
+        self.session.stop()
+        self.assertEqual(sorted(p.name for p in package.iterdir()), before)  # no .uid files from Godot 4.4 and newer
 
     def test_real_controllers_are_hidden(self):
         """Can only fail on a computer with a controller plugged in, so also checks that the setting is passed on."""
@@ -628,7 +638,7 @@ class Keeping(unittest.TestCase):
     def test_a_different_resource_is_not_the_same(self):
         (self.game / "same.gd").write_text(
             "extends SceneTree\n\nfunc _initialize() -> void:\n"
-            f"\tvar hand: Object = load({json.dumps(make.HAND.resolve().as_posix())}).new()\n"
+            f"\tvar hand: Object = load({json.dumps((own_scripts() / "hand.gd").as_posix())}).new()\n"
             "\tvar small := CircleShape2D.new()\n\tsmall.radius = 5\n\tvar big := CircleShape2D.new()\n\tbig.radius = 6\n"
             "\tvar alike := CircleShape2D.new()\n\talike.radius = 5\n"
             "\tprint(\"same: \", JSON.stringify([hand._same(small, big), hand._same(small, alike), hand._same(small, RectangleShape2D.new())]))\n"

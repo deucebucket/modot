@@ -52,6 +52,8 @@ To keep several games open at once, name them: `modot --session a start`, `modot
 4. If it says the game can't draw, run `modot start --draw window` and play to that point again. With
    the same `--seed` and moves you get the same moment. On a machine with no screen, install Xvfb.
 5. `drawn_by` names the renderer. If the game uses another one, don't judge lighting or effects from it.
+6. For 3D, start with `modot start --draw hidden --renderer project`: the graphics card draws, with no
+   window. `drawing.software` in the answer must be false, or pictures and times come from the processor.
 
 ## Tuning difficulty
 

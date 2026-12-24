@@ -29,6 +29,8 @@ Starts the game, or restarts it, frozen on its first tick. `--seed` reaches the 
 Repeat `--arg` for other game arguments, joined with `=`: `--arg=--meta=2`.
 
 `--draw` and `--renderer` are explained under [Pictures](#pictures).
+When the game can draw, `drawing` says what draws it: `adapter`, `vendor`, `renderer`, `driver`, and
+`software`, which is true when the pictures are made by the processor instead of a graphics card.
 
 Any game already running is closed first. If a script or scene is broken, the new one is **not
 started**, and `broken` lists the files.
@@ -104,7 +106,12 @@ Set the `MODOT_DRAW` environment variable to change the default.
 
 `--renderer` is `auto`, `project` or `compatibility`. `auto` uses the game's own renderer in a
 window, and OpenGL (Godot's Compatibility renderer) when hidden, because that works without a
-graphics card. For true colors, lighting and 3D effects, use `--draw window`.
+graphics card. OpenGL on the invisible display is always drawn by the processor, which is slow for 3D.
+
+`--draw hidden --renderer project` keeps the game's own renderer. Forward+ and Mobile use Vulkan,
+which draws on the graphics card even on the invisible display, so 3D looks right and is fast, and
+no window appears. Check `drawing` in the answer of `start`: `software: false` means the graphics
+card draws. Without a usable card, Godot falls back to OpenGL on the processor.
 
 Pictures are saved outside the project, so Godot doesn't import them: in `~/.cache/modot` on Linux,
 `~/Library/Caches/modot` on macOS and `%LOCALAPPDATA%\modot\pictures` on Windows. modot doesn't

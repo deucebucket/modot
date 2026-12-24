@@ -367,6 +367,22 @@ class Pictures(unittest.TestCase):
         self.assertEqual(result["sheet_seconds"][-1], 1.0)
         self.assertEqual(out.exists(), "video" in result)
 
+    def test_says_what_draws(self):
+        self.session.start(draw=DRAW)
+        screen = self.session.ask({"cmd": "screen"})
+        self.assertTrue(screen["adapter"])
+        self.assertIn(screen["renderer"], ["forward_plus", "mobile", "gl_compatibility"])
+        self.assertIsInstance(screen["software"], bool)
+
+    @unittest.skipUnless(os.environ.get("MODOT_TEST_GPU"), "set MODOT_TEST_GPU on a computer with a graphics card")
+    def test_hidden_drawing_can_use_the_graphics_card(self):
+        self.session.start(draw="hidden", renderer="project")
+        screen = self.session.ask({"cmd": "screen"})
+        self.assertFalse(screen["software"], screen)
+        self.assertEqual(screen["renderer"], "forward_plus")
+        width, height, pixel = read_png(self.look()["image"])
+        self.assertIn((255, 0, 0), {pixel(x, y) for x in range(0, width, 8) for y in range(0, height, 8)})
+
     def test_without_drawing_it_says_what_to_do(self):
         self.session.start()
         with self.assertRaisesRegex(ModotError, "--draw window"):

@@ -8,7 +8,7 @@
 - `modot test` runs the game's own tests. `modot --session NAME ...` keeps several games open at once.
 - Restart with `modot start` after editing; it imports new art and won't start with broken scripts. Read `errors` in the output even when the exit code is 0.
 - `modot build --for windows,linux,macos` packages the finished 2D game.
-- To see the game: `modot look --marks` for a screenshot with positions, `modot film "hold right 2s"` for video and stills. On Linux this uses Xvfb; elsewhere, start with `modot start --draw window`.
+- To see the game: `modot look --marks` for a screenshot with positions, `modot film "hold right 2s"` for video and stills. On Linux this uses Xvfb; elsewhere, start with `modot start --draw window`. For 3D on the graphics card without a window: `modot start --draw hidden --renderer project`.
 
 ## Docs
 

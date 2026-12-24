@@ -6,6 +6,7 @@ import os
 import re
 import select
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -51,11 +52,51 @@ def picture_folder():
 
 
 def session_folder(project):
-    """A private folder for one project's running game."""
-    base = os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()
-    user = re.sub(r"\W+", "_", getpass.getuser())
+    """A private folder for one project's running game, which holds the token that commands it."""
     digest = hashlib.sha256(str(project).encode()).hexdigest()[:8]
-    return Path(base) / f"modot-{user}" / f"{re.sub(r'[^A-Za-z0-9]+', '-', project.name)}-{digest}"
+    return _session_base() / f"{re.sub(r'[^A-Za-z0-9]+', '-', project.name)}-{digest}"
+
+
+def _session_base():
+    """The folder of all sessions: in a place only this user can write to, where possible."""
+    user = re.sub(r"\W+", "_", getpass.getuser())
+    if WINDOWS:  # the user's own temp folder, in their profile, which other users can't open
+        return private_folder(Path(tempfile.gettempdir()) / f"modot-{user}")
+    places = [Path(os.environ["XDG_RUNTIME_DIR"]) / f"modot-{user}"] if os.environ.get("XDG_RUNTIME_DIR") else []
+    places.append((Path.home() / ("Library/Caches" if MAC else ".cache")) / "modot" / "sessions")
+    places.append(Path(tempfile.gettempdir()) / f"modot-{user}")  # shared by everyone, so checked like the others
+    for place in places:
+        if not os.path.lexists(place):
+            try:
+                place.mkdir(parents=True, mode=0o700)
+            except FileExistsError:
+                pass  # made just now by someone else: checked below like any other
+            except OSError:
+                continue  # can't be made here, such as in a home folder that can't be written to
+        return private_folder(place, fix=False)
+    raise ModotError(f"Can't make a folder for the game's session in any of {', '.join(map(str, places))}.")
+
+
+def private_folder(folder, fix=True):
+    """Makes sure `folder` is a real folder of this user's that nobody else can write to, or refuses. Someone who
+    made it first, or put a link in its place, could read or swap the token that commands the game. With `fix`,
+    a folder of this user's that others may enter is closed to them."""
+    if not os.path.lexists(folder):
+        folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if WINDOWS:
+        return folder
+    found = os.lstat(folder)
+    why = ("is a link" if stat.S_ISLNK(found.st_mode) else "is not a folder" if not stat.S_ISDIR(found.st_mode)
+           else "belongs to another user" if found.st_uid != os.getuid() else "")
+    if not why and found.st_mode & 0o077:
+        if not fix and found.st_mode & 0o022:
+            why = "can be written to by other users"
+        else:
+            os.chmod(folder, 0o700)
+    if why:
+        raise ModotError(f"Not safe to keep a game's session in {folder}: it {why}. Remove it, or make it a folder "
+                         f"of your own that only you can open (chmod 700), and try again.")
+    return folder
 
 
 def engine_folder():

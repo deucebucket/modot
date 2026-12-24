@@ -1,10 +1,11 @@
 """Gets a project ready to run: imports new art and sound, and refuses to start broken scripts."""
 
 import hashlib
+import os
 import re
 import subprocess
 
-from .platform import ModotError, find_godot
+from .platform import ModotError, engine_folder, find_importer
 from .session import check
 
 IMPORTED = {".png", ".jpg", ".jpeg", ".webp", ".svg", ".bmp", ".tga", ".hdr", ".exr", ".wav", ".ogg", ".mp3",
@@ -60,15 +61,30 @@ def _unknown_classes(project, scripts):
     return out
 
 
+THREE_D = re.compile(r'^\[node [^\n]*type="\w+3D"|^extends \w+3D\b', re.M)
+
+
+def refuse_3d(project, everything):
+    """The trimmed Godot has no 3D. Say so, instead of letting the game fail in odd ways."""
+    if not engine_folder() or os.environ.get("MODOT_GODOT"):
+        return
+    uses = [f for f in everything if f.suffix in (".gd", ".tscn")
+            and THREE_D.search(f.read_text(encoding="utf-8", errors="replace"))]
+    if uses:
+        raise ModotError("This game uses 3D, which standalone modot leaves out. Install Godot from "
+                         "https://godotengine.org/download and set MODOT_GODOT to it.", files=_names(project, uses[:5]))
+
+
 def import_new(project):
     """Imports whatever changed since the last time. Returns those files, usually none."""
     everything = list(files(project))
+    refuse_3d(project, everything)
     stale = [f for f in everything if f.suffix.lower() in IMPORTED and _is_stale(project, f)]
     stale += _unknown_classes(project, [f for f in everything if f.suffix == ".gd"])
     if not stale:
         return []
     try:
-        subprocess.run([find_godot(), "--headless", "--path", str(project), "--import"], stdin=subprocess.DEVNULL,
+        subprocess.run([find_importer(), "--headless", "--path", str(project), "--import"], stdin=subprocess.DEVNULL,
                        capture_output=True, timeout=900)
     except subprocess.TimeoutExpired:
         raise ModotError("Godot spent 15 minutes importing and was stopped.", files=_names(project, stale)) from None

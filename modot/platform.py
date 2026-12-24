@@ -166,6 +166,12 @@ def wait_until_gone(pid, seconds=5):
         time.sleep(0.05)
 
 
+def game_environment():
+    """The environment for a game under test. Someone may be using this computer's controllers for
+    something else, so the game sees none: it can't react to them or make them rumble."""
+    return {**os.environ, "SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT": "0x0000/0x0000", "SDL_JOYSTICK_HIDAPI": "0"}
+
+
 def detached():
     """Popen options that let the game outlive this command."""
     if WINDOWS:

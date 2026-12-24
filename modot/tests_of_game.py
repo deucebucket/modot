@@ -7,7 +7,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from .platform import ModotError, find_godot
+from .platform import ModotError, find_godot, game_environment
 from .session import read_errors
 
 OPTIONS = re.compile(r"^##?\s*modot:\s*(.+)$", re.M)  # "## modot: --seed=5" in a test: arguments it needs
@@ -43,7 +43,8 @@ def run_test(project, script, limit, game_args):
     with tempfile.TemporaryDirectory(prefix="modot-test-") as folder:
         log = Path(folder) / "log"
         with open(log, "w") as out:
-            process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT)
+            process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
+                                       env=game_environment())
         failed_at, stuck = None, False
         while process.poll() is None:
             time.sleep(0.05)

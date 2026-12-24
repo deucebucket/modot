@@ -21,7 +21,7 @@ var _events: Array = []
 var _bot: RefCounted
 var _held := {}  # actions held, and keys and mouse buttons as "key:w" and "mouse:left"
 var _bindings := {}  # the game's own input map, from before real devices were unplugged
-var _pointer := Vector2.ZERO  # where modot's mouse is, in window pixels
+var _pointer := Vector2.ZERO  # where modot's mouse is, in pixels of the picture
 var _hovered: Control  # what modot's mouse is over, since Godot only follows a mouse the system has
 var _meant := {}  # names the agent used -> the action they turned out to be
 var _tick_usec := PackedInt64Array()
@@ -41,6 +41,8 @@ func _initialize() -> void:
 	_last_command_ms = Time.get_ticks_msec()
 	if _args.has("check"):
 		return
+	if DisplayServer.get_name() == "headless":
+		_size_window()
 	if _args.has("draw"):
 		_eye = load(get_script().resource_path.get_base_dir().path_join("eye.gd")).new()
 		_eye.tree = self
@@ -269,7 +271,7 @@ func _apply(event: Dictionary) -> void:
 		var motion := InputEventMouseMotion.new()
 		var to: Vector2 = _pointer + Vector2(event["move"][0], event["move"][1]) if event.has("move") \
 			else _place(event["point"])
-		motion.relative = to - _pointer
+		motion.relative = _to_window(to) - _to_window(_pointer)
 		motion.screen_relative = motion.relative
 		motion.velocity = motion.relative * Engine.physics_ticks_per_second
 		motion.screen_velocity = motion.velocity
@@ -282,8 +284,8 @@ func _apply(event: Dictionary) -> void:
 			_held.erase(name)
 	if sent is InputEventMouse:
 		_hover()
-		sent.position = _pointer
-		sent.global_position = _pointer
+		sent.position = _to_window(_pointer)
+		sent.global_position = sent.position
 		for held: String in _held:
 			if held in ["mouse:left", "mouse:right", "mouse:middle"]:
 				sent.button_mask |= {"mouse:left": MOUSE_BUTTON_MASK_LEFT, "mouse:right": MOUSE_BUTTON_MASK_RIGHT,
@@ -319,10 +321,39 @@ func _control_at(node: Node, point: Vector2) -> Control:
 		if found != null:
 			return found
 	if node is Control and node.mouse_filter != Control.MOUSE_FILTER_IGNORE:
-		var area: Rect2 = root.get_final_transform() * node.get_global_transform_with_canvas() * Rect2(Vector2.ZERO, node.size)
+		var area: Rect2 = _to_picture() * node.get_global_transform_with_canvas() * Rect2(Vector2.ZERO, node.size)
 		if area.has_point(point):
 			return node
 	return null
+
+
+## Without drawing Godot's window is only 64 pixels wide, so layouts squeeze, clicks land elsewhere and drag and
+## drop never drops. It gets the size the game asks for, as it would on a screen.
+func _size_window() -> void:
+	var size := Vector2i(ProjectSettings.get_setting("display/window/size/window_width_override", 0),
+		ProjectSettings.get_setting("display/window/size/window_height_override", 0))
+	if size.x <= 0 or size.y <= 0:
+		size = Vector2i(ProjectSettings.get_setting("display/window/size/viewport_width", 1152),
+			ProjectSettings.get_setting("display/window/size/viewport_height", 648))
+	root.min_size = size
+	root.size = size
+
+
+## From the game's screen (after its camera) to pixels of the picture, which are the pixels `look` lists places in
+## and clicks are given in. The picture leaves out black bars, and is the small one when the game is drawn small and
+## enlarged (stretch mode "viewport"). Worked out the same way without drawing, so places agree either way.
+func _to_picture() -> Transform2D:
+	var shown := root.get_visible_rect()
+	var size := shown.size
+	if root.content_scale_mode != Window.CONTENT_SCALE_MODE_VIEWPORT:
+		size = (root.get_final_transform().basis_xform(shown.size)).abs()
+	var scale := size / shown.size
+	return Transform2D(0.0, scale, 0.0, -shown.position * scale)
+
+
+## A point of the picture where the window has it, which is where Godot wants the mouse.
+func _to_window(point: Vector2) -> Vector2:
+	return root.get_final_transform() * (_to_picture().affine_inverse() * point)
 
 
 ## 3D types may not be named in any script here: the trimmed Godot has none, and would refuse the whole script.
@@ -330,12 +361,12 @@ func _is_3d(node: Node) -> bool:
 	return node != null and node.is_class("Node3D")
 
 
-## A point in window pixels, the same as in pictures, given as [x, y] or as a node's name.
+## A point in pixels of the picture, given as [x, y] or as a node's name.
 func _place(where: Variant) -> Vector2:
 	if where is Array:
 		return Vector2(where[0], where[1])
 	var node := _find(where)
-	var stretch := root.get_final_transform()
+	var stretch := _to_picture()
 	if node is Control:
 		return stretch * node.get_global_transform_with_canvas() * (node.size / 2.0)
 	if node is Node2D:

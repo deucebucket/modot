@@ -4,7 +4,7 @@
 
 - modot is a shell command, not an MCP server or a Godot plugin.
 - Two versions, same commands. Standalone: one download from https://github.com/deucebucket/modot/releases/latest with a trimmed Godot inside, for 2D games; needs no Godot or Python. Add-on: `pipx install git+https://github.com/deucebucket/modot`, plus a Godot 4 binary on PATH or in `MODOT_GODOT`.
-- Basic loop, inside a Godot project: `modot check`, `modot start --seed 1`, `modot play "hold right 2s"`, `modot feel`. `play` also takes keys, mouse moves, clicks and typed text: `hold key:w 1s, turn 200 0, click Start, type "hi"`.
+- Basic loop, inside a Godot project: `modot check`, `modot start --seed 1`, `modot play "hold right 2s"`, `modot feel`. `play` also takes keys, mouse moves, clicks and typed text: `hold key:w 1s, turn 200 0, click Start, type "hi"`. Pixels in clicks are the pixels of `look`'s picture.
 - `modot test` runs the game's own tests. `modot --session NAME ...` keeps several games open at once.
 - Restart with `modot start` after editing; it imports new art and won't start with broken scripts. Read `errors` in the output even when the exit code is 0.
 - `modot build --for windows,linux,macos` packages the finished 2D game.

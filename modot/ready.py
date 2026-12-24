@@ -90,15 +90,15 @@ def refuse_3d(project, why):
                          files=_names(project, uses[:5]))
 
 
-def import_new(project):
+def import_new(project, everything=False):
     """Imports whatever changed since the last time. Returns those files, usually none."""
     if engine_folder() and not os.environ.get("MODOT_GODOT"):
         refuse_3d(project, "standalone modot leaves out. Install Godot from https://godotengine.org/download "
                            "and set MODOT_GODOT to it.")
-    everything = list(files(project))
-    stale = [f for f in everything if f.suffix.lower() in IMPORTED and _is_stale(project, f)]
-    stale += _unknown_classes(project, [f for f in everything if f.suffix == ".gd"])
-    if not stale:
+    present = list(files(project))
+    stale = [f for f in present if f.suffix.lower() in IMPORTED and _is_stale(project, f)]
+    stale += _unknown_classes(project, [f for f in present if f.suffix == ".gd"])
+    if not stale and not everything:
         return []
     try:
         subprocess.run([find_importer(), "--headless", "--path", str(project), "--import"], stdin=subprocess.DEVNULL,

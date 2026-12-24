@@ -170,6 +170,10 @@ them. `ok` is true when all passed, and `tests` has each result: `said`, the las
 anything but 0, logs an error, gets stuck after a script error, or passes the `--limit`. See
 [writing tests](fitting-a-game.md#tests).
 
+## new, edit, project, move, uses, unused, import
+
+See [Making a game from the command line](making.md).
+
 ## build
 
 `modot build [--for linux,linux-arm,windows,macos] [--out FOLDER]`

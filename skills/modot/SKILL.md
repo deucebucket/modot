@@ -1,6 +1,6 @@
 ---
 name: modot
-description: Play, inspect, test and balance a Godot 4 game from the command line with modot. Use when working in a folder with project.godot and you need to check that scripts load, see whether a change works in the running game, reproduce a gameplay bug, see how it looks or where things are on screen, or tune difficulty and balance.
+description: Make, play, inspect, test, balance and package a Godot 4 game from the command line with modot, without Godot's editor. Use when asked to make a Godot game, or when working in a folder with project.godot and you need to change scenes, resources or settings, check that scripts load, see whether a change works in the running game, reproduce a gameplay bug, see how it looks or where things are on screen, or tune difficulty and balance.
 ---
 
 # modot
@@ -42,6 +42,21 @@ exit code is still 0. `error` (singular, exit code 1) means the command itself f
 To keep several games open at once, name them: `modot --session a start`, `modot --session b start`.
 
 `changed` in the output maps each value to `[before, after]`.
+
+## Making and changing the game
+
+Write scripts, shaders and JSON as text. For everything else, don't write `.tscn`, `.tres` or `project.godot` by hand:
+
+```sh
+modot new mygame                                    # a project that already runs
+modot edit main.tscn                                # show the scene
+modot edit main.tscn "add Sprite2D Body in Player" "set Player/Body.texture = res://a.png"
+modot edit shape.tres "new CircleShape2D" "set .radius = 12"
+modot project "action jump key:Space pad:a" "set display/window/size/viewport_width = 640"
+modot move art/a.png art/hero.png                   # never mv: this fixes what points at it
+```
+
+Steps are saved all together or not at all. All of them: https://raw.githubusercontent.com/deucebucket/modot/main/docs/making.md
 
 ## Checking how it looks
 

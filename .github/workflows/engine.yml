@@ -103,7 +103,7 @@ jobs:
           python -m pip install -q pyinstaller==6.16.0
           sep=":"; [ "$RUNNER_OS" = Windows ] && sep=";"
           python -m PyInstaller --noconfirm --clean --name modot --console --paths . --exclude-module readline \
-            --add-data "modot/harness.gd${sep}modot" --add-data "modot/eye.gd${sep}modot" engine/launch.py
+            --add-data "modot/harness.gd${sep}modot" --add-data "modot/eye.gd${sep}modot" --add-data "modot/hand.gd${sep}modot" engine/launch.py
           mkdir -p dist/modot/engine
           python - <<'PY'
           import pathlib, shutil, sys, zipfile

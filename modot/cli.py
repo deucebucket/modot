@@ -280,6 +280,7 @@ def build_parser():
 
 
 def main():
+    sys.stdout.reconfigure(encoding="utf-8")  # Windows would refuse to print many letters otherwise
     if getattr(sys, "frozen", False):
         # Standalone modot carries its own libraries. Godot, Xvfb and ffmpeg must use the system's instead.
         for name in ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"):

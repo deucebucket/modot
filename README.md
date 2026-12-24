@@ -56,12 +56,16 @@ case "$(uname -s)-$(uname -m)" in
   Linux-x86_64) system=linux-x86_64 ;; Linux-aarch64) system=linux-arm64 ;; Darwin-arm64) system=macos-arm64 ;;
 esac
 mkdir -p ~/.local/share ~/.local/bin
+rm -rf ~/.local/share/modot-standalone-$system    # an older version
 curl -fL "https://github.com/deucebucket/modot/releases/latest/download/modot-standalone-$system.tar.gz" | tar -xz -C ~/.local/share
 ln -sf ~/.local/share/modot-standalone-$system/modot ~/.local/bin/modot
 ```
 
-Linux needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36). The programs aren't signed: if you
-download with a browser on macOS, run `xattr -dr com.apple.quarantine <folder>` once.
+Linux needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36). If `modot` isn't
+found afterwards, which is usual on macOS, add `export PATH="$HOME/.local/bin:$PATH"` to `~/.zshrc` or `~/.bashrc`.
+
+The programs aren't signed. Windows may ask before running them. If you download with a browser on macOS,
+run `xattr -dr com.apple.quarantine <folder>` once.
 [What was cut from Godot](engine/README.md), and how to build it yourself.
 
 ### Add-on

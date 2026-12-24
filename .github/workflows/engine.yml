@@ -15,9 +15,6 @@ concurrency:
   group: standalone-${{ github.ref }}
   cancel-in-progress: true
 
-env:
-  GODOT: 4.8-stable
-
 jobs:
   engine:
     name: ${{ matrix.what }} ${{ matrix.system.name }}
@@ -45,7 +42,7 @@ jobs:
         id: built
         with:
           path: out
-          key: engine-${{ matrix.what }}-${{ matrix.system.name }}-${{ env.GODOT }}-${{ hashFiles('engine/common.txt', 'engine/no-editor.patch', 'engine/cut.sh', format('engine/{0}.txt', matrix.what)) }}
+          key: engine-${{ matrix.what }}-${{ matrix.system.name }}-${{ matrix.system.os }}-${{ hashFiles('engine/common.txt', 'engine/no-editor.patch', 'engine/cut.sh', 'engine/build.sh', format('engine/{0}.txt', matrix.what)) }}
       - name: Get what Godot needs to build
         if: steps.built.outputs.cache-hit != 'true'
         run: |
@@ -53,29 +50,10 @@ jobs:
             sudo apt-get update -q
             sudo apt-get install -yq build-essential pkg-config libx11-dev libxcursor-dev libxinerama-dev libgl1-mesa-dev libglu-dev libasound2-dev libpulse-dev libudev-dev libxi-dev libxrandr-dev
           fi
-          python -m pip install -q scons==4.11.1 zstandard
-          git -c core.autocrlf=false clone -q --depth 1 --branch "$GODOT" https://github.com/godotengine/godot source
-          engine/cut.sh source ${{ matrix.what }}
+          python -m pip install -q scons==4.11.1 zstandard==0.25.0
       - name: Build
         if: steps.built.outputs.cache-hit != 'true'
-        run: |
-          cd source
-          options=$(cat ../engine/common.txt ../engine/${{ matrix.what }}.txt | tr -d '\r')
-          # Players of the finished game get no console window. Agents need one to read errors.
-          [ "$RUNNER_OS" = Windows ] && [ ${{ matrix.what }} != template ] && options="$options windows_subsystem=console"
-          scons ${{ matrix.system.build }} progress=no $options
-          ls -l bin
-          mkdir ../out
-          suffix=""; [ "$RUNNER_OS" = Windows ] && suffix=.exe
-          built=$(find bin -maxdepth 1 -type f -name "godot*$suffix" ! -name "*console*" ! -name "*.lib" ! -name "*.exp" ! -name "*.pdb" | head -1)
-          name=modot-${{ matrix.what }}; [ ${{ matrix.what }} = template ] && name=game
-          cp "$built" ../out/$name$suffix
-          [ "$RUNNER_OS" = Windows ] || strip ../out/$name
-          [ "$RUNNER_OS" = macOS ] && codesign --force -s - ../out/$name
-          chmod +x ../out/$name$suffix
-          cp LICENSE.txt ../out/GODOT_LICENSE.txt
-          cp COPYRIGHT.txt ../out/GODOT_COPYRIGHT.txt
-          ls -l ../out
+        run: engine/build.sh ${{ matrix.what }} ${{ matrix.system.build }}
       - name: Pack
         run: |
           cd out
@@ -124,7 +102,7 @@ jobs:
         run: |
           python -m pip install -q pyinstaller==6.16.0
           sep=":"; [ "$RUNNER_OS" = Windows ] && sep=";"
-          python -m PyInstaller --noconfirm --clean --name modot --console --paths . \
+          python -m PyInstaller --noconfirm --clean --name modot --console --paths . --exclude-module readline \
             --add-data "modot/harness.gd${sep}modot" --add-data "modot/eye.gd${sep}modot" engine/launch.py
           mkdir -p dist/modot/engine
           python - <<'PY'
@@ -137,6 +115,8 @@ jobs:
               program.chmod(0o755)
           shutil.copy("parts/modot-template-${{ matrix.name }}.zip", engine)
           shutil.copy("LICENSE", "dist/modot/LICENSE.txt")
+          places = [pathlib.Path(shutil.__file__).parent, pathlib.Path(sys.base_prefix)]
+          shutil.copy(next(p / "LICENSE.txt" for p in places if (p / "LICENSE.txt").is_file()), "dist/modot/PYTHON_LICENSE.txt")
           shutil.copy("skills/modot/SKILL.md", "dist/modot/SKILL.md")
           PY
           du -sh dist/modot dist/modot/*
@@ -186,6 +166,8 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          version=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' modot/__init__.py)
+          [ "$GITHUB_REF_NAME" = "v$version" ] || { echo "The tag is $GITHUB_REF_NAME but the code says $version"; exit 1; }
           rm -f parts/modot-player-* parts/modot-importer-*
           (cd parts && sha256sum * > SHA256SUMS.txt)
           gh release create "$GITHUB_REF_NAME" parts/* --title "modot ${GITHUB_REF_NAME#v}" --generate-notes

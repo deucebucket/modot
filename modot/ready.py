@@ -70,24 +70,32 @@ def _unknown_classes(project, scripts):
     return out
 
 
-THREE_D = re.compile(r'^\[node [^\n]*type="\w+3D"|^extends \w+3D\b', re.M)
+# What the trimmed Godot can't load: 3D, and a few things Godot removes along with it.
+CUT = r"\w+3D|WorldEnvironment|GridMap|\w+GI|ReflectionProbe|Decal|FogVolume|(?:Quad|Plane|Box|Sphere|Text|Prism|Torus|Point)Mesh"
+IN_SCENE = re.compile(rf'^\[(?:node|sub_resource)\b[^\n]*\btype="({CUT})"', re.M)
+IN_SCRIPT = re.compile(rf"^extends ({CUT})\b", re.M)
 
 
-def refuse_3d(project, everything):
-    """The trimmed Godot has no 3D. Say so, instead of letting the game fail in odd ways."""
-    if not engine_folder() or os.environ.get("MODOT_GODOT"):
-        return
-    uses = [f for f in everything if f.suffix in (".gd", ".tscn")
-            and THREE_D.search(f.read_text(encoding="utf-8", errors="replace"))]
+def refuse_3d(project, why):
+    """Say so up front, instead of letting the game fail in odd ways."""
+    names, uses = set(), []
+    for file in files(project):
+        pattern = {".gd": IN_SCRIPT, ".tscn": IN_SCENE, ".tres": IN_SCENE}.get(file.suffix)
+        found = pattern and pattern.findall(file.read_text(encoding="utf-8", errors="replace"))
+        if found:
+            names.update(found)
+            uses.append(file)
     if uses:
-        raise ModotError("This game uses 3D, which standalone modot leaves out. Install Godot from "
-                         "https://godotengine.org/download and set MODOT_GODOT to it.", files=_names(project, uses[:5]))
+        raise ModotError(f"This game uses 3D parts of Godot, which {why}", uses=sorted(names)[:10],
+                         files=_names(project, uses[:5]))
 
 
 def import_new(project):
     """Imports whatever changed since the last time. Returns those files, usually none."""
+    if engine_folder() and not os.environ.get("MODOT_GODOT"):
+        refuse_3d(project, "standalone modot leaves out. Install Godot from https://godotengine.org/download "
+                           "and set MODOT_GODOT to it.")
     everything = list(files(project))
-    refuse_3d(project, everything)
     stale = [f for f in everything if f.suffix.lower() in IMPORTED and _is_stale(project, f)]
     stale += _unknown_classes(project, [f for f in everything if f.suffix == ".gd"])
     if not stale:

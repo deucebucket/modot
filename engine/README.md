@@ -1,0 +1,53 @@
+# The trimmed Godot
+
+Standalone modot carries its own Godot 4.8, cut down from the real source. Nothing was rewritten: these
+are Godot's own build options, one small patch, and data left out. It comes as three programs:
+
+| Program | Job | Cut |
+| --- | --- | --- |
+| `modot-player` | Plays, tests and draws a game for an agent | The whole editor, 3D, Vulkan, and unused modules |
+| `modot-importer` | Turns new art, sound and fonts into Godot's formats, and packs finished games | Vulkan, unused modules, translations and help. Refuses to open an editor or project manager |
+| template | Runs the games `modot build` makes, for the people who play them | Like the player, and can't be pointed at other projects |
+
+SIZES
+
+## What still works
+
+2D nodes, physics, navigation and tile maps, UI, GDScript, shaders and visual shaders, particles, animation, every
+common image, sound and font format, text in any script, TLS, ENet, WebSocket, and controllers in finished games.
+
+## What doesn't
+
+- 3D, and what Godot removes with it: `WorldEnvironment` (so no 2D glow), and meshes such as `QuadMesh`
+- the Forward+ and Mobile renderers. Everything is drawn with Compatibility (OpenGL)
+- C#, XR, WebRTC, UPnP, glTF and FBX
+- Wayland and screen readers. On a Wayland desktop, games run through XWayland
+
+Use the add-on version of modot with a full Godot for those.
+
+## Build it yourself
+
+You need git, Python, a C++ compiler and [what Godot needs to build](https://docs.godotengine.org/en/4.8/engine_details/development/compiling/index.html).
+From the root of this repo, for Linux on x86_64:
+
+```sh
+pip install scons zstandard
+engine/build.sh player platform=linuxbsd arch=x86_64      # the result is in out/
+```
+
+Run it for `importer` and `template` too, deleting `source/` in between when moving to or from `importer`. Use
+`platform=windows arch=x86_64` in Git Bash, or `platform=macos arch=arm64`. Link-time optimization needs
+about 12 GB of memory; remove `lto=full` from `common.txt` to do without.
+
+To use the results, put `modot-player` and `modot-importer` in one folder and set `MODOT_ENGINE` to it.
+
+| File | What it is |
+| --- | --- |
+| `common.txt`, `player.txt`, `importer.txt`, `template.txt` | Build options |
+| `cut.sh`, `no-editor.patch` | What is removed from the source first |
+| `build.sh` | Builds one program |
+| `launch.py`, `try_standalone.py` | Where the standalone program starts, and its test |
+
+[The workflow](../.github/workflows/engine.yml) builds all of it on every system, and makes a release from a `v*` tag.
+
+Godot is MIT licensed. Its license and those of its parts come with every download and every built game.

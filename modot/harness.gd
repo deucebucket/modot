@@ -49,7 +49,7 @@ func _initialize() -> void:
 		if arg.begins_with("--modot-"):
 			var pair := arg.trim_prefix("--modot-").split("=", true, 1)
 			_args[pair[0]] = pair[1]
-	_code_allowed = _args.get("eval", "") == "on"
+	_code_allowed = _args.get("allow-eval", "") == "on"
 	paused = true
 	if EngineDebugger.is_active() and not _code_allowed:
 		push_error("modot: " + CODE_OFF)  # Godot's debugger runs any code it is given, too
@@ -132,6 +132,9 @@ func _listen() -> void:
 	if not request is Dictionary or not _is_token(request.get("token")):
 		_peer.disconnect_from_host()
 		_peer = null
+		return
+	if not request.get("cmd") is String:
+		_reply({"error": "a request needs a \"cmd\""})
 		return
 	if request["cmd"] != "ping":
 		_last_command_ms = Time.get_ticks_msec()
@@ -714,7 +717,7 @@ func run(modot, scene, tree):
 	var root = tree.root
 %s
 """
-const CODE_OFF := "eval, debug and play --until run any code, so they need it switched on: modot start --eval, or MODOT_EVAL=1"
+const CODE_OFF := "eval, debug and play --until run any code, so they need it switched on: modot start --allow-eval, or MODOT_ALLOW_EVAL=1"
 
 ## Words after which % starts a name, as in "return %Health", rather than taking a remainder.
 const KEYWORDS := ["return", "if", "elif", "else", "while", "for", "in", "and", "or", "not", "await", "match", "when"]

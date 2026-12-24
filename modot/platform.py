@@ -188,8 +188,8 @@ def potato_asked():
 
 
 def eval_asked():
-    """`MODOT_EVAL` lets every game modot starts take eval, debug and play --until, which run any code."""
-    return os.environ.get("MODOT_EVAL", "").lower() in ("1", "true", "yes", "on")
+    """`MODOT_ALLOW_EVAL` lets every game modot starts take eval, debug and play --until, which run any code."""
+    return os.environ.get("MODOT_ALLOW_EVAL", "").lower() in ("1", "true", "yes", "on")
 
 
 def start_display(log):
@@ -211,15 +211,47 @@ def start_display(log):
     return process, f":{number}"
 
 
-def wait_until_gone(pid, seconds=5):
-    """Waits for a game another command started to finish closing. Windows can't ask this way."""
+def gone(pid, seconds=5):
+    """Waits up to `seconds` for a process to end. True once it has, or if there was none."""
+    if WINDOWS:
+        import ctypes
+        kernel32 = ctypes.WinDLL("kernel32")
+        handle = kernel32.OpenProcess(0x00100000 | 0x1000, False, pid)  # SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return True
+        try:
+            return kernel32.WaitForSingleObject(handle, int(seconds * 1000)) == 0
+        finally:
+            kernel32.CloseHandle(handle)
     deadline = time.monotonic() + seconds
-    while not WINDOWS and time.monotonic() < deadline:
+    while True:
+        try:
+            os.waitpid(pid, os.WNOHANG)  # a game this very process started stays listed until it is waited for
+        except ChildProcessError:
+            pass
         try:
             os.kill(pid, 0)
-        except OSError:
-            return
+        except ProcessLookupError:
+            return True
+        except PermissionError:
+            return False  # someone else's process now has that number
+        if time.monotonic() > deadline:
+            return False
         time.sleep(0.05)
+
+
+def command_line(pid):
+    """The command line a process was started with, or None where it can't be read (Windows)."""
+    if WINDOWS:
+        return None
+    proc = Path(f"/proc/{pid}/cmdline")
+    if proc.is_file():
+        try:
+            return proc.read_bytes().replace(b"\0", b" ").decode(errors="replace")
+        except OSError:
+            return ""
+    listed = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True)
+    return listed.stdout if listed.returncode == 0 else ""
 
 
 def game_environment():

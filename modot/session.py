@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 
 from .platform import (NO_DRAWING, RENDERERS, ModotError, detached, drawing_options, find_godot, game_environment,
-                       potato_asked, private_folder, session_folder, start_display, wait_until_gone)
+                       potato_asked, private_folder, session_folder, start_display, gone, command_line)
 
 HARNESS = Path(__file__).with_name("harness.gd")
 
@@ -76,6 +76,10 @@ def godot_command(project, *user_args, draw="off", renderer="auto"):
     # --fixed-fps makes every loop exactly one tick and lets the game run faster than real time.
     return [find_godot(), *drawing_options(draw, renderer), "--path", str(project), "--fixed-fps", "60",
             "--script", str(HARNESS), "--", *user_args]
+
+
+class Stuck(ModotError):
+    """The game took longer to answer than it was given."""
 
 
 class Session:
@@ -162,7 +166,7 @@ class Session:
         if draw != "off":
             args.append(f"--modot-draw={draw}")
         if code:
-            args.append("--modot-eval=on")
+            args.append("--modot-allow-eval=on")
         command = godot_command(self.project, *args, draw=draw, renderer=renderer)
         if debugger:
             command[1:1] = ["--debug", *options]
@@ -206,6 +210,8 @@ class Session:
         offset = self.log.stat().st_size
         try:
             line = self._send(info, request, timeout)
+        except TimeoutError as error:
+            raise Stuck(f"The game didn't answer within {timeout:g} s.", errors=read_errors(self.log, offset)) from error
         except OSError as error:
             raise ModotError(f"Lost the game: {error}", errors=read_errors(self.log, offset)) from error
         if not line:
@@ -236,34 +242,44 @@ class Session:
         return text.strip("\n")[:4000]
 
     def stop(self):
-        info = self.info()
-        if info is None:
-            self.info_file.unlink(missing_ok=True)
-            return False
+        """Ends the game for certain, even one stuck in an endless loop: asks it to quit, then has the system end
+        it, then kills it. Only this session's own process, by its number, never by name."""
         try:
-            self._send(info, {"cmd": "quit"}, timeout=5)
-        except OSError:
-            pass
-        for _ in range(100):
-            if not self._listening(info):
-                break
-            time.sleep(0.05)
-        else:
-            os.kill(info["pid"], getattr(signal, "SIGKILL", signal.SIGTERM))
-        if self._process and self._process.pid == info["pid"]:
-            self._process.wait(timeout=30)
-        else:
-            wait_until_gone(info["pid"])
+            info = json.loads(self.info_file.read_text())
+        except (FileNotFoundError, json.JSONDecodeError):
+            return False
+        pid = info["pid"]
+        mine = self._process is not None and self._process.pid == pid
+        if not mine:
+            line = command_line(pid)
+            # The number may belong to another program by now. Where the command line can be read, it must be this
+            # session's game; Windows can't read it, and gives a closed game's number to another only much later.
+            mine = not gone(pid, 0) and (line is None or f"--modot-ready={(self.folder / 'ready').as_posix()}" in line)
+        if mine:
+            try:
+                self._send(info, {"cmd": "quit"}, timeout=2)
+            except OSError:
+                pass  # stuck, or already gone
+            for how in (signal.SIGTERM, getattr(signal, "SIGKILL", signal.SIGTERM)):
+                if self._ended(pid, 3):
+                    break
+                try:
+                    os.kill(pid, how)
+                except OSError:
+                    pass
+            if not self._ended(pid, 10):
+                raise ModotError(f"Could not end the game, process {pid}.")
         self.info_file.unlink(missing_ok=True)
-        return True
+        return mine
 
-    @staticmethod
-    def _listening(info):
-        try:
-            socket.create_connection(("127.0.0.1", info["port"]), timeout=1).close()
-        except OSError:
-            return False
-        return True
+    def _ended(self, pid, seconds):
+        if self._process is not None and self._process.pid == pid:
+            try:
+                self._process.wait(timeout=seconds)  # also clears it from the list of this command's children
+            except subprocess.TimeoutExpired:
+                return False
+            return True
+        return gone(pid, seconds)
 
 
 def private_write(path, text):

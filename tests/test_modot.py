@@ -11,6 +11,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import zipfile
 import zlib
@@ -21,7 +22,7 @@ from modot import filing, make, package, ready, trial
 from modot.cli import differences, film, main, parse_moves, shorten
 from modot.debugging import Debugger, breakpoints
 from modot.doc import doc
-from modot.platform import ModotError, drawing_mode, find_godot, game_environment, start_display
+from modot.platform import ModotError, drawing_mode, find_godot, game_environment, gone, start_display
 from modot.ready import files, import_new, import_now, refuse_broken
 from modot.platform import find_xvfb
 from modot.session import Session, check, find_project, dotnet_missing, project_renderer, read_errors
@@ -192,40 +193,58 @@ class Playing(unittest.TestCase):
         self.assertIsNone(re.search(r"[!=]=\s*_token\b|\b_token\s*[!=]=", harness))
         self.assertIn("differs |= wanted[i] ^", harness)
 
-    def test_only_this_computer_reaches_the_game(self):
+    def send(self, data, source="127.0.0.1", to="127.0.0.1"):
+        """Sends bytes to the game as anyone could, and returns its answer, or "" when it closed the connection."""
+        with socket.socket() as link:
+            link.settimeout(10)
+            link.bind((source, 0))
+            link.connect((to, self.session.info()["port"]))
+            try:
+                link.sendall(data)
+                return link.makefile(encoding="utf-8").readline()
+            except ConnectionResetError:  # closed before it read a word
+                return ""
+
+    def test_messages_without_the_token_or_a_command(self):
         self.session.start()
-        info = self.session.info()
-        ask = {"cmd": "feel", "token": info["token"]}
+        token = self.session.info()["token"]
+        leave = {"cmd": "do", "name": "leave"}
+        for message in (json.dumps(leave), "not json", "[1, 2]", '{"token": "' + token + '", "cmd": ', "",
+                        json.dumps({**leave, "token": token})[:-1] + ', "token": "x"}'):
+            with self.subTest(message=message):
+                self.assertEqual(self.send((message + "\n").encode()), "")
+        for message in ({"token": token}, {"token": token, "cmd": 5}, {"token": token, "cmd": None}):
+            with self.subTest(message=message):
+                self.assertIn("needs a", json.loads(self.send((json.dumps(message) + "\n").encode()))["error"])
+        self.assertEqual(self.session.ask({"cmd": "feel"})["x"], 0)  # nothing was done, and it still answers
 
-        def send(source, to="127.0.0.1"):
-            with socket.socket() as link:
-                link.settimeout(10)
-                link.bind((source, 0))
-                link.connect((to, info["port"]))
-                try:
-                    link.sendall((json.dumps(ask) + "\n").encode())
-                    return link.makefile(encoding="utf-8").readline()
-                except ConnectionResetError:  # closed before it read a word
-                    return ""
-
-        self.assertIn('"x"', send("127.0.0.1"))  # how modot itself connects
-        # Another address of this computer, which a test can make without changing the network. The harness only
-        # answers 127.0.0.1, where modot connects from; a connection from another computer would be refused the same way.
+    def test_only_127_0_0_1_is_answered(self):
+        """A connection from another computer can't be made in a test. 127.0.0.2 is another address a connection can
+        come from, on this computer, without changing the network: the game must answer 127.0.0.1 only."""
+        self.session.start()
+        feel = (json.dumps({"cmd": "feel", "token": self.session.info()["token"]}) + "\n").encode()
+        self.assertIn('"x"', self.send(feel))  # as modot itself connects
         try:
-            self.assertEqual(send("127.0.0.2"), "")
-        except OSError as error:  # macOS has no 127.0.0.2 unless it is set up
-            self.assertNotEqual(sys.platform, "linux", error)
-        # It doesn't even listen on the computer's other addresses.
+            socket.socket().bind(("127.0.0.2", 0))
+        except OSError:
+            self.skipTest("this computer has no 127.0.0.2 (macOS has only 127.0.0.1 unless it is set up)")
+        self.assertEqual(self.send(feel, source="127.0.0.2"), "")
+        self.assertIn('"x"', self.send(feel))  # and whoever was connected stays connected
+
+    def test_the_game_listens_on_127_0_0_1_only(self):
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
             try:
-                probe.connect(("192.0.2.1", 9))  # sends nothing: only asks which address leads out
+                probe.connect(("192.0.2.1", 9))  # sends nothing: only asks which of this computer's addresses leads out
                 outside = probe.getsockname()[0]
             except OSError:
-                outside = None
-        if outside and not outside.startswith("127."):
-            with self.assertRaises(OSError):
-                send("0.0.0.0", outside)
-        self.assertIn('"x"', send("127.0.0.1"))  # and it still answers
+                outside = "127.0.0.1"
+        if outside.startswith("127.") or outside == "0.0.0.0":
+            self.skipTest("this computer has no network address other than 127.0.0.1 to connect to")
+        self.session.start()
+        feel = (json.dumps({"cmd": "feel", "token": self.session.info()["token"]}) + "\n").encode()
+        with self.assertRaises(ConnectionRefusedError):
+            self.send(feel, source=outside, to=outside)
+        self.assertIn('"x"', self.send(feel))
 
     @unittest.skipIf(sys.platform == "win32", "Windows keeps sessions in the user's own temp folder, which is private")
     def test_sessions_are_kept_where_nobody_else_can_reach_them(self):
@@ -620,7 +639,7 @@ class Controls(unittest.TestCase):
         printed = io.StringIO()
         printed.reconfigure = lambda **_: None
         with mock.patch("sys.stdout", printed), mock.patch("sys.argv", ["modot", *args, "-p", str(self.game)]), \
-                mock.patch.dict(os.environ, MODOT_DRAW="off", MODOT_SESSION="controls", MODOT_EVAL=code), \
+                mock.patch.dict(os.environ, MODOT_DRAW="off", MODOT_SESSION="controls", MODOT_ALLOW_EVAL=code), \
                 self.assertRaises(SystemExit) as ended:
             main()
         return json.loads(printed.getvalue()), ended.exception.code
@@ -632,7 +651,7 @@ class Controls(unittest.TestCase):
     def test_code_runs_only_when_switched_on(self):
         answer, _ = self.run_modot("start", code="")
         self.addCleanup(self.run_modot, "stop")
-        self.assertTrue(answer["eval"].startswith("off:"), answer)
+        self.assertNotIn("eval", answer)
         for command in (["eval", "game.hp = 0"], ["play", "wait 0.1s", "--until", "game.hp == 10"],
                         ["debug", "wait 0.1s"], ["debug", "wait 0.1s", "--slowest"]):
             with self.subTest(command[0]):
@@ -649,9 +668,9 @@ class Controls(unittest.TestCase):
         finally:
             session.stop()
             debugger.close()
-        self.assertIn("MODOT_EVAL=1", json.dumps(refused.exception.extra))
-        answer, _ = self.run_modot("start", "--eval", code="")
-        self.assertTrue(answer["eval"].startswith("on:"), answer)
+        self.assertIn("MODOT_ALLOW_EVAL=1", json.dumps(refused.exception.extra))
+        answer, _ = self.run_modot("start", "--allow-eval", code="")
+        self.assertEqual(answer["eval"], "code execution is on for this session")
         self.assertEqual(self.run_modot("eval", "game.hp", code="")[0]["value"], 10)
 
     def changed(self, moves, *options):
@@ -723,7 +742,7 @@ class Controls(unittest.TestCase):
         self.start()
         printed = io.StringIO()
         printed.reconfigure = lambda **_: None
-        with mock.patch("sys.stdout", printed), mock.patch.dict(os.environ, MODOT_DRAW="off", MODOT_SESSION="controls", MODOT_EVAL="1"), \
+        with mock.patch("sys.stdout", printed), mock.patch.dict(os.environ, MODOT_DRAW="off", MODOT_SESSION="controls", MODOT_ALLOW_EVAL="1"), \
                 mock.patch("sys.argv", ["modot", "eval", "game.swiped = Vector2(INF, 0)\nINF", "-p", str(self.game)]), \
                 self.assertRaises(SystemExit):
             main()
@@ -731,6 +750,20 @@ class Controls(unittest.TestCase):
         self.assertEqual((answer["value"], answer["changed"]["swiped[0]"]), ("inf", [0, "inf"]))
         self.assertEqual(self.value("Vector2(-INF, 1)"), ["-inf", 1])
         self.assertEqual(self.value("NAN"), "nan")  # Godot would make it null
+
+    def test_endless_code_ends_the_game(self):
+        self.start()
+        session = Session.for_project(find_project(self.game), "controls")
+        pid = session.info()["pid"]
+        began = time.monotonic()
+        answer, status = self.run_modot("eval", "while true: pass", "--limit", "1s")
+        self.assertEqual(status, 1)
+        self.assertIn("the game was ended", answer["error"])
+        self.assertLess(time.monotonic() - began, 30)
+        self.assertTrue(gone(pid, 0))  # the process itself, not only its answers
+        self.assertFalse(session.info_file.exists())
+        self.assertEqual(self.run_modot("stop")[0], {"stopped": False})
+        self.assertEqual(self.run_modot("eval", "1 + 1")[0]["value"], 2)  # a new game takes its place
 
     def test_eval_always_answers(self):
         self.start()
@@ -1320,8 +1353,47 @@ class Building(unittest.TestCase):
         package.make_pack(self.game, self.temp / "game.pck")
         contents = (self.temp / "game.pck").read_bytes()
         self.assertIn(b"main.gd", contents)
-        for name in (b"harness", b"eye.gd", b"modot-eval", b"modot-token"):
+        for name in (b"harness", b"eye.gd", b"allow-eval", b"modot-token"):
             self.assertFalse(name in contents, name)
+
+    def test_the_finished_game_ignores_the_harness(self):
+        """Run as modot runs a game: the program that plays the finished game doesn't take a script from outside its
+        pack, so nobody can drive it with modot's harness. Godot's own export templates and modot's are tried, where
+        they are here; the stand-in template, a whole Godot, would take it."""
+        package.make_pack(self.game, self.temp / "game.pck")
+        programs = {}
+        if os.environ.get("MODOT_TEST_TEMPLATE"):
+            programs["modot's template"] = self.real_template_program()
+        version = subprocess.run([find_godot(), "--version"], capture_output=True, text=True).stdout.strip()
+        stock = {"linux": Path.home() / ".local/share/godot/export_templates", "win32": Path(os.environ.get("APPDATA", "")) / "Godot/export_templates"}
+        folder = stock.get(sys.platform, Path("/nowhere")) / ".".join(version.split(".")[:4]).replace(".official", "")
+        for kind in ("release", "debug"):
+            name = f"windows_{kind}_x86_64.exe" if sys.platform == "win32" else f"linux_{kind}.x86_64"
+            if (folder / name).is_file():
+                programs[f"Godot's {kind} template"] = folder / name
+        if not programs:
+            self.skipTest("no export template here: Godot's own aren't installed, and MODOT_TEST_TEMPLATE isn't set")
+        harness = Path(package.__file__).with_name("harness.gd")
+        for kind, template in programs.items():
+            with self.subTest(kind):
+                place = self.temp / kind.replace("'", "").replace(" ", "-")
+                place.mkdir()
+                program = place / ("game.exe" if sys.platform == "win32" else "game")
+                shutil.copy(template, program)
+                program.chmod(0o755)
+                shutil.copy(self.temp / "game.pck", place / "game.pck")
+                (place / "token").write_text("0" * 32)
+                subprocess.run([str(program), "--headless", "--fixed-fps", "60", "--quit-after", "60", "--script", str(harness),
+                                "--", f"--modot-ready={(place / 'ready').as_posix()}", f"--modot-token-file={(place / 'token').as_posix()}",
+                                "--modot-allow-eval=on"], cwd=place, capture_output=True, timeout=60, env=game_environment())
+                self.assertFalse((place / "ready").exists())  # it never listened
+                self.assertTrue((place / "token").exists())  # nor read its token
+
+    def real_template_program(self):
+        with zipfile.ZipFile(os.environ["MODOT_TEST_TEMPLATE"]) as archive:
+            name = next(n for n in archive.namelist() if Path(n).stem == "game")
+            archive.extract(name, self.temp / "template")
+        return self.temp / "template" / name
 
     @unittest.skipUnless(os.environ.get("MODOT_TEST_TEMPLATE"), "the stand-in template is a whole Godot, debugger and all")
     def test_the_finished_game_has_no_debugger(self):

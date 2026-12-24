@@ -18,7 +18,7 @@ from .debugging import Debugger, breakpoints, slowest
 from .package import SYSTEMS, build, this_system
 from .platform import ModotError, drawing_mode, eval_asked, picture_folder
 from .ready import import_new, import_now, refuse_broken
-from .session import Session, check, find_project, read_errors
+from .session import Session, Stuck, check, find_project, read_errors
 from .tests_of_game import run_tests
 
 TICKS = 60
@@ -316,9 +316,9 @@ def play_request(args):
     return request
 
 
-EVAL_ON = "on: eval, debug and play --until take any GDScript, and run it"
-EVAL_OFF = "off: eval, debug and play --until run any code, so they need it switched on: modot start --eval, or MODOT_EVAL=1"
-DEBUG_OFF = "debug runs any code it is given, so it needs it switched on: modot debug --eval, or MODOT_EVAL=1"
+EVAL_ON = "code execution is on for this session"
+EVAL_GRACE = 5  # seconds of real time, beyond eval's --limit, before a game that doesn't answer is ended
+DEBUG_OFF = "debug runs any code it is given, so it needs it switched on: modot debug --allow-eval, or MODOT_ALLOW_EVAL=1"
 
 
 def debug(args, project):
@@ -423,8 +423,7 @@ def perform(args, project, session):
         code = args.code or eval_asked()
         session.start(seed=args.seed, scene=args.scene, game_args=args.arg,
                       draw=drawing_mode(args.draw), renderer=args.renderer, potato=args.potato, code=code)
-        result = {"started": str(project), "state": session.ask({"cmd": "feel"}),
-                  "eval": EVAL_ON if code else EVAL_OFF}
+        result = {"started": str(project), "state": session.ask({"cmd": "feel"}), **({"eval": EVAL_ON} if code else {})}
         if session.info()["draw"] != "off":
             result["drawing"] = session.info()["screen"]
             result.update(unlike_player(session))
@@ -445,7 +444,17 @@ def perform(args, project, session):
     if args.command == "eval":
         code = sys.stdin.read() if args.code == "-" else args.code
         before = session.ask({"cmd": "feel"})
-        result = session.ask({"cmd": "eval", "code": code.strip("\n"), "ticks": round(seconds(args.limit) * TICKS)})
+        limit = seconds(args.limit)
+        try:
+            # Code that waits is stopped by the game after `limit` of game time. Code that never lets go of the game,
+            # such as an endless loop, can only be stopped by ending the game.
+            result = session.ask({"cmd": "eval", "code": code.strip("\n"), "ticks": round(limit * TICKS)},
+                                 timeout=limit + EVAL_GRACE)
+        except Stuck as stuck:
+            session.stop()
+            raise ModotError(f"The code still held the game after {limit + EVAL_GRACE:g} s, so the game was ended. "
+                             "Start it again with modot start --allow-eval, and give slow code longer with --limit.",
+                             **stuck.extra) from None
         changed = differences(before, result.pop("state"))
         return {**result, "changed": changed} if changed else result
     if args.command == "do":
@@ -500,8 +509,8 @@ def build_parser():
     start.add_argument("--scene", help="res:// path of a scene other than the main one")
 
     start.add_argument("--anyway", action="store_true", help="start even when some scripts are broken")
-    start.add_argument("--eval", dest="code", action="store_true",
-                       help="let this game take eval and play --until, which run any code (default: $MODOT_EVAL)")
+    start.add_argument("--allow-eval", dest="code", action="store_true",
+                       help="let this game take eval and play --until, which run any code (default: $MODOT_ALLOW_EVAL)")
 
     play = commands.add_parser("play", help="advance the game with inputs, then report what changed")
     movie = commands.add_parser("film", help="like play, but also makes a video and a sheet of stills")
@@ -528,7 +537,9 @@ def build_parser():
 
     code = commands.add_parser("eval", help="run GDScript inside the running game: read, change or call anything")
     code.add_argument("code", help="e.g. '$Player.position.x = 50'. Several lines are fine; - reads them from standard input")
-    code.add_argument("--limit", default="10s", help="how long code that waits may take, in game time (default 10s)")
+    code.add_argument("--limit", default="10s",
+                      help="how long the code may take (default 10s): code that waits is stopped after this much game "
+                           "time; code that never lets go of the game, 5 s later in real time, by ending the game")
 
     stop_at.add_argument("--at", action="append", default=[], help="a script and line, e.g. player.gd:12. Can be repeated")
     stop_at.add_argument("--errors", action="store_true", help="with --at: stop at script errors as well")
@@ -537,8 +548,8 @@ def build_parser():
     stop_at.add_argument("--members", action="store_true", help="also list the variables of the object that stopped")
     stop_at.add_argument("--slowest", type=int, nargs="?", const=12, metavar="N",
                          help="don't stop: list the N script functions that took the most time (default 12)")
-    stop_at.add_argument("--eval", dest="code", action="store_true",
-                         help="switch the debugger on, which runs any code it is given (default: $MODOT_EVAL)")
+    stop_at.add_argument("--allow-eval", dest="code", action="store_true",
+                         help="switch the debugger on, which runs any code it is given (default: $MODOT_ALLOW_EVAL)")
     stop_at.add_argument("--seed", type=int)
     stop_at.add_argument("--scene", help="res:// path of a scene other than the main one")
 

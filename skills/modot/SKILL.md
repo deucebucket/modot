@@ -31,14 +31,14 @@ exit code is still 0. `error` (singular, exit code 1) means the command itself f
 | `play "hold right+up 2s, wait 1s, tap fire"` | Inputs, in order. Names are the game's input actions; a wrong name lists the valid ones |
 | `play "hold key:w 1s, turn 300 0 500ms, click Start, type \"Ann\""` | Keys, mouse look, clicks on a pixel or a node, typed text |
 | `play "key ctrl+s, hold right@0.5 1s, touch Menu, swipe 100 300 to 300 300"` | Key combinations, half a stick, a finger |
-| `play "hold right 9s" --until '$Player.hp < 5'` | Stop as soon as something is true (needs `start --eval`) |
+| `play "hold right 9s" --until '$Player.hp < 5'` | Stop as soon as something is true (needs `start --allow-eval`) |
 | `play --bot --for 1m` | Let `res://modot/bot.gd` play |
 | `profile "hold key:w 5s"` | Play and measure: frame times, draw calls, memory, node counts, leaks |
 | `feel` / `feel <node>` | The game's state / one node's script variables and children |
 | `look [node] [--marks]` | Screenshot of this moment, plus `seen`: every known thing with its pixel `rect`, in the pixels clicks use |
-| `start --eval`, then `eval '$Player.hp'`, `eval '$Player.hp = 1'` | Run GDScript in the running game: read, change or call anything. Off unless the game was started with `--eval` or `MODOT_EVAL=1` is set |
-| `debug "<moves>" --eval` | A new game that stops at the first script error: call stack and every variable. `--at player.gd:12` stops at a line |
-| `debug "<moves>" --eval --slowest` | Which script functions take the time |
+| `start --allow-eval`, then `eval '$Player.hp'`, `eval '$Player.hp = 1'` | Run GDScript in the running game: read, change or call anything. Off unless the game was started with `--allow-eval` or `MODOT_ALLOW_EVAL=1` is set. It is code execution with the user's rights: it can read and write files anywhere the user can |
+| `debug "<moves>" --allow-eval` | A new game that stops at the first script error: call stack and every variable. `--at player.gd:12` stops at a line |
+| `debug "<moves>" --allow-eval --slowest` | Which script functions take the time |
 | `film "<moves>"` or `film --bot --for 5s` | Play while recording. Open `sheet`, an image of stills; `video` is for people |
 | `doc Timer.start`, `doc rounded corners` | Godot 4.8's class reference. Look things up instead of guessing |
 | `do <name> [args]` | Call the game's `modot_<name>()`. A wrong name lists the valid ones |

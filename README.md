@@ -189,6 +189,7 @@ short functions to the game: see [Fitting a game](docs/fitting-a-game.md).
 
 - [Command reference](docs/reference.md): every option, the output format and exit codes
 - [Fitting a game](docs/fitting-a-game.md): state, bots, seeds and tests
+- [What changed in each version](CHANGELOG.md), and [what is planned](https://github.com/deucebucket/modot/milestones)
 - [Troubleshooting](docs/reference.md#troubleshooting)
 - [Report a problem](https://github.com/deucebucket/modot/issues)
 

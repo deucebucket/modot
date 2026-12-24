@@ -9,7 +9,16 @@ are Godot's own build options, one small patch, and data left out. It comes as t
 | `modot-importer` | Turns new art, sound and fonts into Godot's formats, and packs finished games | Vulkan, unused modules, translations and help. Refuses to open an editor or project manager |
 | template | Runs the games `modot build` makes, for the people who play them | Like the player, and can't be pointed at other projects |
 
-SIZES
+| Linux, x86_64 | On disk | Download |
+| --- | --- | --- |
+| Official Godot 4.8 editor | 139 MB | |
+| `modot-player` | 52 MB | 20 MB |
+| `modot-importer` | 72 MB | 29 MB |
+| template | 48 MB | 18 MB |
+
+The player and template are built for speed. Built for size instead, the player was 36 MB but took 12% or more
+longer per tick. On Windows and macOS they also include [ANGLE](https://chromium.googlesource.com/angle/angle),
+which draws through Direct3D or Metal when the graphics driver has no usable OpenGL.
 
 ## What still works
 

@@ -14,6 +14,10 @@ if [ ! -d source ]; then
   git -c core.autocrlf=false clone -q --depth 1 --branch "$version" https://github.com/godotengine/godot source
   [ "$(git -C source rev-parse HEAD)" = "$commit" ] || { echo "Godot $version is not the commit it should be"; exit 1; }
   "$here/cut.sh" source "$what"
+  # Draws through Direct3D or Metal where the graphics driver has no usable OpenGL. The importer never draws.
+  if [ "$what" != importer ] && [ "$(uname -s)" != Linux ]; then
+    (cd source && python misc/scripts/install_angle.py)
+  fi
 fi
 options=$(cat "$here/common.txt" "$here/$what.txt" | tr -d '\r')
 # Players of a finished game get no console window. Agents need one, to read errors.

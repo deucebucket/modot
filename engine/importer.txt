@@ -7,3 +7,4 @@ module_dds_enabled=yes
 module_hdr_enabled=yes
 module_tinyexr_enabled=yes
 optimize=size
+angle=no

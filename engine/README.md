@@ -18,7 +18,7 @@ are Godot's own build options, one small patch, and data left out. It comes as f
 | `modot-player3d` | 64 MB | 24 MB |
 | `modot-importer` | 75 MB | 30 MB |
 | template | 48 MB | 18 MB |
-| template3d | | |
+| template3d | 59 MB | 23 MB |
 
 On every system, on disk and as a download (a zip, as the workflow packs it), in MB:
 
@@ -28,9 +28,9 @@ On every system, on disk and as a download (a zip, as the workflow packs it), in
 | `modot-player3d` | 63.7 / 24.4 | 59.6 / 23.4 | 64.8 / 25.2 | 60.2 / 21.0 |
 | `modot-importer` | 74.6 / 30.1 | 73.6 / 29.0 | 88.6 / 36.5 | 60.1 / 26.0 |
 | template | 47.9 / 18.4 | 45.0 / 17.8 | 49.7 / 19.3 | 43.2 / 15.5 |
-| template3d | | | | |
+| template3d | 58.6 / 22.7 | 54.9 / 21.7 | 59.9 / 23.3 | 51.8 / 18.7 |
 
-3D costs the player about 12 MB on disk and 4 to 5 MB of download. glTF and FBX cost the importer about 3 MB.
+3D costs the player about 12 MB on disk and 4 to 5 MB of download, and the template 9 to 11 MB and 3 to 4 MB. glTF and FBX cost the importer about 3 MB.
 
 The player and template are built for speed. Built for size instead, the player was 36 MB but took 12% or more
 longer per tick. On Windows and macOS they also include [ANGLE](https://chromium.googlesource.com/angle/angle),

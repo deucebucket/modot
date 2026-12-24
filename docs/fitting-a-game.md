@@ -6,7 +6,9 @@ optional, and each unlocks more. None of them affects normal play.
 
 ## State and actions
 
-Add **one** node to the `modot` group, usually the main scene's root, and give it any of these:
+Add **one** node to the `modot` group, usually the main scene's root, and give it any of these. When no
+node is in the group, the root of the running scene counts if it has `modot_` methods, so a scene started
+with `modot start --scene` works without joining:
 
 ```gdscript
 func _ready() -> void:

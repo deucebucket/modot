@@ -390,6 +390,16 @@ class Playing(unittest.TestCase):
         self.assertIn("act(state)", str(caught["res://no_act_bot.gd"].exception))
         self.assertEqual(self.session.ask({"cmd": "play", "ticks": 2})["ticks"], 2)  # the game still plays
 
+    def test_actions_of_a_scene_started_by_name(self):
+        (self.game / "other.gd").write_text("extends Node2D\nvar shots := 0\n\nfunc modot_shot(n: int) -> int:\n\tshots += n\n\treturn shots\n")
+        (self.game / "other.tscn").write_text('[gd_scene load_steps=2 format=3]\n[ext_resource type="Script" path="res://other.gd" id="1"]\n'
+                                              '[node name="Other" type="Node2D"]\nscript = ExtResource("1")\n')
+        self.session.start(scene="res://other.tscn")  # its root isn't in the modot group
+        self.assertEqual(self.session.ask({"cmd": "do", "name": "shot", "args": [2]})["result"], 2)
+        with self.assertRaises(ModotError) as caught:
+            self.session.ask({"cmd": "do", "name": "nope"})
+        self.assertEqual(caught.exception.extra["actions"], ["shot"])
+
     def test_script_errors_reach_the_agent(self):
         self.session.start()
         answer = self.session.ask({"cmd": "do", "name": "break"})

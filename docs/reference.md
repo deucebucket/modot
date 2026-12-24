@@ -268,8 +268,9 @@ Or point `MODOT_XVFB` at the program, wherever it is.
 
 `modot do <name> [args...]`
 
-Calls the game's `modot_<name>` method. Arguments are read as JSON where possible, so `5` is a
-number. Returns `result` and the new `state`. An unknown name lists the ones that exist.
+Calls the game's `modot_<name>` method, on the node in the `modot` group, or else on the running scene's
+root. Arguments are read as JSON where possible, so `5` is a number. Returns `result` and the new
+`state`. An unknown name lists the ones that exist.
 
 ## try
 

@@ -104,3 +104,7 @@ modot edit ui.tres "new Theme" 'call .set_color("font_color", "Label", Color(1, 
 | `modot unused` | Lists files nothing seems to use. It can't see paths that scripts build while running |
 | `modot import "art/*.png"` | Shows import settings |
 | `modot import "art/*.png" mipmaps/generate=true` | Changes them and imports again |
+
+Files are named from the top of the project, as `art/a.png` or `res://art/a.png`. Names with `..`, and names that
+lead out of the project through a link, are refused. An import note that names a file outside the project or outside
+`.godot/imported` is refused too, before anything is deleted.

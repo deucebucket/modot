@@ -1,0 +1,58 @@
+name: Engine
+
+on:
+  push:
+    branches: [engine]
+    paths: [engine/**, .github/workflows/engine.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  GODOT: 4.8-stable
+
+jobs:
+  build:
+    name: ${{ matrix.what }} lto=${{ matrix.lto }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      matrix:
+        what: [player, importer]
+        lto: [none, full]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Get what Godot needs to build
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq build-essential pkg-config libx11-dev libxcursor-dev libxinerama-dev libgl1-mesa-dev libglu-dev libasound2-dev libpulse-dev libudev-dev libxi-dev libxrandr-dev
+          pip install scons==4.11.1
+          git clone -q --depth 1 --branch "$GODOT" https://github.com/godotengine/godot source
+      - uses: actions/cache@v4
+        with:
+          path: scons-cache
+          key: ${{ matrix.what }}-${{ matrix.lto }}-${{ github.sha }}
+          restore-keys: ${{ matrix.what }}-${{ matrix.lto }}-
+      - name: Build
+        run: |
+          cd source
+          time scons platform=linuxbsd arch=x86_64 lto=${{ matrix.lto }} progress=no cache_path="$PWD/../scons-cache" cache_limit=4 \
+            $(cat ../engine/common.txt ../engine/${{ matrix.what }}.txt)
+          ls -l bin
+          mkdir ../out
+          cp "$(find bin -maxdepth 1 -type f -name 'godot*' | head -1)" ../out/modot-${{ matrix.what }}
+          strip ../out/modot-${{ matrix.what }}
+          ls -l ../out
+      - name: Does it start
+        run: |
+          out/modot-${{ matrix.what }} --version
+          gzip -9 -k -c out/modot-${{ matrix.what }} | wc -c
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.what }}-${{ matrix.lto }}
+          path: out

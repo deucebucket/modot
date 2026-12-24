@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Packs Godot's class reference into modot/godot_docs.json.xz, which `modot doc` reads.
 
-Usage: tools/make_docs.py <folder with Godot's source> [<file listing the classes the trimmed Godot has>]
+Usage: tools/make_docs.py <folder with Godot's source> [<file listing the classes of the trimmed 3D player>]
 Only the XML files are needed. To get them:
   git clone --depth 1 --branch 4.8-stable --filter=blob:none --no-checkout https://github.com/godotengine/godot
   cd godot && git sparse-checkout set --no-cone '/doc/classes/*.xml' '/modules/*/doc_classes/*.xml' && git checkout

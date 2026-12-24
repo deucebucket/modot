@@ -890,6 +890,15 @@ def read_png(path):
 
 
 class Docs(unittest.TestCase):
+    def test_says_what_standalone_modot_lacks(self):
+        """It plays 3D games too, with its 3D player. XR and the editor are left out of both."""
+        from modot import doc as docs
+        with mock.patch.object(docs, "engine_folder", lambda: Path("engine")):
+            self.assertNotIn("note", doc(["Node3D"]))
+            self.assertNotIn("note", doc(["CSGBox3D"]))
+            self.assertIn("note", doc(["XRCamera3D"]))
+            self.assertIn("note", doc(["EditorPlugin"]))
+
     def test_looking_things_up(self):
         self.assertIn("start(time_sec: float = -1) -> void", doc(["Timer.start"])["found"][0]["is"])
         self.assertEqual(doc(["characterbody2d.position"])["found"][0]["in"], "Node2D")
@@ -1337,17 +1346,21 @@ class Building(unittest.TestCase):
         self.temp = Path(temp.name)
         self.game = self.temp / "game"
         shutil.copytree(GAME, self.game)
-        given = os.environ.get("MODOT_TEST_TEMPLATE")  # a real one, once it has been built
+        # Real ones, once they have been built. Otherwise the full Godot, which has 3D, stands in for both.
+        given = os.environ.get("MODOT_TEST_TEMPLATE")
         template = Path(given) if given else self.temp / "template.zip"
         if not given:
             with zipfile.ZipFile(template, "w") as out:
                 program = find_godot().replace("_console", "")
                 out.write(program, "game.exe" if sys.platform == "win32" else "game")
+        given3d = os.environ.get("MODOT_TEST_TEMPLATE3D")
+        self.template3d = Path(given3d) if given3d else None if given else template
         self.addCleanup(setattr, package, "PACKING", package.PACKING)
         package.PACKING = zipfile.ZIP_STORED  # the full Godot takes long to compress
         self.real_template = package.template
         self.addCleanup(setattr, package, "template", package.template)
-        package.template = lambda system: template
+        self.asked = []
+        package.template = lambda system, three_d=False: self.asked.append(three_d) or (self.template3d if three_d else template)
 
     def test_builds_a_game_that_starts_by_itself(self):
         result = package.build(self.game, [package.this_system()], self.temp / "out")
@@ -1490,13 +1503,27 @@ class Building(unittest.TestCase):
             self.real_template("linux")
         self.assertEqual([p for p in (self.temp / "data").rglob("*") if p.is_file()], [])
 
-    def test_3d_games_are_refused_clearly(self):
-        (self.game / "sky.tscn").write_text('[gd_scene format=3]\n\n[node name="Glow" type="WorldEnvironment"]\n')
-        with self.assertRaises(ModotError) as caught:
-            package.build(self.game, [package.this_system()], self.temp / "out")
-        self.assertEqual(caught.exception.extra, {"uses": ["WorldEnvironment"], "files": ["sky.tscn"]})
-        with mock.patch.dict(os.environ, MODOT_ENGINE=str(self.temp), MODOT_GODOT=""):
-            self.assertEqual(import_new(self.game), [])  # standalone modot plays them with its 3D player
+    def test_3d_games_are_built_with_the_3d_template(self):
+        if self.template3d is None:
+            self.skipTest("no template with 3D was given in MODOT_TEST_TEMPLATE3D")
+        ThreeD.needs_3d_player(self)
+        game = self.temp / "game3d"
+        shutil.copytree(GAME.with_name("game3d"), game)
+        import_new(game)
+        built = package.build(game, [package.this_system()], self.temp / "out")["built"][package.this_system()]
+        self.assertIs(built["starts"], True, built)
+        self.assertEqual(self.asked, [True])
+        package.build(self.game, [package.this_system()], self.temp / "out")
+        self.assertEqual(self.asked, [True, False])
+
+    def test_the_3d_template_is_its_own_download(self):
+        self.addCleanup(setattr, package, "RELEASE", package.RELEASE)
+        self.addCleanup(setattr, package, "data_folder", package.data_folder)
+        with zipfile.ZipFile(self.temp / f"modot-template3d-{package.SYSTEMS['linux']}.zip", "w") as served:
+            served.writestr("game", b"a program")
+        package.RELEASE, package.data_folder = self.temp.as_uri(), lambda: self.temp / "data"
+        with mock.patch.object(package, "engine_folder", lambda: None):
+            self.assertEqual(self.real_template("linux", three_d=True).name, f"modot-template3d-{package.SYSTEMS['linux']}.zip")
 
     def test_unknown_systems_are_named(self):
         with self.assertRaises(ModotError) as caught:

@@ -186,10 +186,6 @@ def uses_3d(project):
     return names, found
 
 
-def three_d_error(project, message, names, found):
-    return ModotError(message, uses=sorted(names)[:10], files=[f.relative_to(project).as_posix() for f in found[:5]])
-
-
 def find_godot(project=None):
     """The Godot that plays games. Standalone modot has two: a small one for 2D, and a larger one for games
     that use 3D, picked by what the project's scenes and scripts use."""
@@ -201,8 +197,9 @@ def find_godot(project=None):
             return _engine_part(folder, "player")
         program = folder / ("modot-player3d" + (".exe" if WINDOWS else ""))
         if not runnable(program):
-            raise three_d_error(project, f"This game uses 3D, and {program.name} is missing from {folder}. "
-                                         "Unpack the latest standalone modot again.", names, found)
+            raise ModotError(f"This game uses 3D, and {program.name} is missing from {folder}. "
+                             "Unpack the latest standalone modot again.",
+                             uses=sorted(names)[:10], files=[f.relative_to(project).as_posix() for f in found[:5]])
         return str(program)
     if chosen and not runnable(chosen):
         raise ModotError(f"MODOT_GODOT is set to {chosen}, which is not a program that can be run.")

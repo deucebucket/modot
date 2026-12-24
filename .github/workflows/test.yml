@@ -120,7 +120,9 @@ jobs:
             gh run download "$run" -R "$GITHUB_REPOSITORY" -n "modot-$part-linux-x86_64" -D parts
           done
           # Runs from before the 3D player have none. The tests that need it say they were skipped.
-          gh run download "$run" -R "$GITHUB_REPOSITORY" -n modot-player3d-linux-x86_64 -D parts || echo "Run $run has no 3D player"
+          for part in player3d template3d; do
+            gh run download "$run" -R "$GITHUB_REPOSITORY" -n "modot-$part-linux-x86_64" -D parts || echo "Run $run has no $part"
+          done
           mkdir -p engine-bin
           for part in player player3d importer; do
             [ ! -f "parts/modot-$part-linux-x86_64.zip" ] || python -m zipfile -e "parts/modot-$part-linux-x86_64.zip" engine-bin
@@ -136,4 +138,7 @@ jobs:
           MODOT_TEST_DRAW: hidden
         run: |
           export MODOT_ENGINE="$PWD/engine-bin" MODOT_TEST_TEMPLATE="$PWD/parts/modot-template-linux-x86_64.zip"
+          if [ -f parts/modot-template3d-linux-x86_64.zip ]; then
+            export MODOT_TEST_TEMPLATE3D="$PWD/parts/modot-template3d-linux-x86_64.zip"
+          fi
           python -W ignore -m unittest -v tests.test_modot

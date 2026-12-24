@@ -1,7 +1,7 @@
 # The trimmed Godot
 
 Standalone modot carries its own Godot 4.8, cut down from the real source. Nothing was rewritten: these
-are Godot's own build options, one small patch, and data left out. It comes as four programs:
+are Godot's own build options, one small patch, and data left out. It comes as five programs:
 
 | Program | Job | Cut |
 | --- | --- | --- |
@@ -9,6 +9,7 @@ are Godot's own build options, one small patch, and data left out. It comes as f
 | `modot-player3d` | The same for games that use 3D. modot picks it by itself | Like the player, but keeps 3D, its physics and navigation, CSG, GridMap and glTF |
 | `modot-importer` | Turns new art, sound, fonts and 3D models into Godot's formats, and packs finished games | Vulkan, unused modules, translations and help. Refuses to open an editor or project manager |
 | template | Runs the games `modot build` makes, for the people who play them | Like the player, and can't be pointed at other projects |
+| template3d | The same for games that use 3D | Like `modot-player3d`, and can't be pointed at other projects |
 
 | Linux, x86_64 | On disk | Download |
 | --- | --- | --- |
@@ -45,7 +46,7 @@ pip install scons zstandard
 engine/build.sh player platform=linuxbsd arch=x86_64      # the result is in out/
 ```
 
-Run it for `importer` and `template` too, deleting `source/` in between when moving to or from `importer`. Use
+Run it for `player3d`, `importer`, `template` and `template3d` too, deleting `source/` in between when moving to or from `importer`. Use
 `platform=windows arch=x86_64` in Git Bash, or `platform=macos arch=arm64`. Link-time optimization needs
 about 12 GB of memory; remove `lto=full` from `common.txt` to do without.
 

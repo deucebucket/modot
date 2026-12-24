@@ -183,7 +183,7 @@ short functions to the game: see [Fitting a game](docs/fitting-a-game.md).
   at a full Godot.
 - modot never opens an editor. An agent writes the game's files; modot runs, shows, tests,
   balances and packages them.
-- `build` covers 2D games for desktop. For 3D, web, phones, icons and signing, use Godot's own export.
+- `build` covers games for desktop, 3D drawn with OpenGL. For web, phones, icons and signing, use Godot's own export.
 - Invisible drawing uses OpenGL in software. Forward+ and Mobile games can look different from what
   players see, and 3D is slow. `--draw window` uses the real renderer and graphics card.
 - `look` finds nodes by itself. Things a game draws in code need [marks](docs/fitting-a-game.md#marks).

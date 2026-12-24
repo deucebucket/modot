@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds one part of the trimmed Godot. Usage: engine/build.sh <player|importer|template> <scons platform options>
+# Builds one part of the trimmed Godot. Usage: engine/build.sh <player|player3d|importer|template|template3d> <scons platform options>
 # Leaves the program and Godot's licenses in out/. Needs a compiler, git, and `pip install scons zstandard`.
 set -euo pipefail
 version=4.8-stable
@@ -7,6 +7,8 @@ commit=6b1d9928daae3867beddb1110a99468b4b09cf34
 here=$(cd "$(dirname "$0")" && pwd)
 what=$1
 shift
+finished=""  # the templates run finished games, for the people who play them
+case "$what" in template*) finished=yes ;; esac
 windows=""
 case "$(uname -s)" in MINGW* | MSYS*) windows=yes ;; esac
 
@@ -23,14 +25,14 @@ options=$(cat "$here/common.txt" "$here/$what.txt" | tr -d '\r')
 # ANGLE needs the ASTC texture decoder that Godot builds for itself.
 if [ "$what" != importer ] && [ "$(uname -s)" != Linux ]; then options="$options module_astcenc_enabled=yes"; fi
 # Players of a finished game get no console window. Agents need one, to read errors.
-if [ -n "$windows" ] && [ "$what" != template ]; then options="$options windows_subsystem=console"; fi
+if [ -n "$windows" ] && [ -z "$finished" ]; then options="$options windows_subsystem=console"; fi
 (cd source && scons "$@" progress=no $options && ls -l bin)
 
 rm -rf out
 mkdir out
 suffix=${windows:+.exe}
 name=modot-$what
-if [ "$what" = template ]; then name=game; fi
+if [ -n "$finished" ]; then name=game; fi
 built=$(find source/bin -maxdepth 1 -type f -name "godot*$suffix" ! -name "*console*" ! -name "*.lib" ! -name "*.exp" ! -name "*.pdb" | head -1)
 cp "$built" "out/$name$suffix"
 chmod +x "out/$name$suffix"

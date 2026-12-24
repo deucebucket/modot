@@ -375,11 +375,12 @@ You don't need export presets or Godot's export templates.
 | `starts` | `true` if the finished game ran for 2 seconds without errors. Builds for other systems can't be tried here, and say so |
 
 - A game with broken scripts is not built. If the finished game has errors, `ok` is false.
-- The first build for a system downloads a small player (from modot's releases) and keeps it.
+- The first build for a system downloads a small player (from modot's releases) and keeps it. Games that use 3D get
+  a larger one that has it.
 - Built games use Godot's Compatibility renderer (OpenGL). If yours is set to another, a `note` says so.
 - `modot/`, `tests/` and `test/` are left out. JSON, text, CSV and config files are included. If the project
   has an `export_presets.cfg`, the first preset's own include and exclude filters are used as well.
-- **Not covered:** 3D games, GDExtension plugins, custom icons, code signing and web or phone builds. Use
+- **Not covered:** GDExtension plugins, custom icons, code signing and web or phone builds. Use
   Godot's export for those. Windows and macOS warn players about
   unsigned games, and macOS games run on Apple's own chips, not Intel Macs.
 
@@ -411,7 +412,6 @@ that game's own process, never others by name, and only once it is sure the numb
 | Problem | Fix |
 | --- | --- |
 | `modot: command not found` | Run `pipx ensurepath` or `uv tool update-shell`, then open a new terminal |
-| `This game uses 3D parts` | `build` packages 2D games only. Export a 3D game with Godot itself |
 | `This game uses 3D, and modot-player3d is missing` | Unpack the latest standalone modot again: older ones had no 3D |
 | `Godot not found` | Install it, use standalone modot, or set the `MODOT_GODOT` environment variable to the program |
 | `This needs a game that can draw` | See [Pictures](#pictures) |

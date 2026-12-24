@@ -1,6 +1,7 @@
 """Gets a project ready to run: imports new art and sound, and refuses to start broken scripts."""
 
 import hashlib
+import os
 import re
 import shutil
 import subprocess
@@ -8,7 +9,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from .platform import ModotError, files, find_importer, three_d_error, uses_3d
+from .platform import ModotError, files, find_importer
 from .session import check
 
 IMPORTED = {".png", ".jpg", ".jpeg", ".webp", ".svg", ".bmp", ".tga", ".hdr", ".exr", ".wav", ".ogg", ".mp3",
@@ -71,13 +72,6 @@ def _unknown_classes(project, scripts):
         if name and f'&"{name[1]}"' not in known:
             out.append(script)
     return out
-
-
-def refuse_3d(project, why):
-    """Say so up front, instead of letting the game fail in odd ways."""
-    names, found = uses_3d(project)
-    if names:
-        raise three_d_error(project, f"This game uses 3D parts of Godot, which {why}", names, found)
 
 
 def import_new(project, everything=False):
@@ -156,9 +150,6 @@ def import_now(project, everything=False):
     """Imports now, and says which files Godot could not import. Without `everything` only what is stale."""
     began = time.monotonic()
     found = list(files(project))
-    if engine_folder() and not os.environ.get("MODOT_GODOT"):
-        refuse_3d(project, "standalone modot leaves out. Install Godot from https://godotengine.org/download "
-                           "and set MODOT_GODOT to it.")
     importable = [f for f in found if f.suffix.lower() in IMPORTED]
     stale = [f for f in importable if _is_stale(project, f)]
     candidates = importable if everything else stale

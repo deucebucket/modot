@@ -315,9 +315,10 @@ Closes the game, or the one named by `--session`. It also closes itself after 15
 | The same seed gives different results | Something uses `randf()` or the real clock. See [seeds](fitting-a-game.md#seeds) |
 | `try` says there was no difference | The changed value wasn't used in that time. Play longer with `--for` |
 | `still_playing` drops and averages jump | Weak runs ended, so only strong ones are being averaged |
-| Everything is stuck | `modot stop`. The game's log is `game.log`, under `modot-<user>` in `$XDG_RUNTIME_DIR` or the system's temporary folder |
+| Everything is stuck | `modot stop`. The game's log is `game.log`, under `modot-<user>` in `$XDG_RUNTIME_DIR`, else `~/.cache/modot/sessions` (`~/Library/Caches/modot/sessions` on a Mac), else `modot-<user>` in the temporary folder, which is the only place on Windows. modot refuses a folder there that is a link, belongs to someone else, or others can write to |
 
 With Godot 4.5 or newer, games run by modot don't see real controllers, so you can play something else with yours meanwhile. Real
 keyboards are unbound from the game's actions; code that reads keys directly can still see one typed
 into a `--draw window` game.
-The game listens only on localhost and needs a random token that is new each session.
+The game listens only on localhost and needs a random token that is new each session. The token reaches the game in a
+file only you can read, which the game deletes at once, never on its command line, which anyone can list.

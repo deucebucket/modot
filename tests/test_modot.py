@@ -1,5 +1,6 @@
 """Runs against real Godot and the tiny game in tests/game."""
 
+import getpass
 import json
 import os
 import shutil
@@ -117,6 +118,48 @@ class Playing(unittest.TestCase):
         self.session.start()
         state = self.session.ask({"cmd": "play", "ticks": 60})["state"]
         self.assertEqual((state["pads"], state["hidden"]), (0, True))
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "reads the command line from /proc, which only Linux has")
+    def test_the_token_is_not_on_the_command_line(self):
+        self.session.start()
+        info = self.session.info()
+        command = Path(f"/proc/{info['pid']}/cmdline").read_bytes()
+        self.assertIn(b"--modot-ready", command)  # the right process
+        self.assertNotIn(info["token"].encode(), command)
+
+    def test_only_the_token_commands_the_game(self):
+        self.session.start()
+        info = self.session.info()
+        self.assertFalse((self.session.folder / "token").exists())  # read and deleted
+        if os.name == "posix":
+            self.assertEqual(self.session.folder.stat().st_mode & 0o777, 0o700)
+            self.assertEqual(self.session.info_file.stat().st_mode & 0o777, 0o600)
+        for wrong in ("0" * 32, "", None):
+            self.assertEqual(self.session._send({**info, "token": wrong}, {"cmd": "do", "name": "leave"}, timeout=10), "")
+        self.assertEqual(self.session.ask({"cmd": "feel"})["x"], 0)  # nothing was done
+
+    @unittest.skipIf(sys.platform == "win32", "Windows keeps sessions in the user's own temp folder, which is private")
+    def test_sessions_are_kept_where_nobody_else_can_reach_them(self):
+        runtime = Path(self.game.parent / "runtime")
+        runtime.mkdir(mode=0o700)
+        with mock.patch.dict(os.environ, XDG_RUNTIME_DIR=str(runtime)):
+            folder = Session.for_project(self.game).folder
+            self.assertEqual(folder.parent, runtime / f"modot-{getpass.getuser()}")
+            self.assertEqual(folder.parent.stat().st_mode & 0o777, 0o700)
+            folder.parent.rmdir()
+            elsewhere = self.game.parent / "elsewhere"
+            elsewhere.mkdir()
+            for planted in ("link to a folder", "link to nothing", "open to all"):
+                with self.subTest(planted):
+                    if planted == "open to all":
+                        folder.parent.mkdir()
+                        os.chmod(folder.parent, 0o777)  # as another user could leave it; tests can't be another user
+                    else:
+                        folder.parent.symlink_to(elsewhere if planted == "link to a folder" else self.game.parent / "nothing")
+                    with self.assertRaisesRegex(ModotError, "Not safe"):
+                        Session.for_project(self.game)
+                    folder.parent.unlink() if folder.parent.is_symlink() else folder.parent.rmdir()
+            self.assertEqual(list(elsewhere.iterdir()), [])
 
     def test_menus_react_to_moves(self):
         self.session.start()
@@ -916,7 +959,8 @@ class Places(unittest.TestCase):
         if draw != "off":
             look = self.session.ask({"cmd": "look", "path": str(self.game.parent / "look.png")})
             seen = {item["name"]: item["rect"] for item in look["seen"]}
-            scale = look["size"][1] / 648  # a screen smaller than the window asked for shrinks it, bars and all
+            # A screen smaller than the window asked for shrinks it. Only a stretched game shrinks with it, bars and all.
+            scale = look["size"][1] / 648 if how == "bars" else 1
             for name, rect in (("Menu", [400, 400]), ("Crate", [600, 100, 40, 40])):
                 for got, wanted in zip(seen[name], rect):
                     self.assertAlmostEqual(got, wanted * scale, delta=1, msg=f"{how}: {name} {seen[name]}, scale {scale}")

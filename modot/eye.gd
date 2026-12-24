@@ -108,7 +108,8 @@ func _rect_3d(node: Node, camera: Node) -> Dictionary:
 ## Puts a camera at `from` for one picture, aimed at `at` or the way the game's camera faces.
 ## Returns what put_camera_back needs, or an error.
 func move_camera(from: Vector3, at: Variant) -> Dictionary:
-	var game_camera: Node = tree.root.call("get_camera_3d")
+	# The 2D player has no 3D, so not even a way to ask for its camera.
+	var game_camera: Node = tree.root.call("get_camera_3d") if tree.root.has_method("get_camera_3d") else null
 	if game_camera == null:
 		return {"error": "--from moves the game's 3D camera, and this game has no 3D camera. Leave it out."}
 	var camera: Node = ClassDB.instantiate("Camera3D")

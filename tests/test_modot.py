@@ -57,6 +57,15 @@ class Playing(unittest.TestCase):
         self.assertEqual(result["state"], {"x": 120, "steps": 120})
         self.assertEqual(self.session.ask({"cmd": "feel"})["steps"], 120)
 
+    def test_real_controllers_are_hidden(self):
+        """Can only fail on a computer with a controller plugged in, so also checks that the setting is passed on."""
+        main = self.game / "main.gd"
+        main.write_text(main.read_text().replace("func modot_state() -> Dictionary:\n	return {", """func modot_state() -> Dictionary:
+	return {"pads": Input.get_connected_joypads().size(), "hidden": OS.has_environment("SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT"), """))
+        self.session.start()
+        state = self.session.ask({"cmd": "play", "ticks": 60})["state"]
+        self.assertEqual((state["pads"], state["hidden"]), (0, True))
+
     def test_menus_react_to_moves(self):
         self.session.start()
         events, ticks = parse_moves("tap ui_accept, wait 100ms, tap ui_accept, wait 100ms")

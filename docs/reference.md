@@ -207,6 +207,7 @@ Closes the game, or the one named by `--session`. It also closes itself after 15
 | `still_playing` drops and averages jump | Weak runs ended, so only strong ones are being averaged |
 | Everything is stuck | `modot stop`. The game's log is `game.log`, under `modot-<user>` in `$XDG_RUNTIME_DIR` or the system's temporary folder |
 
-Physical keyboards and gamepads are unbound from the game while modot plays, so they can't
-interfere. Code that reads a device directly, not through input actions, can still see it.
+Games run by modot don't see real controllers, so you can play something else with yours meanwhile. Real
+keyboards are unbound from the game's actions; code that reads keys directly can still see one typed
+into a `--draw window` game.
 The game listens only on localhost and needs a random token that is new each session.

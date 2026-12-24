@@ -128,7 +128,7 @@ def perform(args, project, session):
         broken = check(project)
         if broken["broken"]:
             raise ModotError("Not built: these files are broken.", broken=broken["broken"], errors=broken.get("errors", []))
-        return build(project, args.systems or [this_system()], Path(args.out).resolve() if args.out else None)
+        return build(project, args.systems or [this_system() or "macos"], Path(args.out).resolve() if args.out else None)
     if args.command == "test":
         return run_tests(project, args.tests, seconds(args.limit), args.jobs, args.arg)
     if args.command == "try":
@@ -266,5 +266,7 @@ def main():
         result = run(args)
     except ModotError as error:
         result = {"error": str(error), **error.extra}
+    except OSError as error:  # a locked file, a full disk, no permission
+        result = {"error": f"{type(error).__name__}: {error}"}
     print(json.dumps(result, ensure_ascii=False))
     sys.exit(1 if "error" in result or result.get("ok") is False else 0)

@@ -3,7 +3,9 @@
 import hashlib
 import os
 import re
+import shutil
 import subprocess
+from pathlib import Path
 
 from .platform import ModotError, engine_folder, find_importer
 from .session import check
@@ -25,6 +27,13 @@ def files(project, folder=None):
             yield from files(project, entry)
         else:
             yield entry
+
+
+def copy_project(project, target):
+    """Copies a project, except its history and anything Godot was told to ignore, such as builds."""
+    def skip(folder, names):
+        return [n for n in names if n == ".git" or (Path(folder) / n / ".gdignore").is_file() and n != ".godot"]
+    shutil.copytree(project, target, ignore=skip, ignore_dangling_symlinks=True)
 
 
 def _is_stale(project, source):

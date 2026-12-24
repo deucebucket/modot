@@ -238,7 +238,6 @@ def read_png(path):
     return width, height, lambda x, y: tuple(rows[y][x * size:x * size + 3])
 
 
-@unittest.skipIf(DRAW == "off", "nothing to draw on")
 class Building(unittest.TestCase):
     """Uses the installed Godot as the program that runs the finished game, so nothing is downloaded."""
 
@@ -254,6 +253,9 @@ class Building(unittest.TestCase):
             with zipfile.ZipFile(template, "w") as out:
                 program = find_godot().replace("_console", "")
                 out.write(program, "game.exe" if sys.platform == "win32" else "game")
+        self.addCleanup(setattr, package, "PACKING", package.PACKING)
+        package.PACKING = zipfile.ZIP_STORED  # the full Godot takes long to compress
+        self.real_template = package.template
         self.addCleanup(setattr, package, "template", package.template)
         package.template = lambda system: template
 
@@ -282,12 +284,42 @@ class Building(unittest.TestCase):
         result = package.build(self.game, [package.this_system()], self.temp / "out")
         self.assertIs(result["ok"], False)
 
+    def test_nobody_elses_files_are_touched(self):
+        for folder in (self.game / "builds", self.temp / f"out/modot test game-{package.this_system()}"):
+            folder.mkdir(parents=True)
+            (folder / "castle.txt").write_text("mine")
+        for out in (None, self.temp / "out", self.game, self.temp):
+            with self.assertRaises(ModotError):
+                package.build(self.game, [package.this_system()], out)
+        self.assertEqual(len(list(self.temp.rglob("castle.txt"))), 2)
+        self.assertFalse((self.game / "builds/.gdignore").exists())
+
+    def test_names_and_filters_from_the_project(self):
+        project = self.game / "project.godot"
+        project.write_text(project.read_text().replace('"modot test game"', '"Say \\"Hi\\"\nnow"'))
+        self.assertEqual(package._setting(self.game, "config/name"), 'Say "Hi"\nnow')
+        (self.game / "export_presets.cfg").write_text('include_filter="*.dat"\nexclude_filter=""\n')
+        include, _ = package._filters(self.game)
+        self.assertIn("*.dat", include)
+        self.assertIn("*.json", include)
+
+    def test_a_broken_download_is_not_kept(self):
+        self.addCleanup(setattr, package, "RELEASE", package.RELEASE)
+        self.addCleanup(setattr, package, "data_folder", package.data_folder)
+        served = self.temp / f"modot-template-{package.SYSTEMS['linux']}.zip"
+        served.write_bytes(b"PK half a file")
+        package.RELEASE, package.data_folder = self.temp.as_uri(), lambda: self.temp / "data"
+        with self.assertRaises(ModotError):
+            self.real_template("linux")
+        self.assertEqual([p for p in (self.temp / "data").rglob("*") if p.is_file()], [])
+
     def test_unknown_systems_are_named(self):
         with self.assertRaises(ModotError) as caught:
             package.build(self.game, ["amiga"], self.temp / "out")
         self.assertIn("windows", caught.exception.extra["options"])
 
 
+@unittest.skipIf(DRAW == "off", "nothing to draw on")
 class Pictures(unittest.TestCase):
     setUp = Playing.setUp
 

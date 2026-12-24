@@ -1,5 +1,6 @@
 """`modot build`: turns a project into games people can run, without the editor or export presets."""
 
+import http.client
 import json
 import os
 import plistlib
@@ -7,18 +8,21 @@ import re
 import shutil
 import subprocess
 import tempfile
-import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path
 
 from . import __version__
-from .platform import MAC, WINDOWS, ModotError, data_folder, engine_folder, find_importer, game_environment
+from .platform import (MAC, WINDOWS, ModotError, data_folder, engine_folder, find_godot, find_importer,
+                       game_environment)
+from .ready import copy_project
 from .session import read_errors
 
 RELEASE = f"https://github.com/deucebucket/modot/releases/download/v{__version__}"
 SYSTEMS = {"linux": "linux-x86_64", "linux-arm": "linux-arm64", "windows": "windows-x86_64", "macos": "macos-arm64"}
-LEFT_OUT = "modot/*,tests/*,test/*,builds/*"  # bots and tests are for making the game, not playing it
+LEFT_OUT = "modot/*,tests/*,test/*"  # bots and tests are for making the game, not playing it
+PACKING = zipfile.ZIP_DEFLATED
+MADE_HERE = ".modot-build"  # marks folders that modot may replace
 DATA = "*.json,*.txt,*.csv,*.cfg,*.ini,*.xml,*.md"
 
 PRESET = """[preset.0]
@@ -43,7 +47,7 @@ def this_system():
     if WINDOWS:
         return "windows"
     if MAC:
-        return "macos"
+        return "macos" if os.uname().machine == "arm64" else None  # games are built for Apple's own chips
     return "linux-arm" if os.uname().machine in ("aarch64", "arm64") else "linux"
 
 
@@ -59,8 +63,11 @@ def template(system):
     try:
         with urllib.request.urlopen(f"{RELEASE}/{name}", timeout=60) as reply, open(partial, "wb") as out:
             shutil.copyfileobj(reply, out)
+        with zipfile.ZipFile(partial) as archive:  # a download that broke off must not be kept
+            if archive.testzip():
+                raise zipfile.BadZipFile("the download is damaged")
         partial.replace(target)
-    except (urllib.error.URLError, TimeoutError) as error:
+    except (OSError, http.client.HTTPException, zipfile.BadZipFile) as error:
         raise ModotError(f"Could not download what {system} games need: {error}", url=f"{RELEASE}/{name}") from None
     finally:
         partial.unlink(missing_ok=True)
@@ -69,8 +76,8 @@ def template(system):
 
 def _setting(project, key):
     text = (project / "project.godot").read_text(encoding="utf-8")
-    found = re.search(rf'^{re.escape(key)}=(".*?(?<!\\\\)")', text, re.M | re.S)
-    return json.loads(found[1]) if found else ""
+    found = re.search(rf'^{re.escape(key)}=("(?:\\.|[^"\\])*")', text, re.M | re.S)
+    return json.loads(found[1], strict=False) if found else ""
 
 
 def _filters(project):
@@ -78,15 +85,15 @@ def _filters(project):
     presets = project / "export_presets.cfg"
     text = presets.read_text(encoding="utf-8") if presets.is_file() else ""
     own = {k: re.search(rf'^{k}_filter="(.*)"', text, re.M) for k in ("include", "exclude")}
-    return (own["include"][1] if own["include"] and own["include"][1] else DATA,
-            ",".join(filter(None, [LEFT_OUT, own["exclude"][1] if own["exclude"] else ""])))
+    return tuple(",".join(filter(None, [ours, own[k][1] if own[k] else ""]))
+                 for k, ours in (("include", DATA), ("exclude", LEFT_OUT)))
 
 
 def make_pack(project, pack):
     """Every resource of the game in one file. Works on a copy, so the project gains no presets."""
     with tempfile.TemporaryDirectory(prefix="modot-build-") as temp:
         copy, log = Path(temp) / "game", Path(temp) / "log"
-        shutil.copytree(project, copy, ignore=shutil.ignore_patterns(".git", "builds"))  # keeps .godot, so nothing is imported twice
+        copy_project(project, copy)  # with .godot, so nothing is imported twice
         include, exclude = _filters(project)
         (copy / "export_presets.cfg").write_text(
             PRESET.format(include=json.dumps(include), exclude=json.dumps(exclude)), encoding="utf-8")
@@ -109,18 +116,32 @@ def _unzip(archive, folder):
                 path.chmod(0o755)
 
 
-def _zip(folder, archive):
-    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as out:
+def _zip(folder, archive, program):
+    with zipfile.ZipFile(archive, "w") as out:
         for path in sorted(folder.rglob("*")):
-            out.write(path, Path(folder.name) / path.relative_to(folder))
+            if path.name == MADE_HERE:
+                continue
+            entry = zipfile.ZipInfo.from_file(path, (Path(folder.name) / path.relative_to(folder)).as_posix())
+            entry.compress_type = PACKING
+            entry.create_system = 3  # says the permissions are Unix ones, even when packed on Windows
+            if path == program:
+                entry.external_attr = 0o100755 << 16
+            if path.is_dir():
+                out.writestr(entry, b"")
+                continue
+            with open(path, "rb") as source, out.open(entry, "w") as target:
+                shutil.copyfileobj(source, target)
 
 
 def assemble(system, name, version, pack, out):
     """Puts the program and the pack together the way each system expects."""
     folder = out / f"{name}-{system}"
     if folder.exists():
+        if not (folder / MADE_HERE).is_file():
+            raise ModotError(f"{folder} already exists and modot didn't make it. Move it, or use another --out.")
         shutil.rmtree(folder)
     folder.mkdir(parents=True)
+    (folder / MADE_HERE).touch()
     _unzip(template(system), folder)
     if system == "macos":
         contents = folder / f"{name}.app/Contents"
@@ -135,7 +156,10 @@ def assemble(system, name, version, pack, out):
                            "CFBundleShortVersionString": version, "CFBundleVersion": version,
                            "NSHighResolutionCapable": True}, plist)
         if MAC:
-            subprocess.run(["codesign", "--force", "--deep", "-s", "-", str(folder / f"{name}.app")], capture_output=True)
+            signed = subprocess.run(["codesign", "--force", "--deep", "-s", "-", str(folder / f"{name}.app")],
+                                    capture_output=True, text=True)
+            if signed.returncode:
+                raise ModotError(f"macOS could not sign the game: {signed.stderr.strip()}")
     else:
         suffix = ".exe" if system == "windows" else ""
         program = folder / (name + suffix)
@@ -143,17 +167,17 @@ def assemble(system, name, version, pack, out):
         shutil.copy(pack, folder / f"{name}.pck")
     archive = out / f"{name}-{system}.zip"
     archive.unlink(missing_ok=True)
-    _zip(folder, archive)
+    _zip(folder, archive, program)
     return program, archive
 
 
-def try_out(program):
+def try_out(program, *options):
     """Starts the finished game without drawing for two seconds of play, away from the project."""
     with tempfile.TemporaryDirectory(prefix="modot-build-") as temp:
         log = Path(temp) / "log"
         with open(log, "w") as out:
             try:
-                code = subprocess.run([str(program), "--headless", "--fixed-fps", "60", "--quit-after", "120"], cwd=temp,
+                code = subprocess.run([str(program), *options, "--headless", "--fixed-fps", "60", "--quit-after", "120"], cwd=temp,
                                       stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, timeout=60,
                                       env=game_environment()).returncode
             except subprocess.TimeoutExpired:
@@ -168,10 +192,15 @@ def build(project, systems, out):
     title = _setting(project, "config/name") or project.name
     name = re.sub(r"[^\w -]+", "", title).strip() or "game"
     version = _setting(project, "config/version") or "1.0"
-    if out is None:
-        out = project / "builds"
-        out.mkdir(exist_ok=True)
-        (out / ".gdignore").touch()  # or Godot would import the builds as part of the game
+    out = out or project / "builds"
+    if out == project or out in project.parents:
+        raise ModotError(f"--out can't be {out}, which holds the project itself.")
+    if out.is_relative_to(project) and not (out / ".gdignore").is_file():
+        # Godot must not see the builds as part of the game, but hiding a folder of the game would break it.
+        if out.is_dir() and any(out.iterdir()):
+            raise ModotError(f"{out} already has files of the game in it. Choose another folder with --out.")
+        out.mkdir(parents=True, exist_ok=True)
+        (out / ".gdignore").touch()
     out.mkdir(parents=True, exist_ok=True)
     result = {"built": {}}
     with tempfile.TemporaryDirectory(prefix="modot-pack-") as temp:
@@ -183,6 +212,8 @@ def build(project, systems, out):
                 "program": str(program), "zip": str(archive), "megabytes": round(archive.stat().st_size / 1e6, 1)}
             if system == this_system():
                 code, errors = try_out(program)
+                # The finished game leaves out many of Godot's checks, so also play its pack with them on.
+                errors = errors or try_out(find_godot(), "--main-pack", str(pack))[1]
                 entry["starts"] = code == 0 and not errors
                 if code:
                     entry["exit_code"] = code

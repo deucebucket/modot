@@ -2,13 +2,13 @@
 
 import json
 import re
-import shutil
 import statistics
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from .platform import ModotError
+from .ready import copy_project
 from .session import Session
 
 CHANGE = re.compile(r"^(?P<file>[^:]+\.json):(?P<path>[^=*+]+?)(?P<op>[*+]?=)(?P<value>.+)$")
@@ -92,7 +92,7 @@ def compare(project, changes, seeds, ticks, bot, jobs, game_args=()):
         copies = {}
         for side in ("before", "after"):
             copies[side] = temp / side
-            shutil.copytree(project, copies[side], ignore=shutil.ignore_patterns(".git", "builds"))
+            copy_project(project, copies[side])
         applied = [apply_change(copies["after"], c) for c in parsed]
 
         def job(item):

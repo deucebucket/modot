@@ -175,13 +175,13 @@ anything but 0, logs an error, gets stuck after a script error, or passes the `-
 `modot build [--for linux,linux-arm,windows,macos] [--out FOLDER]`
 
 Packages the finished game for people to play. Without `--for`, it builds for this computer's system.
-Results go to `builds/` in the project, or to `--out`: for each system, a folder and a `.zip` of it.
+Results go to `builds/` in the project, or to `--out`, replacing only folders modot made: for each system, a folder and a `.zip` of it.
 You don't need export presets or Godot's export templates.
 
 | Key | Meaning |
 | --- | --- |
 | `program` | What the player runs |
-| `zip` | The same thing, ready to send. On Linux and macOS, unzip it with a tool that keeps programs runnable |
+| `zip` | The same thing, ready to send |
 | `starts` | `true` if the finished game ran for 2 seconds without errors. Builds for other systems can't be tried here, and say so |
 
 - A game with broken scripts is not built. If the finished game has errors, `ok` is false.
@@ -189,7 +189,8 @@ You don't need export presets or Godot's export templates.
 - `modot/`, `tests/` and `test/` are left out. JSON, text, CSV and config files are included. If the project
   has an `export_presets.cfg`, the first preset's own include and exclude filters are used as well.
 - **Not covered:** 3D games, GDExtension plugins, custom icons, code signing and web or phone builds. Use
-  Godot's export for those. Windows and macOS warn players about unsigned games.
+  Godot's export for those. Windows and macOS warn players about
+  unsigned games, and macOS games run on Apple's own chips, not Intel Macs.
 
 ## Several games at once
 
@@ -228,7 +229,7 @@ Closes the game, or the one named by `--session`. It also closes itself after 15
 | `still_playing` drops and averages jump | Weak runs ended, so only strong ones are being averaged |
 | Everything is stuck | `modot stop`. The game's log is `game.log`, under `modot-<user>` in `$XDG_RUNTIME_DIR` or the system's temporary folder |
 
-Games run by modot don't see real controllers, so you can play something else with yours meanwhile. Real
+With Godot 4.5 or newer, games run by modot don't see real controllers, so you can play something else with yours meanwhile. Real
 keyboards are unbound from the game's actions; code that reads keys directly can still see one typed
 into a `--draw window` game.
 The game listens only on localhost and needs a random token that is new each session.

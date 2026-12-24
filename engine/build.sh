@@ -20,6 +20,8 @@ if [ ! -d source ]; then
   fi
 fi
 options=$(cat "$here/common.txt" "$here/$what.txt" | tr -d '\r')
+# ANGLE needs the ASTC texture decoder that Godot builds for itself.
+if [ "$what" != importer ] && [ "$(uname -s)" != Linux ]; then options="$options module_astcenc_enabled=yes"; fi
 # Players of a finished game get no console window. Agents need one, to read errors.
 if [ -n "$windows" ] && [ "$what" != template ]; then options="$options windows_subsystem=console"; fi
 (cd source && scons "$@" progress=no $options && ls -l bin)

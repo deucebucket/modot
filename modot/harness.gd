@@ -124,7 +124,7 @@ func _play(request: Dictionary) -> void:
 		if event.has("key") and OS.find_keycode_from_string(event["key"]) == KEY_NONE:
 			_reply({"error": "no key called '%s'. Use names like w, space, shift, escape, enter, up, f1" % event["key"]})
 			return
-		if event.get("point") is String and not _find(event["point"]) is CanvasItem and not _find(event["point"]) is Node3D:
+		if event.get("point") is String and not _find(event["point"]) is CanvasItem and not _is_3d(_find(event["point"])):
 			_reply({"error": "nothing to point at called '%s'" % event["point"], "tree": _tree(current_scene, 3)})
 			return
 		if not event.has("action"):
@@ -323,6 +323,11 @@ func _control_at(node: Node, point: Vector2) -> Control:
 	return null
 
 
+## 3D types may not be named in any script here: the trimmed Godot has none, and would refuse the whole script.
+func _is_3d(node: Node) -> bool:
+	return node != null and node.is_class("Node3D")
+
+
 ## A point in window pixels, the same as in pictures, given as [x, y] or as a node's name.
 func _place(where: Variant) -> Vector2:
 	if where is Array:
@@ -333,8 +338,8 @@ func _place(where: Variant) -> Vector2:
 		return stretch * node.get_global_transform_with_canvas() * (node.size / 2.0)
 	if node is Node2D:
 		return stretch * node.get_global_transform_with_canvas().origin
-	if node is Node3D and root.get_camera_3d() != null:
-		return stretch * root.get_camera_3d().unproject_position(node.global_position)
+	if _is_3d(node) and root.call("get_camera_3d") != null:
+		return stretch * root.call("get_camera_3d").unproject_position(node.global_position)
 	return _pointer
 
 

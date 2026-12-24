@@ -134,7 +134,7 @@ func _drawn_by() -> String:
 ## What draws the pictures, so an agent knows whether looks and times are those of a graphics card.
 func screen() -> Dictionary:
 	var adapter := RenderingServer.get_video_adapter_name()
-	var software := RenderingServer.get_video_adapter_type() == RenderingDevice.DEVICE_TYPE_CPU
+	var software := RenderingServer.get_video_adapter_type() == 4  # RenderingDevice.DEVICE_TYPE_CPU, a class the trimmed Godot lacks
 	for name in ["llvmpipe", "lavapipe", "softpipe", "swiftshader", "microsoft basic render"]:
 		software = software or adapter.to_lower().contains(name)
 	var result := {"adapter": adapter, "vendor": RenderingServer.get_video_adapter_vendor(), "software": software}

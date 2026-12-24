@@ -9,7 +9,7 @@ on:
     tags: ["v*"]
   pull_request:
     types: [opened, synchronize, reopened, labeled]
-    paths: [engine/**, .github/workflows/engine.yml]
+    paths: [engine/**, "!engine/**.md", .github/workflows/engine.yml]  # what builds the engine, not its notes
   workflow_dispatch:
 
 permissions:

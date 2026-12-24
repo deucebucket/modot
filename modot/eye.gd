@@ -191,13 +191,13 @@ func go_light() -> Dictionary:
 
 ## The reference scaled to the shot's height, to its right, with a gap between them.
 func side_by_side(shot: Image, reference: Image) -> Image:
-	var other := reference.duplicate()
+	var other: Image = reference.duplicate()
 	other.convert(Image.FORMAT_RGBA8)
 	var height := shot.get_height()
 	other.resize(maxi(roundi(other.get_width() * height / float(other.get_height())), 1), height, Image.INTERPOLATE_BILINEAR)
 	var both := Image.create(shot.get_width() + 8 + other.get_width(), height, false, Image.FORMAT_RGBA8)
 	both.fill(Color.WHITE)
-	var mine := shot.duplicate()
+	var mine: Image = shot.duplicate()
 	mine.convert(Image.FORMAT_RGBA8)
 	both.blit_rect(mine, Rect2i(Vector2i.ZERO, mine.get_size()), Vector2i.ZERO)
 	both.blit_rect(other, Rect2i(Vector2i.ZERO, other.get_size()), Vector2i(shot.get_width() + 8, 0))
@@ -207,7 +207,7 @@ func side_by_side(shot: Image, reference: Image) -> Image:
 ## Light numbers to compare pictures by: the darkest and the brightest hundredth, the middle brightness,
 ## and how colorful it is on average. All from 0 to 1.
 func light(image: Image) -> Dictionary:
-	var small := image.duplicate()
+	var small: Image = image.duplicate()
 	small.convert(Image.FORMAT_RGB8)
 	var width := mini(small.get_width(), 256)
 	small.resize(width, maxi(roundi(small.get_height() * width / float(small.get_width())), 1), Image.INTERPOLATE_NEAREST)

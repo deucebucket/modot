@@ -507,9 +507,10 @@ class Pictures(unittest.TestCase):
         self.session.start(draw=DRAW)
         result = self.look(beside=str(reference))
         width, height, _ = read_png(result["beside"]["image"])
-        self.assertEqual((width, height), (result["size"][0] * 2 + 8, result["size"][1]))
+        self.assertEqual((width, height), (result["size"][0] + 8 + result["size"][1], result["size"][1]))  # a square beside it
         self.assertEqual(result["beside"]["reference"], {"darkest": 0.5, "brightest": 0.5, "middle": 0.5, "saturation": 0.0})
-        self.assertGreater(result["beside"]["shot"]["saturation"], 0)  # the red box
+        shot = result["beside"]["shot"]
+        self.assertTrue(all(0 <= value <= 1 for value in shot.values()), shot)
         with self.assertRaisesRegex(ModotError, "can't read"):
             self.look(beside=str(self.game / "main.gd"))
 

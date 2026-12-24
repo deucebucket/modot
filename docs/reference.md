@@ -23,12 +23,12 @@ Times are written `500ms`, `2s` or `3m`. The game advances 60 ticks per second o
 
 ## start
 
-`modot start [--seed N] [--scene res://x.tscn] [--draw MODE] [--renderer WHICH] [--anyway] [--arg ARG]`
+`modot start [--seed N] [--scene res://x.tscn] [--draw MODE] [--renderer WHICH] [--potato] [--anyway] [--arg ARG]`
 
 Starts the game, or restarts it, frozen on its first tick. `--seed` reaches the game as `--seed=N`.
 Repeat `--arg` for other game arguments, joined with `=`: `--arg=--meta=2`.
 
-`--draw` and `--renderer` are explained under [Pictures](#pictures).
+`--draw`, `--renderer` and `--potato` are explained under [Pictures](#pictures).
 When the game can draw, `drawing` says what draws it: `adapter`, `vendor`, `renderer`, `driver`, and
 `software`, which is true when the pictures are made by the processor instead of a graphics card.
 
@@ -80,7 +80,7 @@ or name: its position, script variables and children. Long lists are shown as a 
 
 ## look
 
-`modot look [node] [--marks] [--out FILE.png]`
+`modot look [node] [--marks] [--beside PICTURE] [--out FILE.png]`
 
 Saves a picture of this exact moment and returns its path as `image`. The game doesn't advance.
 
@@ -91,19 +91,28 @@ Saves a picture of this exact moment and returns its path as `image`. The game d
 | `off_screen` | How many known things are outside the picture, and some of their names |
 | `drawn_by` | The renderer and graphics device |
 | `crop`, `zoom` | With a node: the part shown, and how much it was enlarged |
+| `beside` | With `--beside`: `image`, the shot with that picture to its right, and light numbers for the `shot` and the `reference` |
+| `not_as_players_see`, `potato` | Said when the picture isn't drawn the way players see the game. See [Pictures](#pictures) |
 
 Positions are pixels in the full picture, from the top left. `--marks` draws a named box around
 everything listed. Naming a node, by name or path, zooms in on it. `seen` covers sprites, UI,
 2D hitboxes, 3D objects (their center only) and the game's own [marks](fitting-a-game.md#marks). It
 reports where things are, not whether something covers them: check the picture for that.
 
+`--beside` puts another picture next to the shot, such as a mockup or a shot from a real computer,
+scaled to the same height. The light numbers, each from 0 to 1, are `darkest` and `brightest` (the
+darkest and brightest hundredth of the pixels), `middle` (the middle brightness) and `saturation`
+(how colorful it is on average). They show at a glance whether a scene came out too dark, washed
+out or grey.
+
 ## film
 
-`modot film "<moves>" [--for TIME] [--bot [PATH]] [--fps 15] [--out FILE.mp4]`
+`modot film "<moves>" [--for TIME] [--bot [PATH]] [--fps N] [--out FILE.mp4]`
 
 Exactly like `play`, but records. Returns `video`, if ffmpeg is installed, and `sheet`: one image
 with up to nine stills, read left to right and top to bottom. `sheet_seconds` gives the time of
-each. Keep films short, as every picture takes time to draw.
+each. Keep films short, as every picture takes time to draw. `--fps` is 30 by default, and 15 in
+potato mode.
 
 ## Pictures
 
@@ -118,15 +127,23 @@ each. Keep films short, as every picture takes time to draw.
 
 Set the `MODOT_DRAW` environment variable to change the default.
 
-`--renderer` is `auto`, `project` or `compatibility`. `auto` uses the game's own renderer in a
-window, and OpenGL (Godot's Compatibility renderer) when hidden, because that works without a
-graphics card. OpenGL on the invisible display is always drawn by the processor, which is slow for 3D.
-Standalone modot always uses OpenGL.
+**Which renderer.** `--renderer auto`, the default, uses the game's own renderer on the graphics
+card, hidden or in a window: Forward+ and Mobile use Vulkan, which reaches the card even on the
+invisible display. Only when no card can be used does it fall back to OpenGL (Godot's Compatibility
+renderer) drawn by the processor, which works everywhere but is slow and looks different.
+`project` always keeps the game's own; `compatibility` always uses OpenGL. Standalone modot always
+uses OpenGL. `drawing` in the answer of `start` names the `adapter`, and `software: true` means the
+processor draws.
 
-`--draw hidden --renderer project` keeps the game's own renderer. Forward+ and Mobile use Vulkan,
-which draws on the graphics card even on the invisible display, so 3D looks right and is fast, and
-no window appears. Check `drawing` in the answer of `start`: `software: false` means the graphics
-card draws. Without a usable card, Godot falls back to OpenGL on the processor.
+**When a picture isn't what the player sees,** `look` and `film` say so in their own answer:
+`not_as_players_see` when it was drawn with another renderer than the game's, for example
+"Not what the player sees: drawn with OpenGL (Compatibility), the game uses Forward+".
+
+**Potato mode** draws the light way on purpose: OpenGL, by the processor if need be, without extra
+samples (no anti-aliasing), with smaller film stills at 15 per second. Ask for it with
+`start --potato`, or set `MODOT_POTATO=1` to keep it on. Without a graphics card modot goes into it by
+itself. Either way **every answer** carries `potato`, which says why, so nobody judges light,
+shadows or effects by those pictures.
 
 Pictures are saved outside the project, so Godot doesn't import them: in `~/.cache/modot` on Linux,
 `~/Library/Caches/modot` on macOS and `%LOCALAPPDATA%\modot\pictures` on Windows. modot doesn't

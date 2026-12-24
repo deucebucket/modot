@@ -58,6 +58,12 @@ class Playing(unittest.TestCase):
         self.session.ask({"cmd": "play", "events": events, "ticks": ticks})
         self.assertEqual(self.session.ask({"cmd": "feel", "node": "Main"})["pressed"], 2)
 
+    def test_a_drifting_stick_cannot_steer(self):
+        self.session.start()
+        self.session.ask({"cmd": "do", "name": "drift"})
+        self.session.ask({"cmd": "play", "ticks": 30})
+        self.assertEqual(self.session.ask({"cmd": "feel", "node": "Main"})["lean"], 0)
+
     def test_stops_when_the_game_is_over(self):
         self.session.start()
         result = self.session.ask({"cmd": "play", "ticks": 5000, "bot": "res://modot/bot.gd"})

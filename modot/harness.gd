@@ -205,10 +205,12 @@ func _hold(action: String, down: bool) -> void:
 
 
 ## A real gamepad's stick drift releases actions the agent is holding, so physical input is
-## unbound from every action. Pressing actions from code still works without bindings.
+## unbound from every action, and whatever it was holding at that moment is let go. Pressing
+## actions from code still works without bindings.
 func _unplug_real_input() -> void:
 	for action in InputMap.get_actions():
 		InputMap.action_erase_events(action)
+		Input.action_release(action)
 
 
 ## Lets an agent say "right" whether the game calls it right, move_right or ui_right.

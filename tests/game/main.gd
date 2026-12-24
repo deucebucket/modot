@@ -4,6 +4,7 @@ extends Node2D
 var speed := 0.0
 var steps := 0
 var pressed := 0
+var lean := 0.0
 
 
 func _ready() -> void:
@@ -20,6 +21,7 @@ func _ready() -> void:
 
 func _physics_process(_delta: float) -> void:
 	steps += 1
+	lean = Input.get_action_raw_strength("ui_right")
 	if Input.is_action_pressed("ui_right"):
 		position.x += speed
 
@@ -35,6 +37,15 @@ func modot_over() -> bool:
 func modot_break() -> void:
 	var nothing: Node = null
 	nothing.queue_free()
+
+
+## A worn-out stick, resting slightly to the right when modot takes over.
+func modot_drift() -> void:
+	var event := InputEventJoypadMotion.new()
+	event.axis = JOY_AXIS_LEFT_X
+	event.axis_value = 0.2
+	Input.parse_input_event(event)
+	Input.flush_buffered_events()
 
 
 func modot_leave() -> void:

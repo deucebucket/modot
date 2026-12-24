@@ -185,7 +185,7 @@ func _advance() -> void:
 
 func _finish() -> void:
 	_running = false
-	paused = true
+	# Let go while the game still runs, or its own input code never hears of it.
 	for held: String in _held.keys():
 		if held.begins_with("key:"):
 			_apply({"key": held.trim_prefix("key:"), "down": false})
@@ -193,6 +193,7 @@ func _finish() -> void:
 			_apply({"button": held.trim_prefix("mouse:"), "down": false})
 		elif _held.has(held):
 			_hold(held, false)
+	paused = true
 	_last_command_ms = Time.get_ticks_msec()
 	var sorted := _tick_usec.duplicate()
 	sorted.sort()

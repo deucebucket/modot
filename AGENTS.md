@@ -39,7 +39,8 @@ python3 -m unittest discover tests
 Run the tests on your own computer before you push. GitHub's time is limited and shared:
 
 - While a pull request is worked on, GitHub tests on Linux only, and only when code or tests changed. A
-  change to the engine builds Linux x86_64 only. Docs and pictures alone start nothing.
+  change to the engine's build (engine/, but not its notes) builds Linux x86_64 only. Docs and pictures alone
+  start nothing; Python and GDScript changes never build the engine.
 - When it is ready to merge, add the label `ready`. Then every system is tested once, and an engine change
   is built for every system. A push after that runs every system again, so push the last fix first.
 - A newer push stops the older run. Don't rerun a failed run to see it turn green: read the log

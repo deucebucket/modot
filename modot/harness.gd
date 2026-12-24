@@ -192,11 +192,15 @@ func _finish() -> void:
 
 
 func _hold(action: String, down: bool) -> void:
+	# A real event, not Input.action_press(): menus and buttons only react to events.
+	var event := InputEventAction.new()
+	event.action = action
+	event.pressed = down
+	Input.parse_input_event(event)
+	Input.flush_buffered_events()
 	if down:
-		Input.action_press(action)
 		_held[action] = true
 	else:
-		Input.action_release(action)
 		_held.erase(action)
 
 

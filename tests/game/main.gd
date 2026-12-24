@@ -3,10 +3,17 @@ extends Node2D
 
 var speed := 0.0
 var steps := 0
+var pressed := 0
 
 
 func _ready() -> void:
 	add_to_group("modot")
+	var button := Button.new()
+	button.name = "Menu"
+	button.position = Vector2(400, 400)
+	button.pressed.connect(func() -> void: pressed += 1)
+	add_child(button)
+	button.grab_focus()
 	var items: Array = JSON.parse_string(FileAccess.get_file_as_string("res://data/things.json"))
 	speed = items[0]["speed"]
 

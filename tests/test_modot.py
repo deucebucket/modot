@@ -52,6 +52,12 @@ class Playing(unittest.TestCase):
         self.assertEqual(result["state"], {"x": 120, "steps": 120})
         self.assertEqual(self.session.ask({"cmd": "feel"})["steps"], 120)
 
+    def test_menus_react_to_moves(self):
+        self.session.start()
+        events, ticks = parse_moves("tap ui_accept, wait 100ms, tap ui_accept, wait 100ms")
+        self.session.ask({"cmd": "play", "events": events, "ticks": ticks})
+        self.assertEqual(self.session.ask({"cmd": "feel", "node": "Main"})["pressed"], 2)
+
     def test_stops_when_the_game_is_over(self):
         self.session.start()
         result = self.session.ask({"cmd": "play", "ticks": 5000, "bot": "res://modot/bot.gd"})
@@ -149,7 +155,7 @@ class Pictures(unittest.TestCase):
         with self.assertRaises(ModotError):
             self.look(node="Nope")
         self.session.ask({"cmd": "do", "name": "leave"})
-        self.assertEqual(self.look()["off_screen"]["names"], ["Body"])
+        self.assertIn("Body", self.look()["off_screen"]["names"])
 
     def test_film_plays_exactly_and_makes_a_sheet(self):
         self.session.start(draw=DRAW)

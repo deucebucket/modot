@@ -80,9 +80,20 @@ jobs:
       - name: Get the trimmed Godot of the last good Standalone run on main
         env:
           GH_TOKEN: ${{ github.token }}
+        # Only a run started by hand on main of this repository may supply the engines that this job runs. A fork's
+        # pull request can have a branch called main too, and its artifacts must never be taken.
         run: |
-          run=$(gh run list -R "$GITHUB_REPOSITORY" --workflow engine.yml --branch main --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+          run=$(gh run list -R "$GITHUB_REPOSITORY" --workflow engine.yml --branch main --event workflow_dispatch \
+                --status success --limit 1 --json databaseId --jq '.[0].databaseId')
           [ -n "$run" ] || { echo "No good Standalone run on main yet"; exit 1; }
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" \
+            --jq '[.head_repository.full_name, .repository.full_name, .event, .head_branch, .conclusion] | @tsv' > run.tsv
+          IFS=$'\t' read -r from repo event branch conclusion < run.tsv
+          if [ "$from" != "$GITHUB_REPOSITORY" ] || [ "$repo" != "$GITHUB_REPOSITORY" ] || [ "$event" != workflow_dispatch ] \
+             || [ "$branch" != main ] || [ "$conclusion" != success ]; then
+            echo "Run $run is not a good run started by hand on main of $GITHUB_REPOSITORY: $from $event $branch $conclusion"
+            exit 1
+          fi
           echo "Engines from run $run"
           for part in player importer template; do
             gh run download "$run" -R "$GITHUB_REPOSITORY" -n "modot-$part-linux-x86_64" -D parts

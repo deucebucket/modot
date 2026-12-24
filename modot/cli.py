@@ -72,6 +72,24 @@ def differences(before, after, path=""):
     return {} if before == after else {path: [before, after]}
 
 
+def shorten(result):
+    """Lists many things of one kind once, and leaves out what a zoomed picture doesn't show."""
+    crop, groups = result.get("crop"), {}
+    for item in result["seen"]:
+        x, y, w, h = item["rect"]
+        if crop and not (x < crop[0] + crop[2] and x + w > crop[0] and y < crop[1] + crop[3] and y + h > crop[1]):
+            continue
+        same = tuple((k, v) for k, v in item.items() if k != "rect")
+        groups.setdefault(same, []).append(item["rect"])
+    seen = []
+    for same, rects in groups.items():
+        if len(rects) > 2:
+            seen.append({**dict(same), "count": len(rects), "rects": rects})
+        else:
+            seen += [{**dict(same), "rect": rect} for rect in rects]
+    return {**result, "seen": seen}
+
+
 def picture_path(session, kind, suffix, out=None):
     """Where a picture goes. Never inside the project, where Godot would import it as an asset."""
     if out:
@@ -153,8 +171,8 @@ def perform(args, project, session):
         refuse_broken(project, session.folder)
         session.start(draw=drawing_mode(None))
     if args.command == "look":
-        return session.ask({"cmd": "look", "node": args.node, "marks": args.marks,
-                            "path": str(picture_path(session, "look", ".png", args.out))})
+        return shorten(session.ask({"cmd": "look", "node": args.node, "marks": args.marks,
+                                    "path": str(picture_path(session, "look", ".png", args.out))}))
     if args.command == "feel":
         return session.ask({"cmd": "feel", "node": args.node})
     if args.command == "do":

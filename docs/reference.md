@@ -71,7 +71,7 @@ Saves a picture of this exact moment and returns its path as `image`. The game d
 | Key | Meaning |
 | --- | --- |
 | `size` | Width and height of the full picture |
-| `seen` | What is in it: `name`, `type`, `rect` as `[x, y, width, height]`, and `text` for labels. `cut_off` means partly outside |
+| `seen` | What is in it: `name`, `type`, `rect` as `[x, y, width, height]`, and `text` for labels. `cut_off` means partly outside. Three or more of the same kind share one entry, with a `count` and their `rects`. With a node, only what the zoomed picture shows |
 | `off_screen` | How many known things are outside the picture, and some of their names |
 | `drawn_by` | The renderer and graphics device |
 | `crop`, `zoom` | With a node: the part shown, and how much it was enlarged |

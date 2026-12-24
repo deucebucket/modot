@@ -36,6 +36,17 @@ EXE = ".exe" if sys.platform == "win32" else ""
 
 
 class Moves(unittest.TestCase):
+    def test_quiet_keeps_the_files_and_the_warnings(self):
+        from modot.cli import build_parser, quiet
+        self.assertTrue(build_parser().parse_args(["look", "--quiet"]).quiet)
+        self.assertTrue(build_parser().parse_args(["film", "hold right 1s", "--quiet"]).quiet)
+        said = {"image": "a.png", "size": [10, 10], "things": [{"name": "Box"}] * 300, "errors": ["ERROR: x"],
+                "beside": {"image": "a-beside.png", "shot": {}, "reference": {}}, "not_as_players_see": "OpenGL"}
+        self.assertEqual(quiet(said), {"image": "a.png", "errors": ["ERROR: x"], "beside": "a-beside.png",
+                                       "not_as_players_see": "OpenGL"})
+        film = {"video": "a.mp4", "sheet": "s.png", "sheet_seconds": [0, 1], "changed": {"x": 1}, "note": "n"}
+        self.assertEqual(quiet(film), {"video": "a.mp4", "sheet": "s.png", "note": "n"})
+
     def test_wrong_words_get_one_json_answer(self):
         def modot(*words):
             done = subprocess.run([sys.executable, "-m", "modot", *words], capture_output=True, text=True, encoding="utf-8",

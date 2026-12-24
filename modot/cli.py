@@ -359,6 +359,16 @@ def debug(args, project):
         answer["errors"] = result["errors"]
     return answer
 
+QUIET = ("image", "video", "sheet", "beside", "note", "errors", "not_as_players_see", "potato")
+
+
+def quiet(result):
+    """Only the files made and what is worth a warning, for when the picture is all that is wanted."""
+    kept = {key: result[key] for key in QUIET if key in result}
+    if isinstance(kept.get("beside"), dict):
+        kept["beside"] = kept["beside"]["image"]
+    return kept
+
 
 def run(args):
     if args.command == "new":
@@ -374,6 +384,8 @@ def run(args):
     imported = import_new(project) if starts else []
     fresh = starts and args.command in ("play", "film", "profile", "look", "feel", "do", "eval")
     result = perform(args, project, session)
+    if getattr(args, "quiet", False):
+        result = quiet(result)
     if fresh:
         result["note"] = " ".join(filter(None, [
             "No game was running, so this is a new one, from the start.", result.get("note")]))
@@ -527,12 +539,14 @@ def build_parser():
                                              "(without moves or --for: within 1m)")
     movie.add_argument("--fps", type=float, help="pictures per second of play (default 30, or 15 in potato mode)")
     movie.add_argument("--out", help="where to save the .mp4")
+    movie.add_argument("--quiet", action="store_true", help="answer with the files only, and warnings")
 
     look = commands.add_parser("look", help="take a picture of this moment, and list what is where")
     look.add_argument("node", nargs="?", default="", help="zoom in on one thing")
     look.add_argument("--marks", action="store_true", help="draw a named box around everything")
     look.add_argument("--beside", help="a picture to put next to the shot, with light numbers for both")
     look.add_argument("--out", help="where to save the .png")
+    look.add_argument("--quiet", action="store_true", help="answer with the files only, and warnings")
 
     feel = commands.add_parser("feel", help="the game's state, or one node's")
     feel.add_argument("node", nargs="?", default="")

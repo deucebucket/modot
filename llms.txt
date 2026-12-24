@@ -7,6 +7,7 @@
 - Basic loop, inside a Godot project: `modot check`, `modot start --seed 1`, `modot play "hold right 2s"`, `modot feel`. `play` also takes keys, mouse moves, clicks, typed text and a finger: `hold key:w 1s, key ctrl+s, turn 200 0, click Start, type "hi", swipe 100 300 to 300 300`. Pixels in clicks are the pixels of `look`'s picture.
 - `modot do <name>` calls the game's `modot_<name>()`: on the node in the `modot` group, or else the running scene's root.
 - `modot log` shows the last lines the game printed; `errors` in answers already carries its errors.
+- `look --quiet` and `film --quiet` answer with the files only, plus warnings.
 - `modot doc CharacterBody2D.move_and_slide` or `modot doc rounded corners` looks up Godot 4.8's own class reference, offline. Don't guess names.
 - `modot import` imports new art now and lists the files that failed, as `failed`, and formats Godot cannot import, as `unknown`.
 - `modot profile "<moves>"` plays like `play` and measures frame times, draw calls, memory and node counts.

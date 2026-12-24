@@ -39,6 +39,7 @@ exit code is still 0. `error` (singular, exit code 1) means the command itself f
 | `start --allow-eval`, then `eval '$Player.hp'`, `eval '$Player.hp = 1'` | Run GDScript in the running game: read, change or call anything. Off unless the game was started with `--allow-eval` or `MODOT_ALLOW_EVAL=1` is set. It is code execution with the user's rights: it can read and write files anywhere the user can |
 | `debug "<moves>" --allow-eval` | A new game that stops at the first script error: call stack and every variable. `--at player.gd:12` stops at a line |
 | `debug "<moves>" --allow-eval --slowest` | Which script functions take the time |
+| `look --quiet`, `film ... --quiet` | Only the files made, and warnings: keeps your context small when the picture is all you need |
 | `film "<moves>"` or `film --bot --for 5s` | Play while recording. Open `sheet`, an image of stills; `video` is for people |
 | `doc Timer.start`, `doc rounded corners` | Godot 4.8's class reference. Look things up instead of guessing |
 | `do <name> [args]` | Call the game's `modot_<name>()`, on the `modot` group's node or else the scene's root. A wrong name lists the valid ones |

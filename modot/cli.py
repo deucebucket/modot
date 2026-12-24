@@ -197,6 +197,12 @@ def shorten(result):
     return {**result, "seen": seen}
 
 
+def unlike_player(session):
+    """Says so in a picture's own answer when it isn't drawn the way players see the game."""
+    info = session.info() or {}
+    return {"not_as_players_see": info["unlike_player"]} if info.get("unlike_player") else {}
+
+
 def picture_path(session, kind, suffix, out=None):
     """Where a picture goes. Never inside the project, where Godot would import it as an asset."""
     if out:
@@ -208,6 +214,9 @@ def picture_path(session, kind, suffix, out=None):
 
 def film(session, request, fps, out):
     """Plays while recording. Makes a video for people and a sheet of stills for agents."""
+    if fps is None:  # a graphics card draws fast enough for smooth films; the processor doesn't
+        info = session.info() or {}
+        fps = 15 if info.get("potato") else 30
     every = max(round(TICKS / fps), 1)
     video = picture_path(session, "film", ".mp4", out)
     sheet = video.with_name(video.stem + "-sheet.png")
@@ -216,6 +225,7 @@ def film(session, request, fps, out):
         result = session.ask(request)
         result["sheet"] = str(sheet)
         result["sheet_seconds"] = [round(f * every / TICKS, 2) for f in result.pop("sheet_frames")]
+        result.update(unlike_player(session))
         if shutil.which("ffmpeg") is None:
             result["note"] = "No video: ffmpeg is not installed. The sheet has the stills."
             return result
@@ -268,10 +278,11 @@ def perform(args, project, session):
         if not args.anyway:
             refuse_broken(project, session.folder)
         session.start(seed=args.seed, scene=args.scene, game_args=args.arg,
-                      draw=drawing_mode(args.draw), renderer=args.renderer)
+                      draw=drawing_mode(args.draw), renderer=args.renderer, potato=args.potato)
         result = {"started": str(project), "state": session.ask({"cmd": "feel"})}
         if session.info()["draw"] != "off":
-            result["drawing"] = session.ask({"cmd": "screen"})
+            result["drawing"] = session.info()["screen"]
+            result.update(unlike_player(session))
         errors = read_errors(session.log)
         return {**result, "errors": errors} if errors else result
     if args.command == "stop":
@@ -280,8 +291,10 @@ def perform(args, project, session):
         refuse_broken(project, session.folder)
         session.start(draw=drawing_mode(None))
     if args.command == "look":
-        return shorten(session.ask({"cmd": "look", "node": args.node, "marks": args.marks,
-                                    "path": str(picture_path(session, "look", ".png", args.out))}))
+        beside = str(Path(args.beside).resolve()) if args.beside else ""
+        return {**shorten(session.ask({"cmd": "look", "node": args.node, "marks": args.marks, "beside": beside,
+                                       "path": str(picture_path(session, "look", ".png", args.out))})),
+                **unlike_player(session)}
     if args.command == "feel":
         return session.ask({"cmd": "feel", "node": args.node})
     if args.command == "do":
@@ -326,8 +339,10 @@ def build_parser():
     start.add_argument("--draw", choices=["auto", "hidden", "window", "off"],
                        help="how look and film can draw (default: $MODOT_DRAW, or auto: hidden if possible, else off)")
     start.add_argument("--renderer", choices=["auto", "project", "compatibility"], default="auto",
-                       help="auto: the game's own in a window, OpenGL when hidden; project: the game's own, "
-                            "which uses the graphics card even when hidden")
+                       help="auto: the game's own on the graphics card, OpenGL where there is no card; "
+                            "project: always the game's own; compatibility: always OpenGL")
+    start.add_argument("--potato", action="store_true",
+                       help="draw the light way on purpose: OpenGL, fewer samples, smaller films (default: $MODOT_POTATO)")
     start.add_argument("--scene", help="res:// path of a scene other than the main one")
 
     start.add_argument("--anyway", action="store_true", help="start even when some scripts are broken")
@@ -338,12 +353,13 @@ def build_parser():
         command.add_argument("moves", nargs="?", help="e.g. 'hold right 2s, tap jump, wait 1s'")
         command.add_argument("--bot", nargs="?", const=DEFAULT_BOT, help=f"let a bot play (default {DEFAULT_BOT})")
         command.add_argument("--for", dest="time", help="how long to play, e.g. 30s or 2m")
-    movie.add_argument("--fps", type=float, default=15, help="pictures per second of play (default 15)")
+    movie.add_argument("--fps", type=float, help="pictures per second of play (default 30, or 15 in potato mode)")
     movie.add_argument("--out", help="where to save the .mp4")
 
     look = commands.add_parser("look", help="take a picture of this moment, and list what is where")
     look.add_argument("node", nargs="?", default="", help="zoom in on one thing")
     look.add_argument("--marks", action="store_true", help="draw a named box around everything")
+    look.add_argument("--beside", help="a picture to put next to the shot, with light numbers for both")
     look.add_argument("--out", help="where to save the .png")
 
     feel = commands.add_parser("feel", help="the game's state, or one node's")

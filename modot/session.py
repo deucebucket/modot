@@ -11,8 +11,8 @@ import tempfile
 import time
 from pathlib import Path
 
-from .platform import (NO_DRAWING, ModotError, detached, drawing_options, find_godot, game_environment,
-                       session_folder, start_display, wait_until_gone)
+from .platform import (NO_DRAWING, RENDERERS, ModotError, detached, drawing_options, find_godot, game_environment,
+                       potato_asked, session_folder, start_display, wait_until_gone)
 
 HARNESS = Path(__file__).with_name("harness.gd")
 
@@ -111,7 +111,36 @@ class Session:
             return None
         return info if reply else None
 
-    def start(self, seed=None, scene=None, game_args=(), draw="off", renderer="auto"):
+    def start(self, seed=None, scene=None, game_args=(), draw="off", renderer="auto", potato=False):
+        """Starts the game. When it draws: on the graphics card with the game's own renderer if there is a card,
+        otherwise, or when `potato` is asked for, the light way: OpenGL, by the processor if need be."""
+        potato = draw != "off" and (potato or potato_asked())
+        info = self._start(seed, scene, game_args, draw, "potato" if potato else renderer)
+        if draw == "off":
+            return info
+        screen = self._ask_quietly({"cmd": "screen"})
+        if (not potato and renderer == "auto" and draw == "hidden" and screen["software"]
+                and screen.get("renderer") != "gl_compatibility"):
+            info = self._start(seed, scene, game_args, draw, "potato")  # no card: OpenGL is far lighter there
+            screen = self._ask_quietly({"cmd": "screen"})
+        wanted = project_renderer(self.project)
+        if potato or screen["software"]:
+            why = "asked for" if potato else "the processor draws here, not a graphics card"
+            info["potato"] = (f"Potato mode, {why}: drawn the light way, with {RENDERERS.get(screen.get('renderer'), 'OpenGL')} "
+                              f"on {screen['adapter']}, fewer samples. Don't judge light, shadows or effects by it.")
+            self._ask_quietly({"cmd": "potato"})
+        elif screen.get("renderer", wanted) != wanted:
+            info["unlike_player"] = (f"Not what the player sees: drawn with {RENDERERS.get(screen['renderer'], screen['renderer'])}, "
+                                     f"the game uses {RENDERERS.get(wanted, wanted)}. Light, shadows and effects may differ.")
+        info["screen"] = screen
+        self.info_file.write_text(json.dumps(info))
+        return info
+
+    def _ask_quietly(self, request):
+        info = json.loads(self.info_file.read_text())
+        return json.loads(self._send(info, request, timeout=60))
+
+    def _start(self, seed, scene, game_args, draw, renderer):
         self.stop()
         self.folder.mkdir(parents=True, exist_ok=True, mode=0o700)
         os.chmod(self.folder, 0o700)
@@ -165,6 +194,8 @@ class Session:
         if not line:
             raise ModotError("The game closed mid-command.", errors=read_errors(self.log, offset))
         answer = json.loads(line)
+        if info.get("potato"):
+            answer["potato"] = info["potato"]
         if "error" in answer:
             if answer["error"] == "cannot draw":
                 answer["error"] = NO_DRAWING
@@ -203,6 +234,14 @@ class Session:
         except OSError:
             return False
         return True
+
+
+def project_renderer(project):
+    """The renderer the game is made for, as players get it on a computer."""
+    text = (project / "project.godot").read_text(encoding="utf-8", errors="replace")
+    section = re.search(r"^\[rendering\]$(.*?)(?=^\[|\Z)", text, re.M | re.S)
+    found = section and re.search(r'^renderer/rendering_method="(\w+)"', section[1], re.M)
+    return found[1] if found else "forward_plus"
 
 
 def check(project):

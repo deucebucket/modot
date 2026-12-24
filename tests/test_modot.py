@@ -17,7 +17,8 @@ from modot import package, trial
 from modot.cli import differences, film, parse_moves, shorten
 from modot.platform import ModotError, drawing_mode, find_godot, start_display
 from modot.ready import import_new, refuse_broken
-from modot.session import Session, check, dotnet_missing, read_errors
+from modot.platform import find_xvfb
+from modot.session import Session, check, dotnet_missing, project_renderer, read_errors
 from modot.tests_of_game import run_tests
 
 # How to draw in tests: hidden, window, or off to skip them where there is no screen.
@@ -43,6 +44,15 @@ class Moves(unittest.TestCase):
         events, _ = parse_moves("drag 0 0 to 10 20 2, scroll down 2")
         self.assertEqual([e for e in events if "point" in e], [{"tick": 0, "point": [0, 0]}])
         self.assertEqual(sum(e.get("button") == "wheel_down" and e["down"] for e in events), 2)
+
+    def test_the_renderer_a_game_is_made_for(self):
+        with tempfile.TemporaryDirectory() as folder:
+            project = Path(folder)
+            (project / "project.godot").write_text('[application]\nconfig/name="x"\n')
+            self.assertEqual(project_renderer(project), "forward_plus")
+            (project / "project.godot").write_text('[rendering]\nrenderer/rendering_method="gl_compatibility"\n'
+                                                   'renderer/rendering_method.mobile="gl_compatibility"\n')
+            self.assertEqual(project_renderer(project), "gl_compatibility")
 
     def test_nonsense_is_refused(self):
         for text in ("hold right", "fly to the moon", "hold right soon", "hold pedal:left 1s", "turn left",
@@ -474,10 +484,84 @@ class Pictures(unittest.TestCase):
         width, height, pixel = read_png(self.look()["image"])
         self.assertIn((255, 0, 0), {pixel(x, y) for x in range(0, width, 8) for y in range(0, height, 8)})
 
+    def test_pictures_say_when_they_are_not_what_players_see(self):
+        self.session.start(draw=DRAW, renderer="compatibility")  # the test game is made for Forward+
+        info = self.session.info()
+        said = info.get("unlike_player") or info.get("potato")
+        self.assertIn("OpenGL", said)
+        if info.get("potato"):
+            self.assertIn("Potato mode", self.look()["potato"])
+
+    def test_potato_mode_is_light_and_says_so(self):
+        self.session.start(draw=DRAW, potato=True)
+        self.assertEqual(self.session.ask({"cmd": "screen"})["renderer"], "gl_compatibility")
+        for answer in (self.look(), self.session.ask({"cmd": "feel"})):
+            self.assertIn("Potato mode, asked for", answer["potato"])
+
+    def test_a_reference_beside_the_shot(self):
+        reference = self.game.parent / "gray.png"
+        row = b"\0" + bytes([128, 128, 128]) * 8
+        chunk = lambda kind, body: struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+        reference.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 8, 8, 8, 2, 0, 0, 0))
+                              + chunk(b"IDAT", zlib.compress(row * 8)) + chunk(b"IEND", b""))
+        self.session.start(draw=DRAW)
+        result = self.look(beside=str(reference))
+        width, height, _ = read_png(result["beside"]["image"])
+        self.assertEqual((width, height), (result["size"][0] + 8 + result["size"][1], result["size"][1]))  # a square beside it
+        self.assertEqual(result["beside"]["reference"], {"darkest": 0.5, "brightest": 0.5, "middle": 0.5, "saturation": 0.0})
+        shot = result["beside"]["shot"]
+        self.assertTrue(all(0 <= value <= 1 for value in shot.values()), shot)
+        with self.assertRaisesRegex(ModotError, "can't read"):
+            self.look(beside=str(self.game / "main.gd"))
+
+    @unittest.skipUnless(os.environ.get("MODOT_TEST_GPU"), "set MODOT_TEST_GPU on a computer with a graphics card")
+    def test_auto_draws_on_the_graphics_card_hidden(self):
+        self.session.start(draw="hidden")
+        info = self.session.info()
+        self.assertEqual((info["screen"]["software"], info["screen"]["renderer"]), (False, "forward_plus"))
+        self.assertNotIn("potato", info)
+        self.assertNotIn("unlike_player", info)
+
     def test_without_drawing_it_says_what_to_do(self):
         self.session.start()
         with self.assertRaisesRegex(ModotError, "--draw window"):
             self.look()
+
+
+class Renderers(unittest.TestCase):
+    """The same 3D scene drawn hidden and in a window on the same graphics card must look the same."""
+
+    def setUp(self):
+        if os.environ.get("MODOT_ENGINE"):
+            self.skipTest("the trimmed Godot has no 3D")
+        if not os.environ.get("MODOT_TEST_GPU") or not find_xvfb():
+            self.skipTest("needs a graphics card (MODOT_TEST_GPU) and Xvfb, so no comparison was made")
+        if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+            self.skipTest("needs a screen for the window, so no comparison was made")
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.game = Path(temp.name) / "game3d"
+        shutil.copytree(GAME.with_name("game3d"), self.game)
+        import_new(self.game)
+
+    def picture(self, draw):
+        session = Session(self.game, self.game.parent / draw)
+        self.addCleanup(session.stop)
+        session.start(draw=draw)
+        self.assertFalse(session.info()["screen"]["software"], session.info()["screen"])
+        result = session.ask({"cmd": "look", "path": str(self.game.parent / f"{draw}.png"), "beside": ""})
+        session.stop()
+        return result
+
+    def test_hidden_and_window_agree(self):
+        hidden, window = self.picture("hidden"), self.picture("window")
+        compared = {"hidden": hidden["image"], "window": window["image"]}
+        _, _, one = read_png(hidden["image"])
+        width, height, other = read_png(window["image"])
+        self.assertEqual(hidden["size"], window["size"], compared)
+        far = sum(max(abs(a - b) for a, b in zip(one(x, y), other(x, y))) > 24
+                  for x in range(0, width, 16) for y in range(0, height, 16))
+        self.assertLess(far / ((width // 16 + 1) * (height // 16 + 1)), 0.02, compared)
 
 
 if __name__ == "__main__":

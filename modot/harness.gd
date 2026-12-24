@@ -102,6 +102,7 @@ func _listen() -> void:
 		"feel": _reply(_feel(request.get("node", "")))
 		"look": _look(request)
 		"screen": _reply(_eye.screen() if _eye != null else {"error": "cannot draw"})
+		"potato": _reply(_eye.go_light() if _eye != null else {"error": "cannot draw"})
 		"do": _reply(_do(request["name"], request.get("args", [])))
 		"ping": _reply({"ok": true})
 		"quit":
@@ -414,6 +415,15 @@ func _look(request: Dictionary) -> void:
 			result["note"] = "%d things have this name. This is the first." % same
 	image.save_png(request["path"])
 	result["image"] = request["path"]
+	if request.get("beside", "") != "":
+		var reference := Image.load_from_file(request["beside"])
+		if reference == null or reference.is_empty():
+			_busy = false
+			_reply({"error": "can't read the picture %s. Use a PNG, JPG or WebP file." % request["beside"]})
+			return
+		var both: String = request["path"].get_basename() + "-beside.png"
+		_eye.side_by_side(image, reference).save_png(both)
+		result["beside"] = {"image": both, "shot": _eye.light(image), "reference": _eye.light(reference)}
 	_last_command_ms = Time.get_ticks_msec()
 	_busy = false
 	_reply(result)

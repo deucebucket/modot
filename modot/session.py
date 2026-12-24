@@ -40,19 +40,24 @@ def _log_lines(log, offset=0):
         return []
 
 
+def _without_dotnet(lines):
+    return any(".NET: Failed to load hostfxr" in line for line in lines)
+
+
 def dotnet_missing(log):
     """True when the log shows the .NET build of Godot failing to load .NET."""
-    return any(DOTNET_LOADER in line for line in _log_lines(log))
+    return _without_dotnet(_log_lines(log))
 
 
 def read_errors(log, offset=0):
     """Engine errors from the log, each with its script location, repeats folded together."""
     lines = _log_lines(log, offset)
+    without_dotnet = _without_dotnet(lines)
     found = {}
     for i, line in enumerate(lines):
         if not re.match(r"\s*(SCRIPT ERROR|ERROR|USER ERROR|Parse Error)", line):
             continue
-        if any(DOTNET_LOADER in later for later in lines[i + 1:i + 3]):
+        if without_dotnet and any(DOTNET_LOADER in later for later in lines[i + 1:i + 3]):
             continue
         where = ""
         for later in lines[i + 1:i + 6]:

@@ -48,7 +48,6 @@ class Moves(unittest.TestCase):
             "name": "runner", "type": "mark", "count": 4, "rects": [[0, 0, 5, 5], [10, 0, 5, 5], [20, 0, 5, 5], [30, 0, 5, 5]]}])
         self.assertEqual(shorten({"seen": [boss, *crowd], "crop": [490, 0, 50, 50]})["seen"], [boss])
 
-
     def test_dotnet_loader_noise_is_not_a_game_error(self):
         """The .NET build of Godot without .NET installed complains at every start, about itself."""
         with tempfile.TemporaryDirectory() as folder:
@@ -65,8 +64,10 @@ class Moves(unittest.TestCase):
                 "          at: _ready (res://main.gd:3)\n")
             self.assertEqual(read_errors(log), ["SCRIPT ERROR: Invalid call.  [res://main.gd:3]"])
             self.assertTrue(dotnet_missing(log))
-            log.write_text("ERROR: Something else.\n   at: thing (core/thing.cpp:1)\n")
+            log.write_text("ERROR: .NET: Failed to load project assembly.\n   at: load (modules/mono/mono_gd/gd_mono.cpp:9)\n")
             self.assertFalse(dotnet_missing(log))
+            self.assertEqual(len(read_errors(log)), 1)  # with .NET there, its errors count
+
 
 class Playing(unittest.TestCase):
     def setUp(self):

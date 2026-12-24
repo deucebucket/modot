@@ -1,6 +1,5 @@
 production=no
 debug_symbols=no
-optimize=size
 rendering_device=no
 vulkan=no
 opengl3=yes

@@ -27,7 +27,9 @@ What is planned is in the [milestones](https://github.com/deucebucket/modot/mile
 - `modot stop` ends a stuck game for certain: it asks, then has the system end it, then kills it, by its own
   process number only.
 - The game answers only connections from 127.0.0.1, compares the token in constant time, and answers a request
-  without a command with an error instead of leaving it waiting.
+  without a command with an error instead of leaving it waiting. A new connection can't cut off the one talking
+  to the game until it has sent the right token.
+- `stop` leaves a program alone that has taken over a closed game's process number.
 
 ## 0.4.0
 

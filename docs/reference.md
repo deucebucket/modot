@@ -402,7 +402,8 @@ sessions, so they can always run alongside.
 
 Closes the game, or the one named by `--session`. It also closes itself after 15 minutes without a command.
 A game that doesn't answer, even one stuck in an endless loop, is ended by the system, and killed if need be: only
-that game's own process, never others by name. `stopped` is false when no game was running.
+that game's own process, never others by name, and only once it is sure the number is still that game's.
+`stopped` is false when no game was running.
 
 ## Troubleshooting
 
@@ -427,7 +428,8 @@ With Godot 4.5 or newer, games run by modot don't see real controllers, so you c
 keyboards are unbound from the game's actions; code that reads keys directly can still see one typed
 into a `--draw window` game.
 The game listens only on 127.0.0.1, answers only connections from 127.0.0.1, and needs a random token that is new
-each session, compared so that the time taken tells nothing. The token reaches the game in a file only you can read,
+each session, compared so that the time taken tells nothing, in every message. A new connection is kept aside until it
+sends the token, so one that says nothing or the wrong thing can't cut off modot. The token reaches the game in a file only you can read,
 which the game deletes at once, never on its command line, which anyone can list. eval, debug and `play --until`
 run any code with your rights, files included, so they are off unless switched on with `start --allow-eval` or
 `MODOT_ALLOW_EVAL=1`. None of this goes into a game made by `modot build`: the harness is never part of the project, and the finished game's program has no debugger.

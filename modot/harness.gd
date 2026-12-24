@@ -9,8 +9,12 @@ const IDLE_LIMIT_MS := 15 * 60 * 1000
 const MY_DEVICE := 77  # the device number of modot's own keyboard and mouse
 
 var _server := TCPServer.new()
-var _peer: StreamPeerTCP
+var _peer: StreamPeerTCP  # the client that last sent the right token
 var _inbox := ""
+var _strangers: Array[Dictionary] = []  # new connections, kept aside until they send the right token
+const STRANGERS_MAX := 8
+const STRANGER_WAIT_MS := 10000
+const STRANGER_BYTES_MAX := 1 << 24
 var _args := {}
 var _announced := false
 var _last_command_ms := 0
@@ -106,33 +110,51 @@ func _physics_process(_delta: float) -> bool:
 
 
 func _listen() -> void:
-	if _server.is_connection_available():
+	while _server.is_connection_available():
 		var peer := _server.take_connection()
 		# It only listens on 127.0.0.1, so nothing from another computer should get here. If anything does, it is
-		# refused before it can send a word, and whoever is connected stays connected.
+		# refused before it can send a word.
 		if peer.get_connected_host() != "127.0.0.1":
 			peer.disconnect_from_host()
+			continue
+		_strangers.append({"peer": peer, "inbox": "", "since": Time.get_ticks_msec()})
+		if _strangers.size() > STRANGERS_MAX:
+			_strangers.pop_front()["peer"].disconnect_from_host()
+	# A new connection takes over only once it has sent the right token, so one that says nothing, or the wrong
+	# thing, can't cut off the client that is talking to the game.
+	var request: Variant = null
+	for stranger: Dictionary in _strangers.duplicate():
+		if request != null:
+			break  # one request at a time: the others wait their turn
+		var line: Variant = _read_line(stranger)
+		var given_up: bool = Time.get_ticks_msec() - stranger["since"] > STRANGER_WAIT_MS \
+			or stranger["inbox"].length() > STRANGER_BYTES_MAX
+		if line == null and not given_up and stranger["peer"].get_status() == StreamPeerTCP.STATUS_CONNECTED:
+			continue
+		_strangers.erase(stranger)
+		var asked: Variant = JSON.parse_string(line) if line is String else null
+		if asked is Dictionary and _is_token(asked.get("token")):
+			_peer = stranger["peer"]
+			_inbox = stranger["inbox"]
+			request = asked
+		else:
+			stranger["peer"].disconnect_from_host()
+	if request == null:
+		if _peer == null:
 			return
-		_peer = peer
-		_inbox = ""
-	if _peer == null:
-		return
-	_peer.poll()
-	if _peer.get_status() != StreamPeerTCP.STATUS_CONNECTED:
-		_peer = null
-		return
-	var waiting := _peer.get_available_bytes()
-	if waiting > 0:
-		_inbox += _peer.get_utf8_string(waiting)
-	if not _inbox.contains("\n"):
-		return
-	var line := _inbox.get_slice("\n", 0)
-	_inbox = ""
-	var request: Variant = JSON.parse_string(line)
-	if not request is Dictionary or not _is_token(request.get("token")):
-		_peer.disconnect_from_host()
-		_peer = null
-		return
+		var client := {"peer": _peer, "inbox": _inbox}
+		var line: Variant = _read_line(client)
+		_inbox = client["inbox"]
+		if _peer.get_status() != StreamPeerTCP.STATUS_CONNECTED:
+			_peer = null
+			return
+		if line == null:
+			return
+		request = JSON.parse_string(line)
+		if not request is Dictionary or not _is_token(request.get("token")):
+			_peer.disconnect_from_host()
+			_peer = null
+			return
 	if not request.get("cmd") is String:
 		_reply({"error": "a request needs a \"cmd\""})
 		return
@@ -155,6 +177,19 @@ func _listen() -> void:
 			_reply({"ok": true})
 			quit()
 		_: _reply({"error": "unknown command"})
+
+
+## The next whole line a connection sent, or null. What came after it is kept for later.
+func _read_line(connection: Dictionary) -> Variant:
+	var peer: StreamPeerTCP = connection["peer"]
+	peer.poll()
+	if peer.get_status() == StreamPeerTCP.STATUS_CONNECTED and peer.get_available_bytes() > 0:
+		connection["inbox"] += peer.get_utf8_string(peer.get_available_bytes())
+	if not connection["inbox"].contains("\n"):
+		return null
+	var line: String = connection["inbox"].get_slice("\n", 0)
+	connection["inbox"] = connection["inbox"].substr(line.length() + 1)
+	return line
 
 
 ## Every byte is looked at, whatever differs, so how long the answer takes tells nothing of how much was right.

@@ -188,10 +188,51 @@ class Playing(unittest.TestCase):
 
     def test_the_token_is_compared_in_constant_time(self):
         """Timing can't be measured reliably in a test, so this reads the harness: the token is never compared with
-        == or !=, which stop at the first byte that differs."""
+        == or !=, which stop at the first byte that differs, and the comparing loop always runs to the end."""
         harness = (Path(package.__file__).with_name("harness.gd")).read_text()
         self.assertIsNone(re.search(r"[!=]=\s*_token\b|\b_token\s*[!=]=", harness))
-        self.assertIn("differs |= wanted[i] ^", harness)
+        body = re.search(r"^func _is_token\(.*?\n((?:\t.*\n|\n)+)", harness, re.M)[1].rstrip("\n").split("\n")
+        loop = next(i for i, line in enumerate(body) if line.startswith("\tfor "))
+        self.assertEqual(body[loop], "\tfor i in wanted.size():")  # every byte of the right token, whatever was given
+        self.assertEqual(body[loop + 1:], ["\t\tdiffers |= wanted[i] ^ (got[i] if i < got.size() else 0)", "\treturn differs == 0"])
+        before = [line.strip() for line in body[:loop]]
+        self.assertEqual([line for line in before if re.search(r"\b(return|break|continue)\b", line)], ["return false"])
+        self.assertEqual(before[before.index("return false") - 1], "if not given is String or _token.length() < 32:")
+        self.assertIn("var differs := wanted.size() ^ got.size()", before)
+
+    def test_stop_leaves_other_programs_alone(self):
+        """The game's process number can belong to another program by the time stop comes, if the game ended
+        some other way. stop must then leave that program be."""
+        other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
+        self.addCleanup(other.wait)
+        self.addCleanup(other.kill)
+        self.session.folder.mkdir(parents=True, exist_ok=True)
+        self.session.info_file.write_text(json.dumps({"pid": other.pid, "port": 9, "token": "0" * 32, "began": 1}))
+        self.assertIs(self.session.stop(), False)
+        self.assertIsNone(other.poll())  # still running
+        self.assertFalse(self.session.info_file.exists())
+        other.kill()  # by its own number, which this test holds
+        self.assertEqual(other.wait(timeout=10), other.returncode)
+
+    def test_strangers_cant_cut_off_the_client(self):
+        """Any user of the computer can connect. Until a connection sends the right token, it is kept aside."""
+        self.session.start()
+        info = self.session.info()
+        request = (json.dumps({"cmd": "play", "events": [], "ticks": 30, "token": info["token"]}) + "\n").encode()
+        with socket.create_connection(("127.0.0.1", info["port"]), timeout=10) as client, \
+                socket.create_connection(("127.0.0.1", info["port"]), timeout=10) as silent, \
+                socket.create_connection(("127.0.0.1", info["port"]), timeout=10) as wrong:
+            client.sendall(request[:20])  # the client has begun to ask
+            time.sleep(0.3)
+            wrong.sendall(b'{"cmd": "feel", "token": "' + b"0" * len(info["token"]) + b'"}\n')
+            time.sleep(0.3)
+            client.sendall(request[20:])
+            self.assertEqual(json.loads(client.makefile(encoding="utf-8").readline())["ticks"], 30)
+            self.assertEqual(wrong.makefile(encoding="utf-8").readline(), "")
+            silent.settimeout(0.5)
+            with self.assertRaises(TimeoutError):
+                silent.recv(1)  # kept aside, not answered, not taken as the client
+        self.assertEqual(self.session.ask({"cmd": "feel"})["steps"], 30)
 
     def send(self, data, source="127.0.0.1", to="127.0.0.1"):
         """Sends bytes to the game as anyone could, and returns its answer, or "" when it closed the connection."""
@@ -216,6 +257,13 @@ class Playing(unittest.TestCase):
         for message in ({"token": token}, {"token": token, "cmd": 5}, {"token": token, "cmd": None}):
             with self.subTest(message=message):
                 self.assertIn("needs a", json.loads(self.send((json.dumps(message) + "\n").encode()))["error"])
+        # Every message needs the token, not only a connection's first.
+        with socket.create_connection(("127.0.0.1", self.session.info()["port"]), timeout=10) as link:
+            answers = link.makefile(encoding="utf-8")
+            link.sendall((json.dumps({"cmd": "feel", "token": token}) + "\n").encode())
+            self.assertIn('"x"', answers.readline())
+            link.sendall((json.dumps(leave) + "\n").encode())
+            self.assertEqual(answers.readline(), "")
         self.assertEqual(self.session.ask({"cmd": "feel"})["x"], 0)  # nothing was done, and it still answers
 
     def test_only_127_0_0_1_is_answered(self):

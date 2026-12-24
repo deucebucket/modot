@@ -214,9 +214,7 @@ def start_display(log):
 def gone(pid, seconds=5):
     """Waits up to `seconds` for a process to end. True once it has, or if there was none."""
     if WINDOWS:
-        import ctypes
-        kernel32 = ctypes.WinDLL("kernel32")
-        handle = kernel32.OpenProcess(0x00100000 | 0x1000, False, pid)  # SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION
+        kernel32, handle = _open_process(pid, 0x00100000)  # SYNCHRONIZE
         if not handle:
             return True
         try:
@@ -238,6 +236,36 @@ def gone(pid, seconds=5):
         if time.monotonic() > deadline:
             return False
         time.sleep(0.05)
+
+
+def _open_process(pid, access):
+    import ctypes
+    from ctypes import wintypes
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    kernel32.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+    kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    return kernel32, kernel32.OpenProcess(access | 0x1000, False, pid)  # and PROCESS_QUERY_LIMITED_INFORMATION
+
+
+def began(pid):
+    """When a process began, to tell it from a later one given the same number: on Windows, where its command line
+    can't be read. None elsewhere, or when there is no such process."""
+    if not WINDOWS:
+        return None
+    import ctypes
+    from ctypes import wintypes
+    kernel32, handle = _open_process(pid, 0)
+    if not handle:
+        return None
+    try:
+        times = [wintypes.FILETIME() for _ in range(4)]
+        if not kernel32.GetProcessTimes(wintypes.HANDLE(handle), *map(ctypes.byref, times)):
+            return None
+        return times[0].dwHighDateTime << 32 | times[0].dwLowDateTime
+    finally:
+        kernel32.CloseHandle(handle)
 
 
 def command_line(pid):

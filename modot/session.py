@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 
 from .platform import (NO_DRAWING, RENDERERS, ModotError, detached, drawing_options, find_godot, game_environment,
-                       potato_asked, private_folder, session_folder, start_display, gone, command_line)
+                       potato_asked, private_folder, session_folder, start_display, gone, command_line, began)
 
 HARNESS = Path(__file__).with_name("harness.gd")
 
@@ -192,7 +192,8 @@ class Session:
                 time.sleep(0.02)
         finally:
             token_file.unlink(missing_ok=True)  # the game has read it by now, or never will
-        info = {"pid": process.pid, "port": int(ready.read_text()), "token": token, "seed": seed, "draw": draw, "eval": code}
+        info = {"pid": process.pid, "port": int(ready.read_text()), "token": token, "seed": seed, "draw": draw, "eval": code,
+                "began": began(process.pid)}
         private_write(self.info_file, json.dumps(info))
         self._process = process
         return info
@@ -251,10 +252,7 @@ class Session:
         pid = info["pid"]
         mine = self._process is not None and self._process.pid == pid
         if not mine:
-            line = command_line(pid)
-            # The number may belong to another program by now. Where the command line can be read, it must be this
-            # session's game; Windows can't read it, and gives a closed game's number to another only much later.
-            mine = not gone(pid, 0) and (line is None or f"--modot-ready={(self.folder / 'ready').as_posix()}" in line)
+            mine = not gone(pid, 0) and self._is_game(info)
         if mine:
             try:
                 self._send(info, {"cmd": "quit"}, timeout=2)
@@ -271,6 +269,14 @@ class Session:
                 raise ModotError(f"Could not end the game, process {pid}.")
         self.info_file.unlink(missing_ok=True)
         return mine
+
+    def _is_game(self, info):
+        """The process number may belong to another program by now. It is this session's game if its command line
+        names this session's folder, or, on Windows, where that can't be read, if it began when the game did."""
+        line = command_line(info["pid"])
+        if line is None:
+            return info.get("began") is not None and info["began"] == began(info["pid"])
+        return f"--modot-ready={(self.folder / 'ready').as_posix()}" in line
 
     def _ended(self, pid, seconds):
         if self._process is not None and self._process.pid == pid:

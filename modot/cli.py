@@ -254,7 +254,7 @@ def run(args):
         args.command in ("start", "check", "test", "try", "curve", "build", "edit", "project", "move", "uses", "unused", "import")
         or args.command != "stop" and session.info() is None)
     imported = import_new(project) if starts else []
-    fresh = starts and args.command in ("play", "film", "look", "feel", "do")
+    fresh = starts and args.command in ("play", "film", "profile", "look", "feel", "do")
     result = perform(args, project, session)
     if fresh:
         result["note"] = " ".join(filter(None, [
@@ -336,6 +336,8 @@ def perform(args, project, session):
     request = {"cmd": "play", "events": events, "ticks": ticks}
     if args.bot:
         request["bot"] = args.bot
+    if args.command == "profile":
+        request["profile"] = True
     before = session.ask({"cmd": "feel"})
     if args.command == "film":
         result = film(session, request, args.fps, args.out)
@@ -371,7 +373,8 @@ def build_parser():
 
     play = commands.add_parser("play", help="advance the game with inputs, then report what changed")
     movie = commands.add_parser("film", help="like play, but also makes a video and a sheet of stills")
-    for command in (play, movie):
+    measure = commands.add_parser("profile", help="like play, but measures frames, draw calls, memory and nodes")
+    for command in (play, movie, measure):
         command.add_argument("moves", nargs="?", help="e.g. 'hold right 2s, tap jump, wait 1s'")
         command.add_argument("--bot", nargs="?", const=DEFAULT_BOT, help=f"let a bot play (default {DEFAULT_BOT})")
         command.add_argument("--for", dest="time", help="how long to play, e.g. 30s or 2m")

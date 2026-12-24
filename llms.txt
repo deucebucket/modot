@@ -7,6 +7,7 @@
 - Basic loop, inside a Godot project: `modot check`, `modot start --seed 1`, `modot play "hold right 2s"`, `modot feel`. `play` also takes keys, mouse moves, clicks and typed text: `hold key:w 1s, turn 200 0, click Start, type "hi"`. Pixels in clicks are the pixels of `look`'s picture.
 - `modot doc CharacterBody2D.move_and_slide` or `modot doc rounded corners` looks up Godot 4.8's own class reference, offline. Don't guess names.
 - `modot import` imports new art now and lists the files that failed, as `failed`, and formats Godot cannot import, as `unknown`.
+- `modot profile "<moves>"` plays like `play` and measures frame times, draw calls, memory and node counts.
 - `modot test` runs the game's own tests. `modot --session NAME ...` keeps several games open at once.
 - Restart with `modot start` after editing; it imports new art and won't start with broken scripts. Read `errors` in the output even when the exit code is 0.
 - `modot new mygame` makes a running project. `modot edit x.tscn "add Sprite2D Body" "set Body.position = Vector2(1, 2)"` changes scenes and resources, checked by Godot. Don't write .tscn files by hand.

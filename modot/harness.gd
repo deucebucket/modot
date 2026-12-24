@@ -29,6 +29,7 @@ var _last_usec := 0
 
 var _eye: RefCounted  # only when the game was started able to draw
 var _film := {}
+var _profile := {}  # while profiling: samples per tick, and counts from the start
 var _busy := false
 var _token := ""  # every request must carry it. Read from a file, never from the command line, which anyone can list
 
@@ -165,6 +166,7 @@ func _play(request: Dictionary) -> void:
 		_eye.film_start(_film["dir"])
 	_tick_usec.clear()
 	_last_usec = 0
+	_profile = _profile_start() if request.get("profile", false) else {}
 	_running = true
 	paused = false
 	_advance()
@@ -177,6 +179,8 @@ func _advance() -> void:
 	_last_usec = now
 	if _film and _ticks_done % int(_film["every"]) == 0:
 		_eye.film_frame()
+	if _profile and _ticks_done > 0:
+		_profile_sample()
 	if _ticks_done >= _ticks_wanted or _is_over():
 		_finish()
 		return
@@ -221,6 +225,9 @@ func _finish() -> void:
 	}
 	if _meant:
 		result["used"] = _meant
+	if _profile:
+		result["profile"] = _profile_end()
+		_profile = {}
 	if _film:
 		result.erase("tick_ms")  # taking pictures would distort it
 		result["sheet_frames"] = _eye.film_sheet(_film["sheet"])
@@ -413,6 +420,103 @@ func _own_actions() -> Array:
 	var all := InputMap.get_actions()
 	var own := all.filter(func(a: StringName) -> bool: return not a.begins_with("ui_"))
 	return own if own else all
+
+
+# --- profile ---
+
+const SAMPLED := {
+	"physics_ms": Performance.TIME_PHYSICS_PROCESS, "process_ms": Performance.TIME_PROCESS,
+	"draw_calls": Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME, "objects_drawn": Performance.RENDER_TOTAL_OBJECTS_IN_FRAME,
+	"primitives": Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME,
+}
+const COUNTED := {
+	"nodes": Performance.OBJECT_NODE_COUNT, "orphan_nodes": Performance.OBJECT_ORPHAN_NODE_COUNT,
+	"objects": Performance.OBJECT_COUNT, "resources": Performance.OBJECT_RESOURCE_COUNT,
+	"memory_mb": Performance.MEMORY_STATIC, "video_memory_mb": Performance.RENDER_VIDEO_MEM_USED,
+}
+
+
+## Draws every tick while profiling, so frame times are real. Play is otherwise drawn only on demand.
+func _profile_start() -> Dictionary:
+	var profile := {"samples": {}, "start": _counts()}
+	for key: String in SAMPLED:
+		profile["samples"][key] = PackedFloat64Array()
+	if _eye != null:
+		profile["samples"]["frame_cpu_ms"] = PackedFloat64Array()
+		profile["samples"]["frame_gpu_ms"] = PackedFloat64Array()
+		RenderingServer.viewport_set_measure_render_time(root.get_viewport_rid(), true)
+		RenderingServer.render_loop_enabled = true
+	return profile
+
+
+func _profile_sample() -> void:
+	var samples: Dictionary = _profile["samples"]
+	for key: String in SAMPLED:
+		var value := Performance.get_monitor(SAMPLED[key])
+		samples[key].append(value * 1000.0 if key.ends_with("_ms") else value)
+	if samples.has("frame_cpu_ms"):
+		samples["frame_cpu_ms"].append(RenderingServer.viewport_get_measured_render_time_cpu(root.get_viewport_rid())
+			+ RenderingServer.get_frame_setup_time_cpu())
+		samples["frame_gpu_ms"].append(RenderingServer.viewport_get_measured_render_time_gpu(root.get_viewport_rid()))
+
+
+func _profile_end() -> Dictionary:
+	if _eye != null:
+		RenderingServer.render_loop_enabled = false
+		RenderingServer.viewport_set_measure_render_time(root.get_viewport_rid(), false)
+	var result := {}
+	for key: String in _profile["samples"]:
+		var values: PackedFloat64Array = _profile["samples"][key]
+		if values.is_empty():
+			continue
+		var sorted := values.duplicate()
+		sorted.sort()
+		var total := 0.0
+		for value in sorted:
+			total += value
+		result[key] = {"avg": snappedf(total / sorted.size(), 0.01), "p95": snappedf(sorted[int((sorted.size() - 1) * 0.95)], 0.01),
+			"max": snappedf(sorted[-1], 0.01)}
+	var end := _counts()
+	for key: String in end:
+		result[key] = {"start": _profile["start"][key], "end": end[key]}
+	result["most_nodes"] = _most_nodes()
+	var slowest := []
+	for i in _tick_usec.size():
+		slowest.append([_tick_usec[i], i + 1])
+	slowest.sort()
+	slowest.reverse()
+	result["slowest_ticks"] = slowest.slice(0, 3).map(func(pair: Array) -> Dictionary:
+		return {"tick": pair[1], "ms": snappedf(pair[0] / 1000.0, 0.01)})
+	if _eye == null:
+		result["note"] = "Not drawn, so there are no frame times. Start with --draw hidden --renderer project, or --draw window."
+	elif _eye.screen()["software"]:
+		result["note"] = ("Drawn by the processor (%s), not a graphics card, so frames are much slower than players see. "
+			+ "Start with --draw hidden --renderer project, or --draw window.") % _eye.screen()["adapter"]
+	return result
+
+
+func _counts() -> Dictionary:
+	var counts := {}
+	for key: String in COUNTED:
+		var value := Performance.get_monitor(COUNTED[key])
+		counts[key] = snappedf(value / 1048576.0, 0.1) if key.ends_with("_mb") else int(value)
+	return counts
+
+
+## The kinds of node there are most of, which is where to look when frames are slow.
+func _most_nodes() -> Dictionary:
+	var kinds := {}
+	var stack: Array[Node] = [root]
+	while stack:
+		var node: Node = stack.pop_back()
+		kinds[node.get_class()] = kinds.get(node.get_class(), 0) + 1
+		stack.append_array(node.get_children())
+	var names := kinds.keys()
+	names.sort_custom(func(a: String, b: String) -> bool: return kinds[a] > kinds[b] or kinds[a] == kinds[b] and a < b)
+	var most := {}
+	for name: String in names.slice(0, 5):
+		most[name] = kinds[name]
+	return most
 
 
 # --- look ---

@@ -7,6 +7,8 @@ var pressed := 0
 var lean := 0.0
 var turned := Vector2.ZERO
 var wheel := 0
+var keys_let_go := 0
+var dropped := 0
 
 
 func _ready() -> void:
@@ -22,6 +24,20 @@ func _ready() -> void:
 	field.position = Vector2(400, 300)
 	field.size = Vector2(200, 30)
 	add_child(field)
+	# Drag the crate onto the shelf.
+	var crate := ColorRect.new()
+	crate.name = "Crate"
+	crate.position = Vector2(600, 100)
+	crate.size = Vector2(40, 40)
+	crate.set_drag_forwarding(func(_at: Vector2) -> Variant: return "crate", Callable(), Callable())
+	add_child(crate)
+	var shelf := ColorRect.new()
+	shelf.name = "Shelf"
+	shelf.position = Vector2(700, 100)
+	shelf.size = Vector2(60, 60)
+	shelf.set_drag_forwarding(Callable(), func(_at: Vector2, data: Variant) -> bool: return data == "crate",
+		func(_at: Vector2, _data: Variant) -> void: dropped += 1)
+	add_child(shelf)
 	var items: Array = JSON.parse_string(FileAccess.get_file_as_string("res://data/things.json"))
 	speed = items[0]["speed"]
 
@@ -38,6 +54,8 @@ func _input(event: InputEvent) -> void:
 		turned += event.relative
 	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 		wheel += 1
+	elif event is InputEventKey and not event.pressed:
+		keys_let_go += 1
 
 
 func modot_state() -> Dictionary:

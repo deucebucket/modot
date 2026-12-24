@@ -131,6 +131,12 @@ class Playing(unittest.TestCase):
         with self.assertRaisesRegex(ModotError, "no key"):
             self.session.ask({"cmd": "play", "ticks": 1, "events": parse_moves("tap key:nokey")[0]})
 
+    def test_the_game_hears_what_is_let_go_when_play_ends(self):
+        self.session.start()
+        events, _ = parse_moves("hold key:right 2s")
+        self.assertEqual(self.session.ask({"cmd": "play", "events": events, "ticks": 30})["state"]["x"], 60)
+        self.assertEqual(self.session.ask({"cmd": "feel", "node": "Main"})["keys_let_go"], 1)
+
     def test_mouse_and_typing(self):
         self.session.start()
         play = lambda moves: self.session.ask({"cmd": "play", "events": parse_moves(moves)[0], "ticks": parse_moves(moves)[1]})
@@ -862,6 +868,53 @@ class Building(unittest.TestCase):
         with self.assertRaises(ModotError) as caught:
             package.build(self.game, ["amiga"], self.temp / "out")
         self.assertIn("windows", caught.exception.extra["options"])
+
+
+class Places(unittest.TestCase):
+    """Clicks land where `look` says things are, however the game stretches its picture into the window."""
+    setUp = Playing.setUp
+    STRETCH = {
+        "plain": "",
+        # Drawn small and enlarged, as pixel art often is: the picture is the small one.
+        "enlarged": 'window/stretch/mode="viewport"\nwindow/size/window_width_override=2304\nwindow/size/window_height_override=1296\n',
+        # A window wider than the game: black bars left and right, which aren't in the picture.
+        "bars": 'window/stretch/mode="canvas_items"\nwindow/stretch/aspect="keep"\n'
+                'window/size/window_width_override=2304\nwindow/size/window_height_override=648\n',
+    }
+
+    def stretch(self, how):
+        project = self.game / "project.godot"
+        project.write_text(project.read_text() + "\n[display]\n\n" + self.STRETCH[how])
+
+    def play(self, moves):
+        events, ticks = parse_moves(moves)
+        return self.session.ask({"cmd": "play", "events": events, "ticks": ticks})
+
+    def clicks_and_drags(self, how, draw):
+        self.stretch(how)
+        self.session.start(draw=draw)
+        menu = [403, 403]  # the button's top left corner is at 400, 400 in the game
+        if draw != "off":
+            seen = {item["name"]: item["rect"] for item in self.session.ask(
+                {"cmd": "look", "path": str(self.game.parent / "look.png")})["seen"]}
+            self.assertEqual(seen["Menu"][:2], [400, 400], how)
+            self.assertEqual(seen["Crate"], [600, 100, 40, 40], how)
+        self.play(f"click {menu[0]} {menu[1]}, click Menu, drag 620 120 to 730 130")
+        feel = self.session.ask({"cmd": "feel", "node": "Main"})
+        self.assertEqual((feel["pressed"], feel["dropped"]), (2, 1), f"{how}, drawn {draw}")
+
+    def test_without_drawing(self):
+        for how in self.STRETCH:
+            with self.subTest(how):
+                self.setUp()
+                self.clicks_and_drags(how, "off")
+
+    @unittest.skipIf(DRAW == "off", "nothing to draw on")
+    def test_drawn(self):
+        for how in self.STRETCH:
+            with self.subTest(how):
+                self.setUp()
+                self.clicks_and_drags(how, DRAW)
 
 
 @unittest.skipIf(DRAW == "off", "nothing to draw on")

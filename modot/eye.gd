@@ -13,6 +13,10 @@ var _film_count := 0
 var light_way := false
 
 
+func _to_picture() -> Transform2D:
+	return tree.call("_to_picture")
+
+
 func shoot() -> Image:
 	RenderingServer.force_draw(false)
 	return tree.root.get_texture().get_image()
@@ -32,7 +36,7 @@ func survey(contract: Node) -> Array[Dictionary]:
 
 
 func _to_image(item: Node) -> Transform2D:
-	var stretch := tree.root.get_final_transform()
+	var stretch := _to_picture()
 	if item is CanvasItem:
 		# Marks are in world coordinates, so leave out the item's own transform.
 		return stretch * item.get_canvas_transform()
@@ -42,7 +46,7 @@ func _to_image(item: Node) -> Transform2D:
 func _survey_node(node: Node, found: Array[Dictionary]) -> void:
 	if node is CanvasItem and not node.visible or node is SubViewport:
 		return
-	var stretch := tree.root.get_final_transform()
+	var stretch := _to_picture()
 	if node is CanvasItem:
 		var local := _local_rect(node)
 		if local.size != Vector2.ZERO:
@@ -83,7 +87,7 @@ func _local_rect(item: CanvasItem) -> Rect2:
 func overlay(found: Array[Dictionary]) -> CanvasLayer:
 	var layer := CanvasLayer.new()
 	layer.layer = 127
-	layer.transform = tree.root.get_final_transform().affine_inverse()
+	layer.transform = _to_picture().affine_inverse()
 	var canvas := Node2D.new()
 	canvas.draw.connect(func() -> void:
 		var font := ThemeDB.fallback_font

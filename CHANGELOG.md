@@ -22,6 +22,14 @@ What is planned is in the [milestones](https://github.com/deucebucket/modot/mile
 - Games run by modot no longer see or rumble real controllers.
 - `look` lists crowds once, and a zoomed picture lists only what it shows.
 - Text in any language prints correctly on Windows.
+- **Keys, the mouse and typed text** in `play` and `film`: `hold key:w 2s`, `turn 200 -50 1s` for mouse look,
+  `click Menu` on a pixel or a node, drags, the wheel and `type "Hello"`.
+- **Pictures on the graphics card:** the game's own renderer draws, hidden or in a window, and OpenGL on the
+  processor is only the last way out. `start` says what draws; `look` and `film` say when a picture isn't what the
+  player sees. Potato mode (`--potato`, `MODOT_POTATO`) draws the light way on purpose, and every answer says so.
+- `look --beside picture.png` puts a reference next to the shot, with light numbers for both.
+- The .NET build of Godot no longer makes `check` fail for a GDScript game.
+- Every pull request is also tested on the trimmed Godot.
 
 ## 0.3.0
 

@@ -63,7 +63,7 @@ jobs:
           options=$(cat ../engine/common.txt ../engine/${{ matrix.what }}.txt | tr -d '\r')
           # Players of the finished game get no console window. Agents need one to read errors.
           [ "$RUNNER_OS" = Windows ] && [ ${{ matrix.what }} != template ] && options="$options windows_subsystem=console"
-          scons ${{ matrix.system.build }} lto=LTO_CHOICE progress=no $options
+          scons ${{ matrix.system.build }} progress=no $options
           ls -l bin
           mkdir ../out
           suffix=""; [ "$RUNNER_OS" = Windows ] && suffix=.exe

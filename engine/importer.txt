@@ -1,0 +1,8 @@
+target=editor
+module_bcdec_enabled=yes
+module_etcpak_enabled=yes
+module_cvtt_enabled=yes
+module_astcenc_enabled=yes
+module_dds_enabled=yes
+module_hdr_enabled=yes
+module_tinyexr_enabled=yes

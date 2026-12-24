@@ -1,0 +1,15 @@
+--- a/main/main.cpp	2026-12-24 04:44:05.359960999 -0600
++++ b/main/main.cpp	2026-12-24 04:44:05.396920667 -0600
+@@ -2147,6 +2147,12 @@
+ 		project_manager = !found_project && !cmdline_tool;
+ 	}
+ 
++	// modot: this build imports and packs for agents. It has no editor for people to open.
++	if ((editor || project_manager) && !cmdline_tool) {
++		OS::get_singleton()->print("This is modot's importer, not an editor. Use the `modot` command.\n");
++		goto error;
++	}
++
+ 	{
+ 		// Synced with https://github.com/baldurk/renderdoc/blob/2b01465c7/renderdoc/driver/vulkan/vk_layer.cpp#L118-L165
+ 		LocalVector<String> layers_to_disable = {

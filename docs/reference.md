@@ -22,12 +22,14 @@ Times are written `500ms`, `2s` or `3m`. The game advances 60 ticks per second o
 
 ## start
 
-`modot start [--seed N] [--scene res://x.tscn] [--arg ARG]`
+`modot start [--seed N] [--scene res://x.tscn] [--draw MODE] [--renderer WHICH] [--arg ARG]`
 
 Starts the game, or restarts it, frozen on its first tick. `--seed` reaches the game as `--seed=N`.
 Repeat `--arg` for other game arguments, joined with `=`: `--arg=--meta=2`.
 
-`play`, `feel` and `do` start the game themselves if it isn't running. **Use `start` again after
+`--draw` and `--renderer` are explained under [Pictures](#pictures).
+
+The other commands start the game themselves if it isn't running. **Use `start` again after
 editing scripts, scenes or data**, because a running game keeps the old version.
 
 ## play
@@ -54,6 +56,63 @@ per tick on this machine, without drawing) and `changed`, which maps each change
 
 Without a node: the game's own `modot_state()`, or the scene tree if it has none. With a node path
 or name: its position, script variables and children. Long lists are shown as a count.
+
+## look
+
+`modot look [node] [--marks] [--out FILE.png]`
+
+Saves a picture of this exact moment and returns its path as `image`. The game doesn't advance.
+
+| Key | Meaning |
+| --- | --- |
+| `size` | Width and height of the full picture |
+| `seen` | What is in it: `name`, `type`, `rect` as `[x, y, width, height]`, and `text` for labels. `cut_off` means partly outside |
+| `off_screen` | How many known things are outside the picture, and some of their names |
+| `drawn_by` | The renderer and graphics device |
+| `crop`, `zoom` | With a node: the part shown, and how much it was enlarged |
+
+Positions are pixels in the full picture, from the top left. `--marks` draws a named box around
+everything listed. Naming a node, by name or path, zooms in on it. `seen` covers sprites, UI,
+2D hitboxes, 3D objects (their center only) and the game's own [marks](fitting-a-game.md#marks). It
+reports where things are, not whether something covers them: check the picture for that.
+
+## film
+
+`modot film "<moves>" [--for TIME] [--bot [PATH]] [--fps 15] [--out FILE.mp4]`
+
+Exactly like `play`, but records. Returns `video`, if ffmpeg is installed, and `sheet`: one image
+with up to nine stills, read left to right and top to bottom. `sheet_seconds` gives the time of
+each. Keep films short, as every picture takes time to draw.
+
+## Pictures
+
+`look` and `film` need a game that was started able to draw. `--draw` on `start` decides:
+
+| Mode | What happens |
+| --- | --- |
+| `auto` | The default: `hidden` if possible, otherwise `off`. Never opens a window by surprise |
+| `hidden` | Draws on an invisible display. Linux with Xvfb only |
+| `window` | Opens a real window, on any system with a screen. Leave it open while modot works |
+| `off` | Doesn't draw. The fastest, and what `try`, `curve` and `check` always use |
+
+Set the `MODOT_DRAW` environment variable to change the default.
+
+`--renderer` is `auto`, `project` or `compatibility`. `auto` uses the game's own renderer in a
+window, and OpenGL (Godot's Compatibility renderer) when hidden, because that works without a
+graphics card. For true colors, lighting and 3D effects, use `--draw window`.
+
+Pictures are saved outside the project, so Godot doesn't import them: in `~/.cache/modot` on Linux,
+`~/Library/Caches/modot` on macOS and `%LOCALAPPDATA%\modot\pictures` on Windows. modot doesn't
+delete them.
+
+**Xvfb without admin rights**, on Debian or Ubuntu:
+
+```sh
+cd "$(mktemp -d)" && apt-get download xvfb
+dpkg-deb -x xvfb_*.deb ~/.local/share/modot/xvfb
+```
+
+Or point `MODOT_XVFB` at the program, wherever it is.
 
 ## do
 
@@ -105,15 +164,17 @@ Closes the game. It also closes itself after 15 minutes without a command.
 
 | Problem | Fix |
 | --- | --- |
-| `modot: command not found` | Add `~/.local/bin` to `PATH`, then open a new terminal |
-| `Godot not found` | Install it, or `export MODOT_GODOT=/path/to/godot` |
+| `modot: command not found` | Run `pipx ensurepath` or `uv tool update-shell`, then open a new terminal |
+| `Godot not found` | Install it, or set the `MODOT_GODOT` environment variable to the program |
+| `This needs a game that can draw` | See [Pictures](#pictures) |
+| Colors or effects look wrong in pictures | They were drawn with OpenGL. Use `modot start --draw window` |
 | Textures, sounds or fonts fail to load | Import them once: `godot --headless --path <project> --import` |
 | `The game did not start` | Read `errors`, then run `modot check` |
 | My edit has no effect | Run `modot start` again |
 | The same seed gives different results | Something uses `randf()` or the real clock. See [seeds](fitting-a-game.md#seeds) |
 | `try` says there was no difference | The changed value wasn't used in that time. Play longer with `--for` |
 | `still_playing` drops and averages jump | Weak runs ended, so only strong ones are being averaged |
-| Everything is stuck | `modot stop`. The game's log is `$XDG_RUNTIME_DIR/modot-<uid>/<project>/game.log` |
+| Everything is stuck | `modot stop`. The game's log is `game.log`, under `modot-<user>` in `$XDG_RUNTIME_DIR` or the system's temporary folder |
 
 Physical keyboards and gamepads are unbound from the game while modot plays, so they can't
 interfere. Code that reads a device directly, not through input actions, can still see it.

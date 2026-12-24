@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "modot"
-description = "Agent-first control of Godot games: play, feel and try from the command line"
+description = "Agent-first control of Godot games: play, look, film and test from the command line"
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.11"

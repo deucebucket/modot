@@ -1,18 +1,18 @@
 # modot
 
-> A command-line tool that lets AI agents play, inspect, test and balance Godot 4 games. The game runs headless, frozen between commands, and every command prints one JSON object. Linux, Python 3.11+, MIT licensed.
+> A command-line tool that lets AI agents play, see, inspect, test and balance Godot 4 games. The game stays frozen between commands, and every command prints one JSON object. Linux, macOS and Windows, Python 3.11+, MIT licensed.
 
 - modot is a shell command, not an MCP server or a Godot plugin.
 - Install: `pipx install git+https://github.com/deucebucket/modot`, plus a Godot 4 binary on PATH or in `MODOT_GODOT`.
 - Basic loop, inside a Godot project: `modot check`, `modot start --seed 1`, `modot play "hold right 2s"`, `modot feel`.
 - Restart with `modot start` after editing. Read `errors` in the output even when the exit code is 0.
-- It cannot take screenshots.
+- To see the game: `modot look --marks` for a screenshot with positions, `modot film "hold right 2s"` for video and stills. On Linux this uses Xvfb; elsewhere, start with `modot start --draw window`.
 
 ## Docs
 
 - [Agent guide](https://raw.githubusercontent.com/deucebucket/modot/main/skills/modot/SKILL.md): start here to use modot; also installable as a Claude Code skill
 - [README](https://raw.githubusercontent.com/deucebucket/modot/main/README.md): install, first run, agent setup, limits
-- [Command reference](https://raw.githubusercontent.com/deucebucket/modot/main/docs/reference.md): every option, output format, exit codes, troubleshooting
+- [Command reference](https://raw.githubusercontent.com/deucebucket/modot/main/docs/reference.md): every option, output format, pictures, exit codes, troubleshooting
 - [Fitting a game](https://raw.githubusercontent.com/deucebucket/modot/main/docs/fitting-a-game.md): add state, custom actions, bots and seeds to a game
 
 ## Optional

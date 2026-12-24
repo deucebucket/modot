@@ -28,6 +28,16 @@ Good state is small and answers "how is it going?". Running totals, such as dama
 useful than a momentary value, such as current health. `phase` is optional but special: `try` and
 `curve` use it to say how runs ended.
 
+## Marks
+
+`look` finds sprites, UI and hitboxes by itself. If your game draws things in code, or keeps many
+objects without a node each, tell it where they are. Positions are the center, in world coordinates:
+
+```gdscript
+func modot_marks() -> Array:
+	return enemies.map(func(e): return {"name": e.kind, "position": e.position, "size": Vector2(16, 16)})
+```
+
 ## Bots
 
 A bot is a script with one method, called every tick with the node from the `modot` group. It

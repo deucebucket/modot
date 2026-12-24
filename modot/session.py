@@ -204,6 +204,9 @@ class Session:
         if "error" in answer:
             if answer["error"] == "cannot draw":
                 answer["error"] = NO_DRAWING
+            errors = read_errors(self.log, offset)
+            if errors and "errors" not in answer:
+                answer["errors"] = errors
             raise ModotError(answer.pop("error"), **answer)
         errors = read_errors(self.log, offset)
         if errors:

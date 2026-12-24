@@ -7,6 +7,7 @@ var pressed := 0
 var lean := 0.0
 var turned := Vector2.ZERO
 var wheel := 0
+var keys_let_go := 0
 
 
 func _ready() -> void:
@@ -38,6 +39,8 @@ func _input(event: InputEvent) -> void:
 		turned += event.relative
 	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 		wheel += 1
+	elif event is InputEventKey and not event.pressed:
+		keys_let_go += 1
 
 
 func modot_state() -> Dictionary:

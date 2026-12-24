@@ -130,6 +130,12 @@ class Playing(unittest.TestCase):
         with self.assertRaisesRegex(ModotError, "no key"):
             self.session.ask({"cmd": "play", "ticks": 1, "events": parse_moves("tap key:nokey")[0]})
 
+    def test_the_game_hears_what_is_let_go_when_play_ends(self):
+        self.session.start()
+        events, _ = parse_moves("hold key:right 2s")
+        self.assertEqual(self.session.ask({"cmd": "play", "events": events, "ticks": 30})["state"]["x"], 60)
+        self.assertEqual(self.session.ask({"cmd": "feel", "node": "Main"})["keys_let_go"], 1)
+
     def test_mouse_and_typing(self):
         self.session.start()
         play = lambda moves: self.session.ask({"cmd": "play", "events": parse_moves(moves)[0], "ticks": parse_moves(moves)[1]})

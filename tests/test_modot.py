@@ -245,7 +245,7 @@ class Playing(unittest.TestCase):
             try:
                 link.sendall(data)
                 return link.makefile(encoding="utf-8").readline()
-            except ConnectionResetError:  # closed before it read a word
+            except ConnectionError:  # closed before it read a word: reset, or on Windows also aborted (WinError 10053)
                 return ""
 
     def test_messages_without_the_token_or_a_command(self):

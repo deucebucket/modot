@@ -46,6 +46,7 @@ exit code is still 0. `error` (singular, exit code 1) means the command itself f
 | `curve --bots idle,bot --seeds 1,2,3,4 --show time,level` | How whole runs unfold |
 | `test [name]` | Run the game's own tests in `res://tests` |
 | `build [--for linux,windows,macos]` | Package the finished game. Check `starts` in the result |
+| `log [--lines 40]` | The last lines the game printed, also after it ended |
 | `stop` | Close the game |
 
 To keep several games open at once, name them: `modot --session a start`, `modot --session b start`.

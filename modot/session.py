@@ -242,6 +242,13 @@ class Session:
                       r"(?:\s+(?:at: |GDScript backtrace|\[\d+\]).*\n?)*", "", text, flags=re.M)
         return text.strip("\n")[:4000]
 
+    def output(self, count=40):
+        """The last lines the game printed, also after it ended, until the next start."""
+        if not self.log.exists():
+            raise ModotError("No game has run in this session yet. Use `modot start`.")
+        lines = _log_lines(self.log)
+        return {"lines": lines[-max(count, 1):], "of": len(lines), "running": self.info() is not None}
+
     def stop(self):
         """Ends the game for certain, even one stuck in an endless loop: asks it to quit, then has the system end
         it, then kills it. Only this session's own process, by its number, never by name."""

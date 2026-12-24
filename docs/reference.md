@@ -399,6 +399,14 @@ modot --session left play "hold right 2s"
 They share the project's files and the player's save folder. `test`, `try` and `curve` don't use
 sessions, so they can always run alongside.
 
+## log
+
+`modot log [--lines 40]`
+
+The last lines the game printed, with Godot's own messages, in `lines`. `of` says how many there are
+in all, and `running` whether the game still runs. The lines stay after the game ends, until the next
+`start`. It starts no game.
+
 ## stop
 
 `modot stop`

@@ -400,6 +400,24 @@ class Playing(unittest.TestCase):
             self.session.ask({"cmd": "do", "name": "nope"})
         self.assertEqual(caught.exception.extra["actions"], ["shot"])
 
+    def test_the_games_own_prints(self):
+        def modot(*words):
+            done = subprocess.run([sys.executable, "-m", "modot", *words, "-p", str(self.game), "--session", "printing"],
+                                  capture_output=True, text=True, encoding="utf-8", cwd=GAME.parent.parent, env={**os.environ, "MODOT_DRAW": "off"})
+            return json.loads(done.stdout)
+        self.addCleanup(modot, "stop")
+        self.assertIn("error", modot("log"))  # nothing has run in this session, and log starts nothing
+        main = self.game / "main.gd"
+        main.write_text(main.read_text(encoding="utf-8").replace("func _ready() -> void:\n", "func _ready() -> void:\n\tprint(\"hello from the game\")\n", 1), encoding="utf-8")
+        modot("start")
+        said = modot("log", "--lines", "5")
+        self.assertIn("hello from the game", said["lines"])
+        self.assertLessEqual(len(said["lines"]), 5)
+        self.assertTrue(said["running"])
+        modot("stop")
+        self.assertIn("hello from the game", modot("log")["lines"])  # still there after the game ended
+        self.assertFalse(modot("log")["running"])
+
     def test_script_errors_reach_the_agent(self):
         self.session.start()
         answer = self.session.ask({"cmd": "do", "name": "break"})

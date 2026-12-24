@@ -125,8 +125,7 @@ class Session:
             screen = self._ask_quietly({"cmd": "screen"})
         wanted = project_renderer(self.project)
         if potato or screen["software"]:
-            why = "asked for" if potato else "no graphics card was found" if renderer == "auto" else \
-                "this renderer can't use the graphics card here"
+            why = "asked for" if potato else "the processor draws here, not a graphics card"
             info["potato"] = (f"Potato mode, {why}: drawn the light way, with {RENDERERS.get(screen.get('renderer'), 'OpenGL')} "
                               f"on {screen['adapter']}, fewer samples. Don't judge light, shadows or effects by it.")
             self._ask_quietly({"cmd": "potato"})

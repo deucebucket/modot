@@ -142,7 +142,8 @@ processor draws.
 **Potato mode** draws the light way on purpose: OpenGL, by the processor if need be, without extra
 samples (no anti-aliasing), with smaller film stills at 15 per second. Ask for it with
 `start --potato`, or set `MODOT_POTATO=1` to keep it on. Without a graphics card modot goes into it by
-itself. Either way **every answer** carries `potato`, which says why, so nobody judges light,
+itself, and also when the renderer asked for can only be drawn by the processor here (OpenGL on the
+invisible display, or standalone modot there). Either way **every answer** carries `potato`, which says why, so nobody judges light,
 shadows or effects by those pictures.
 
 Pictures are saved outside the project, so Godot doesn't import them: in `~/.cache/modot` on Linux,

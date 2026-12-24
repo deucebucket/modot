@@ -41,7 +41,7 @@ There are two versions with the same commands. Pick one.
 | For | An agent, a server, or a machine without Godot | A computer where you use Godot yourself |
 | Needs | Nothing else | Python 3.11 or newer, and Godot 4 |
 | Runs games with | Its own trimmed Godot 4.8. No editor, nothing to operate by hand | Your Godot |
-| Games | 2D | 2D and 3D |
+| Games | 2D, and 3D drawn with OpenGL | 2D and 3D |
 
 ### Standalone
 
@@ -178,10 +178,12 @@ short functions to the game: see [Fitting a game](docs/fitting-a-game.md).
 
 ## Limits
 
-- Standalone modot runs 2D games only. For a 3D game, use the add-on, or point `MODOT_GODOT` at a full Godot.
+- Standalone modot draws 3D games with OpenGL (Godot's Compatibility renderer) only, so a Forward+ or Mobile game
+  looks different, and its answers say so. For the game's own renderer, use the add-on, or point `MODOT_GODOT`
+  at a full Godot.
 - modot never opens an editor. An agent writes the game's files; modot runs, shows, tests,
   balances and packages them.
-- `build` covers 2D games for desktop. For 3D, web, phones, icons and signing, use Godot's own export.
+- `build` covers games for desktop, 3D drawn with OpenGL. For web, phones, icons and signing, use Godot's own export.
 - Invisible drawing uses OpenGL in software. Forward+ and Mobile games can look different from what
   players see, and 3D is slow. `--draw window` uses the real renderer and graphics card.
 - `look` finds nodes by itself. Things a game draws in code need [marks](docs/fitting-a-game.md#marks).

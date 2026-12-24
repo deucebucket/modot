@@ -9,7 +9,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from .platform import ModotError, engine_folder, find_importer
+from .platform import ModotError, files, find_importer
 from .session import check
 
 IMPORTED = {".png", ".jpg", ".jpeg", ".webp", ".svg", ".bmp", ".tga", ".hdr", ".exr", ".wav", ".ogg", ".mp3",
@@ -19,48 +19,6 @@ IMPORTED = {".png", ".jpg", ".jpeg", ".webp", ".svg", ".bmp", ".tga", ".hdr", ".
 UNKNOWN = {".psd", ".xcf", ".kra", ".aseprite", ".ase", ".blend1", ".mov", ".mp4", ".avi", ".mkv", ".flac",
            ".aif", ".aiff", ".m4a", ".3ds", ".max", ".ma", ".mb", ".c4d", ".ai", ".tiff", ".tif", ".gif", ".heic"}
 LIST_CAP = 50
-
-
-def files(project, folder=None):
-    """Every file Godot would look at: nothing hidden, nothing in a folder with .gdignore or its own project.godot. Each file comes once,
-    by its own path where it has one: links are followed only where they stay inside the project and lead to
-    something not already listed, so a link can't lead out, round in a circle, or hide a file behind another name."""
-    root = project.resolve()
-    seen, links = set(), []
-    yield from _walk(folder or project, root, seen, links)
-    while links:
-        link = links.pop(0)
-        real = link.resolve()
-        if not real.is_relative_to(root) or real in seen:
-            continue
-        if link.is_dir():
-            yield from _walk(link, root, seen, links)
-        elif link.is_file():
-            seen.add(real)
-            yield link
-
-
-def _walk(folder, root, seen, links):
-    real = folder.resolve()
-    if real in seen:
-        return
-    seen.add(real)
-    try:
-        entries = sorted(folder.iterdir())
-    except OSError:
-        return
-    if any(e.name == ".gdignore" for e in entries) or real != root and any(e.name == "project.godot" for e in entries):
-        return  # Godot skips these: hidden on purpose, or a project of its own
-    for entry in entries:
-        if entry.name.startswith("."):
-            continue
-        if entry.is_symlink():
-            links.append(entry)
-        elif entry.is_dir():
-            yield from _walk(entry, root, seen, links)
-        elif entry.is_file():
-            seen.add(entry.resolve())
-            yield entry
 
 
 def links_out(project):
@@ -116,31 +74,8 @@ def _unknown_classes(project, scripts):
     return out
 
 
-# What the trimmed Godot can't load: 3D, and a few things Godot removes along with it.
-CUT = r"\w+3D|WorldEnvironment|GridMap|\w+GI|ReflectionProbe|Decal|FogVolume|(?:Quad|Plane|Box|Sphere|Text|Prism|Torus|Point)Mesh"
-IN_SCENE = re.compile(rf'^\[(?:node|sub_resource)\b[^\n]*\btype="({CUT})"', re.M)
-IN_SCRIPT = re.compile(rf"^extends ({CUT})\b", re.M)
-
-
-def refuse_3d(project, why):
-    """Say so up front, instead of letting the game fail in odd ways."""
-    names, uses = set(), []
-    for file in files(project):
-        pattern = {".gd": IN_SCRIPT, ".tscn": IN_SCENE, ".tres": IN_SCENE}.get(file.suffix)
-        found = pattern and pattern.findall(file.read_text(encoding="utf-8", errors="replace"))
-        if found:
-            names.update(found)
-            uses.append(file)
-    if uses:
-        raise ModotError(f"This game uses 3D parts of Godot, which {why}", uses=sorted(names)[:10],
-                         files=_names(project, uses[:5]))
-
-
 def import_new(project, everything=False):
     """Imports whatever changed since the last time. Returns those files, usually none."""
-    if engine_folder() and not os.environ.get("MODOT_GODOT"):
-        refuse_3d(project, "standalone modot leaves out. Install Godot from https://godotengine.org/download "
-                           "and set MODOT_GODOT to it.")
     present = list(files(project))
     stale = [f for f in present if f.suffix.lower() in IMPORTED and _is_stale(project, f)]
     stale += _unknown_classes(project, [f for f in present if f.suffix == ".gd"])
@@ -215,9 +150,6 @@ def import_now(project, everything=False):
     """Imports now, and says which files Godot could not import. Without `everything` only what is stale."""
     began = time.monotonic()
     found = list(files(project))
-    if engine_folder() and not os.environ.get("MODOT_GODOT"):
-        refuse_3d(project, "standalone modot leaves out. Install Godot from https://godotengine.org/download "
-                           "and set MODOT_GODOT to it.")
     importable = [f for f in found if f.suffix.lower() in IMPORTED]
     stale = [f for f in importable if _is_stale(project, f)]
     candidates = importable if everything else stale

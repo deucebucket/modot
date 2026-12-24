@@ -45,7 +45,8 @@ jobs:
           python-version: ${{ matrix.python }}
       - name: Install Xvfb and ffmpeg
         if: runner.os == 'Linux'
-        run: sudo apt-get update -q && sudo apt-get install -yq xvfb ffmpeg
+        timeout-minutes: 10
+        run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends xvfb ffmpeg
       - name: Install Godot where modot looks for it
         run: |
           curl -fsSLo godot.zip "https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_${{ matrix.build }}.zip"
@@ -74,9 +75,13 @@ jobs:
         env:
           MODOT_TEST_DRAW: ${{ matrix.draw }}
         run: python -W ignore -m unittest -v tests.test_modot.Pictures
+      - name: 3D
+        env:
+          MODOT_TEST_DRAW: ${{ matrix.draw }}
+        run: python -W ignore -m unittest -v tests.test_modot.ThreeD
 
-  # Standalone modot runs these scripts on the trimmed Godot, which lacks 3D and much else, and refuses a whole
-  # script that names a class it doesn't have. So every pull request is tested on it too, with the engines of
+  # Standalone modot runs these scripts on the trimmed Godot, whose 2D player lacks 3D and much else, and refuses a
+  # whole script that names a class it doesn't have. So every pull request is tested on it too, with the engines of
   # the last good Standalone run on main.
   trimmed:
     name: Linux, trimmed Godot
@@ -115,13 +120,19 @@ jobs:
           for part in player importer template; do
             gh run download "$run" -R "$GITHUB_REPOSITORY" -n "modot-$part-linux-x86_64" -D parts
           done
+          # Runs from before the 3D player have none. The tests that need it say they were skipped.
+          for part in player3d template3d; do
+            gh run download "$run" -R "$GITHUB_REPOSITORY" -n "modot-$part-linux-x86_64" -D parts || echo "Run $run has no $part"
+          done
           mkdir -p engine-bin
-          python -m zipfile -e parts/modot-player-linux-x86_64.zip engine-bin
-          python -m zipfile -e parts/modot-importer-linux-x86_64.zip engine-bin
+          for part in player player3d importer; do
+            [ ! -f "parts/modot-$part-linux-x86_64.zip" ] || python -m zipfile -e "parts/modot-$part-linux-x86_64.zip" engine-bin
+          done
           chmod +x engine-bin/modot-*
           ls -l engine-bin parts
       - name: Install Xvfb and ffmpeg
-        run: sudo apt-get update -q && sudo apt-get install -yq xvfb ffmpeg
+        timeout-minutes: 10
+        run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends xvfb ffmpeg
       - name: Install modot
         run: python -m pip install .
       - name: modot's own tests, on the trimmed Godot
@@ -129,4 +140,7 @@ jobs:
           MODOT_TEST_DRAW: hidden
         run: |
           export MODOT_ENGINE="$PWD/engine-bin" MODOT_TEST_TEMPLATE="$PWD/parts/modot-template-linux-x86_64.zip"
+          if [ -f parts/modot-template3d-linux-x86_64.zip ]; then
+            export MODOT_TEST_TEMPLATE3D="$PWD/parts/modot-template3d-linux-x86_64.zip"
+          fi
           python -W ignore -m unittest -v tests.test_modot

@@ -36,7 +36,7 @@ def find_tests(project, wanted):
 def run_test(project, script, limit, game_args):
     source = script.read_text(encoding="utf-8", errors="replace")
     asked = OPTIONS.search(source)
-    command = [find_godot(), "--headless", "--path", str(project), "--fixed-fps", "60", "--script",
+    command = [find_godot(project), "--headless", "--path", str(project), "--fixed-fps", "60", "--script",
                "res://" + script.relative_to(project).as_posix(), "--",
                *(asked[1].split() if asked else []), *game_args]
     began = time.monotonic()

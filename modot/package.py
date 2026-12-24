@@ -14,8 +14,8 @@ from pathlib import Path
 
 from . import __version__
 from .platform import (MAC, WINDOWS, ModotError, data_folder, engine_folder, find_godot, find_importer,
-                       game_environment)
-from .ready import copy_project, refuse_3d
+                       game_environment, uses_3d)
+from .ready import copy_project
 from .session import read_errors
 
 RELEASE = f"https://github.com/deucebucket/modot/releases/download/v{__version__}"
@@ -51,9 +51,10 @@ def this_system():
     return "linux-arm" if os.uname().machine in ("aarch64", "arm64") else "linux"
 
 
-def template(system):
-    """The program that will run the game: shipped with standalone modot, or downloaded once."""
-    name = f"modot-template-{SYSTEMS[system]}.zip"
+def template(system, three_d=False):
+    """The program that will run the game: shipped with standalone modot, or downloaded once. Games that use
+    3D get a larger one that has it."""
+    name = f"modot-template{'3d' if three_d else ''}-{SYSTEMS[system]}.zip"
     for folder in filter(None, (engine_folder(), data_folder() / "templates" / __version__)):
         if (folder / name).is_file():
             return folder / name
@@ -152,7 +153,7 @@ def _zip(folder, archive, program):
                 shutil.copyfileobj(source, target)
 
 
-def assemble(system, name, version, pack, out):
+def assemble(system, name, version, pack, out, three_d=False):
     """Puts the program and the pack together the way each system expects."""
     folder = out / f"{name}-{system}"
     if folder.exists():
@@ -161,7 +162,7 @@ def assemble(system, name, version, pack, out):
         shutil.rmtree(folder)
     folder.mkdir(parents=True)
     (folder / MADE_HERE).touch()
-    _unzip(template(system), folder)
+    _unzip(template(system, three_d), folder)
     if system == "macos":
         contents = folder / f"{name}.app/Contents"
         (contents / "MacOS").mkdir(parents=True)
@@ -208,7 +209,7 @@ def build(project, systems, out):
     unknown = [s for s in systems if s not in SYSTEMS]
     if unknown:
         raise ModotError(f"Can't build for {', '.join(unknown)}.", options=list(SYSTEMS))
-    refuse_3d(project, "`modot build` can't package. Export it with Godot itself.")
+    three_d = bool(uses_3d(project)[0])
     title = _setting(project, "config/name") or project.name
     name = re.sub(r"[^\w -]+", "", title).strip() or "game"
     version = _setting(project, "config/version") or "1.0"
@@ -230,13 +231,13 @@ def build(project, systems, out):
             result["note"] = (f"This game is set to the {renderer} renderer. The built game uses gl_compatibility, "
                               "which can look different. Set the project to it as well, so you see what players see.")
         for system in systems:
-            program, archive = assemble(system, name, version, pack, out)
+            program, archive = assemble(system, name, version, pack, out, three_d)
             entry = result["built"][system] = {
                 "program": str(program), "zip": str(archive), "megabytes": round(archive.stat().st_size / 1e6, 1)}
             if system == this_system():
                 code, errors = try_out(program)
                 # The finished game leaves out many of Godot's checks, so also play its pack with them on.
-                errors = errors or try_out(find_godot(), "--main-pack", str(pack))[1]
+                errors = errors or try_out(find_godot(project), "--main-pack", str(pack))[1]
                 entry["starts"] = code == 0 and not errors
                 if code:
                     entry["exit_code"] = code

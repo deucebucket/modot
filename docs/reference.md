@@ -216,7 +216,8 @@ card, hidden or in a window: Forward+ and Mobile use Vulkan, which reaches the c
 invisible display. Only when no card can be used does it fall back to OpenGL (Godot's Compatibility
 renderer) drawn by the processor, which works everywhere but is slow and looks different.
 `project` always keeps the game's own; `compatibility` always uses OpenGL. Standalone modot always
-uses OpenGL. `drawing` in the answer of `start` names the `adapter`, and `software: true` means the
+uses OpenGL, for 3D games too: it plays them with its second, larger Godot, picked by itself when a scene, script or
+model of the game uses 3D. `drawing` in the answer of `start` names the `adapter`, and `software: true` means the
 processor draws.
 
 **When a picture isn't what the player sees,** `look` and `film` say so in their own answer:
@@ -374,11 +375,12 @@ You don't need export presets or Godot's export templates.
 | `starts` | `true` if the finished game ran for 2 seconds without errors. Builds for other systems can't be tried here, and say so |
 
 - A game with broken scripts is not built. If the finished game has errors, `ok` is false.
-- The first build for a system downloads a small player (from modot's releases) and keeps it.
+- The first build for a system downloads a small player (from modot's releases) and keeps it. Games that use 3D get
+  a larger one that has it.
 - Built games use Godot's Compatibility renderer (OpenGL). If yours is set to another, a `note` says so.
 - `modot/`, `tests/` and `test/` are left out. JSON, text, CSV and config files are included. If the project
   has an `export_presets.cfg`, the first preset's own include and exclude filters are used as well.
-- **Not covered:** 3D games, GDExtension plugins, custom icons, code signing and web or phone builds. Use
+- **Not covered:** GDExtension plugins, custom icons, code signing and web or phone builds. Use
   Godot's export for those. Windows and macOS warn players about
   unsigned games, and macOS games run on Apple's own chips, not Intel Macs.
 
@@ -410,7 +412,7 @@ that game's own process, never others by name, and only once it is sure the numb
 | Problem | Fix |
 | --- | --- |
 | `modot: command not found` | Run `pipx ensurepath` or `uv tool update-shell`, then open a new terminal |
-| `This game uses 3D parts` | Standalone modot is 2D only. Install Godot and set `MODOT_GODOT` to the program |
+| `This game uses 3D, and modot-player3d is missing` | Unpack the latest standalone modot again: older ones had no 3D |
 | `Godot not found` | Install it, use standalone modot, or set the `MODOT_GODOT` environment variable to the program |
 | `This needs a game that can draw` | See [Pictures](#pictures) |
 | Colors or effects look wrong in pictures | They were drawn with OpenGL. Use `modot start --draw window` |

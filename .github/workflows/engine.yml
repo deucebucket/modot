@@ -33,7 +33,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: [player, importer, template]
+        what: [player, player3d, importer, template, template3d]
         system: ${{ fromJSON(format('[{0}{1}]',
           '{"name":"linux-x86_64","os":"ubuntu-22.04","build":"platform=linuxbsd arch=x86_64"}',
           (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ready')) && ',
@@ -121,12 +121,13 @@ jobs:
           python - <<'PY'
           import pathlib, shutil, sys, zipfile
           engine = pathlib.Path("dist/modot/engine")
-          for what in ("player", "importer"):
+          for what in ("player", "player3d", "importer"):
               with zipfile.ZipFile(f"parts/modot-{what}-${{ matrix.name }}.zip") as z:
                   z.extractall(engine)
           for program in engine.glob("modot-*"):
               program.chmod(0o755)
-          shutil.copy("parts/modot-template-${{ matrix.name }}.zip", engine)
+          for what in ("template", "template3d"):
+              shutil.copy(f"parts/modot-{what}-${{ matrix.name }}.zip", engine)
           shutil.copy("LICENSE", "dist/modot/LICENSE.txt")
           places = [pathlib.Path(shutil.__file__).parent, pathlib.Path(sys.base_prefix)]
           shutil.copy(next(p / "LICENSE.txt" for p in places if (p / "LICENSE.txt").is_file()), "dist/modot/PYTHON_LICENSE.txt")
@@ -135,13 +136,18 @@ jobs:
           du -sh dist/modot dist/modot/*
       - name: Install Xvfb and ffmpeg
         if: runner.os == 'Linux'
-        run: sudo apt-get update -q && sudo apt-get install -yq xvfb ffmpeg
+        timeout-minutes: 10
+        run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends xvfb ffmpeg
       - name: modot's own tests, on the trimmed Godot
         env:
           MODOT_TEST_DRAW: ${{ matrix.draw }}
         run: |
           export MODOT_ENGINE="$PWD/dist/modot/engine" MODOT_TEST_TEMPLATE="$PWD/dist/modot/engine/modot-template-${{ matrix.name }}.zip"
-          if [ "$RUNNER_OS" = Windows ]; then MODOT_ENGINE=$(cygpath -w "$MODOT_ENGINE"); MODOT_TEST_TEMPLATE=$(cygpath -w "$MODOT_TEST_TEMPLATE"); fi
+          export MODOT_TEST_TEMPLATE3D="$PWD/dist/modot/engine/modot-template3d-${{ matrix.name }}.zip"
+          if [ "$RUNNER_OS" = Windows ]; then
+            MODOT_ENGINE=$(cygpath -w "$MODOT_ENGINE"); MODOT_TEST_TEMPLATE=$(cygpath -w "$MODOT_TEST_TEMPLATE")
+            MODOT_TEST_TEMPLATE3D=$(cygpath -w "$MODOT_TEST_TEMPLATE3D")
+          fi
           python -W ignore -m unittest -v tests.test_modot
       - name: The program people download, with no Python or Godot around
         run: |
@@ -182,6 +188,6 @@ jobs:
         run: |
           version=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' modot/__init__.py)
           [ "$GITHUB_REF_NAME" = "v$version" ] || { echo "The tag is $GITHUB_REF_NAME but the code says $version"; exit 1; }
-          rm -f parts/modot-player-* parts/modot-importer-*
+          rm -f parts/modot-player-* parts/modot-player3d-* parts/modot-importer-*
           (cd parts && sha256sum * > SHA256SUMS.txt)
           gh release create "$GITHUB_REF_NAME" parts/* --title "modot ${GITHUB_REF_NAME#v}" --generate-notes

@@ -12,7 +12,7 @@ import zlib
 from pathlib import Path
 
 from modot import trial
-from modot.cli import differences, film, parse_moves
+from modot.cli import differences, film, parse_moves, shorten
 from modot.platform import ModotError, drawing_mode
 from modot.ready import import_new, refuse_broken
 from modot.session import Session, check
@@ -39,6 +39,13 @@ class Moves(unittest.TestCase):
     def test_differences(self):
         self.assertEqual(differences({"a": 1, "b": [1]}, {"a": 1, "b": [2, 3]}),
                          {"b[0]": [1, 2], "b[1]": [None, 3]})
+
+    def test_crowds_are_listed_once(self):
+        crowd = [{"name": "runner", "type": "mark", "rect": [i * 10, 0, 5, 5]} for i in range(4)]
+        boss = {"name": "boss", "type": "mark", "rect": [500, 0, 9, 9]}
+        self.assertEqual(shorten({"seen": [boss, *crowd]})["seen"], [boss, {
+            "name": "runner", "type": "mark", "count": 4, "rects": [[0, 0, 5, 5], [10, 0, 5, 5], [20, 0, 5, 5], [30, 0, 5, 5]]}])
+        self.assertEqual(shorten({"seen": [boss, *crowd], "crop": [490, 0, 50, 50]})["seen"], [boss])
 
 
 class Playing(unittest.TestCase):

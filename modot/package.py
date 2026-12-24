@@ -86,7 +86,7 @@ def make_pack(project, pack):
     """Every resource of the game in one file. Works on a copy, so the project gains no presets."""
     with tempfile.TemporaryDirectory(prefix="modot-build-") as temp:
         copy, log = Path(temp) / "game", Path(temp) / "log"
-        shutil.copytree(project, copy, ignore=shutil.ignore_patterns(".git", "builds"))
+        shutil.copytree(project, copy, ignore=shutil.ignore_patterns(".git", "builds"))  # keeps .godot, so nothing is imported twice
         include, exclude = _filters(project)
         (copy / "export_presets.cfg").write_text(
             PRESET.format(include=json.dumps(include), exclude=json.dumps(exclude)), encoding="utf-8")

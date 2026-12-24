@@ -16,6 +16,7 @@ each do a whole job and report back what happened, as one line of JSON.
 | `do` | Calls an action the game offers |
 | `check` | Loads every script and scene and lists what is broken |
 | `test` | Runs the game's own tests, and never hangs on a stuck one |
+| `build` | Packages the finished game for Linux, Windows and macOS, and checks that it starts |
 
 The game keeps running but stays frozen between commands, so an agent never loses its place. Time
 moves in exact 60 Hz ticks and drawing happens only on request, so play runs as fast as the CPU allows. Script
@@ -130,8 +131,9 @@ short functions to the game: see [Fitting a game](docs/fitting-a-game.md).
 
 ## Limits
 
-- It needs Godot, but never opens the editor. An agent writes the game's files; modot runs, shows, tests
-  and balances them. It doesn't package a finished game: use Godot's own `--export-release` for that.
+- It needs Godot, but never opens the editor. An agent writes the game's files; modot runs, shows, tests,
+  balances and packages them.
+- `build` covers 2D games for desktop. For 3D, web, phones, icons and signing, use Godot's own export.
 - Invisible drawing uses OpenGL in software. Forward+ and Mobile games can look different from what
   players see, and 3D is slow. `--draw window` uses the real renderer and graphics card.
 - `look` finds nodes by itself. Things a game draws in code need [marks](docs/fitting-a-game.md#marks).

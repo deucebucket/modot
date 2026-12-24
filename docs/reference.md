@@ -170,6 +170,27 @@ them. `ok` is true when all passed, and `tests` has each result: `said`, the las
 anything but 0, logs an error, gets stuck after a script error, or passes the `--limit`. See
 [writing tests](fitting-a-game.md#tests).
 
+## build
+
+`modot build [--for linux,linux-arm,windows,macos] [--out FOLDER]`
+
+Packages the finished game for people to play. Without `--for`, it builds for this computer's system.
+Results go to `builds/` in the project, or to `--out`: for each system, a folder and a `.zip` of it.
+You don't need export presets or Godot's export templates.
+
+| Key | Meaning |
+| --- | --- |
+| `program` | What the player runs |
+| `zip` | The same thing, ready to send. On Linux and macOS, unzip it with a tool that keeps programs runnable |
+| `starts` | `true` if the finished game ran for 2 seconds without errors. Builds for other systems can't be tried here, and say so |
+
+- A game with broken scripts is not built. If the finished game has errors, `ok` is false.
+- The first build for a system downloads a small player (from modot's releases) and keeps it.
+- `modot/`, `tests/` and `test/` are left out. JSON, text, CSV and config files are included. If the project
+  has an `export_presets.cfg`, the first preset's own include and exclude filters are used as well.
+- **Not covered:** 3D games, GDExtension plugins, custom icons, code signing and web or phone builds. Use
+  Godot's export for those. Windows and macOS warn players about unsigned games.
+
 ## Several games at once
 
 Each project has one running game. Name more with `--session`, or with the

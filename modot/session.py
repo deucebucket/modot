@@ -25,17 +25,39 @@ def find_project(start):
     raise ModotError(f"No project.godot in {path} or any folder above it.")
 
 
-def read_errors(log, offset=0):
-    """Engine errors from the log, each with its script location, repeats folded together."""
+# The .NET build of Godot says this at every start when .NET is not installed. It is about Godot, not the game.
+DOTNET_LOADER = "modules/mono/mono_gd/"
+DOTNET_NOTE = ("This is the .NET build of Godot, and it could not load .NET. GDScript is fine; C# scripts won't "
+               "load. Install .NET, or use the standard build of Godot.")
+
+
+def _log_lines(log, offset=0):
     try:
         with open(log, encoding="utf-8", errors="replace") as handle:
             handle.seek(offset)
-            lines = re.sub(r"\x1b\[[0-9;]*m", "", handle.read()).splitlines()
+            return re.sub(r"\x1b\[[0-9;]*m", "", handle.read()).splitlines()
     except FileNotFoundError:
         return []
+
+
+def _without_dotnet(lines):
+    return any(".NET: Failed to load hostfxr" in line for line in lines)
+
+
+def dotnet_missing(log):
+    """True when the log shows the .NET build of Godot failing to load .NET."""
+    return _without_dotnet(_log_lines(log))
+
+
+def read_errors(log, offset=0):
+    """Engine errors from the log, each with its script location, repeats folded together."""
+    lines = _log_lines(log, offset)
+    without_dotnet = _without_dotnet(lines)
     found = {}
     for i, line in enumerate(lines):
         if not re.match(r"\s*(SCRIPT ERROR|ERROR|USER ERROR|Parse Error)", line):
+            continue
+        if without_dotnet and any(DOTNET_LOADER in later for later in lines[i + 1:i + 3]):
             continue
         where = ""
         for later in lines[i + 1:i + 6]:
@@ -195,4 +217,6 @@ def check(project):
         result["ok"] = not result["broken"] and not errors
         if errors:
             result["errors"] = errors
+        if dotnet_missing(log):
+            result["note"] = DOTNET_NOTE
         return result

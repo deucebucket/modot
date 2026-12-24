@@ -69,10 +69,14 @@ def run(args):
         return check(project)
     if args.command == "try":
         return trial.compare(project, args.change, args.seeds, round(seconds(args.time) * TICKS),
-                             args.bot, args.jobs)
+                             args.bot, args.jobs, args.arg)
+    if args.command == "curve":
+        bots = [b if b.startswith("res://") else f"res://modot/{b}.gd" for b in args.bots.split(",")]
+        return trial.curve(project, bots, args.seeds, round(seconds(args.time) * TICKS),
+                           round(seconds(args.slice) * TICKS), args.show, args.jobs, args.arg)
     session = Session.for_project(project)
     if args.command == "start":
-        session.start(seed=args.seed, scene=args.scene)
+        session.start(seed=args.seed, scene=args.scene, game_args=args.arg)
         return {"started": str(project), "state": session.ask({"cmd": "feel"})}
     if args.command == "stop":
         return {"stopped": session.stop()}
@@ -131,6 +135,17 @@ def build_parser():
     attempt.add_argument("--for", dest="time", default="3m")
     attempt.add_argument("--bot", default=DEFAULT_BOT)
     attempt.add_argument("--jobs", type=int, default=2, help="games to run at once")
+
+    many = commands.add_parser("curve", help="play many runs with different bots and show how they unfold")
+    many.add_argument("--bots", default="bot", help="names in res://modot/, e.g. idle,sloppy,bot")
+    many.add_argument("--seeds", type=lambda s: [int(x) for x in s.split(",")], default=[1, 2, 3, 4, 5, 6])
+    many.add_argument("--for", dest="time", default="5m")
+    many.add_argument("--slice", default="30s")
+    many.add_argument("--show", type=lambda s: s.split(","), default=[], help="only these metrics")
+    many.add_argument("--jobs", type=int, default=2, help="games to run at once")
+
+    for command in (start, attempt, many):
+        command.add_argument("--arg", action="append", default=[], help="extra game argument, e.g. --arg=--meta=2")
 
     commands.add_parser("check", help="load every script and scene and list what is broken")
     commands.add_parser("stop", help="close the game")

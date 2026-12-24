@@ -96,7 +96,7 @@ class Session:
             alive = False
         return info if alive else None
 
-    def start(self, seed=None, scene=None):
+    def start(self, seed=None, scene=None, game_args=()):
         self.stop()
         self.folder.mkdir(parents=True, exist_ok=True, mode=0o700)
         os.chmod(self.folder, 0o700)
@@ -108,6 +108,7 @@ class Session:
             args.append(f"--modot-scene={scene}")
         if seed is not None:
             args.append(f"--seed={seed}")
+        args.extend(game_args)
         with open(self.log, "w") as log:
             process = subprocess.Popen(godot_command(self.project, *args), stdin=subprocess.DEVNULL,
                                        stdout=log, stderr=subprocess.STDOUT, start_new_session=True)

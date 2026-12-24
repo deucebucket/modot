@@ -10,6 +10,7 @@ each do a whole job and report back what happened, as one line of JSON.
 | `play` | Advances the game with inputs or a bot, then reports what changed |
 | `feel` | Reads the game's state, or any node's |
 | `try` | Tests a data change against the same seeds, side by side, without touching the project |
+| `curve` | Plays many runs with different bots and shows how they unfold over time |
 | `do` | Calls an action the game offers |
 | `check` | Loads every script and scene and lists what is broken |
 

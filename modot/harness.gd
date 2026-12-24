@@ -98,6 +98,7 @@ func _reply(data: Dictionary) -> void:
 # --- play ---
 
 func _play(request: Dictionary) -> void:
+	_unplug_real_input()
 	_events = request.get("events", [])
 	for event: Dictionary in _events:
 		var action := _resolve_action(event["action"])
@@ -171,6 +172,13 @@ func _hold(action: String, down: bool) -> void:
 	else:
 		Input.action_release(action)
 		_held.erase(action)
+
+
+## A real gamepad's stick drift releases actions the agent is holding, so physical input is
+## unbound from every action. Pressing actions from code still works without bindings.
+func _unplug_real_input() -> void:
+	for action in InputMap.get_actions():
+		InputMap.action_erase_events(action)
 
 
 ## Lets an agent say "right" whether the game calls it right, move_right or ui_right.

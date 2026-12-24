@@ -1,4 +1,4 @@
-"""`modot try`: play the same seeds with and without a change, and compare the results."""
+"""Playing many runs at once: `try` compares a change, `curve` shows how runs unfold."""
 
 import json
 import re
@@ -69,9 +69,9 @@ def _index(items, key):
                      options=[i["id"] for i in items if isinstance(i, dict) and "id" in i])
 
 
-def _run(project, folder, seed, ticks, bot):
+def _run(project, folder, seed, ticks, bot, game_args):
     session = Session(project, folder)
-    session.start(seed=seed)
+    session.start(seed=seed, game_args=game_args)
     try:
         return session.ask({"cmd": "play", "ticks": ticks, "bot": bot})
     finally:
@@ -83,7 +83,7 @@ def _numbers(state):
             if isinstance(v, (int, float)) and not isinstance(v, bool) and k != "seed"}
 
 
-def compare(project, changes, seeds, ticks, bot, jobs):
+def compare(project, changes, seeds, ticks, bot, jobs, game_args=()):
     parsed = [parse_change(c) for c in changes]
     with tempfile.TemporaryDirectory(prefix="modot-try-") as temp:
         temp = Path(temp)
@@ -96,7 +96,7 @@ def compare(project, changes, seeds, ticks, bot, jobs):
 
         def job(item):
             side, seed = item
-            return _run(copies[side], temp / f"run-{side}-{seed}", seed, ticks, bot)
+            return _run(copies[side], temp / f"run-{side}-{seed}", seed, ticks, bot, game_args)
 
         plan = [(side, seed) for seed in seeds for side in copies]
         with ThreadPoolExecutor(jobs) as pool:
@@ -124,6 +124,54 @@ def compare(project, changes, seeds, ticks, bot, jobs):
     elif len(seeds) < 5:
         report["note"] = "Few seeds: treat small differences as noise."
     errors = sorted({e for r in results.values() for e in r.get("errors", [])})
+    if errors:
+        report["errors"] = errors
+    return report
+
+
+def _timeline(project, folder, seed, ticks, slice_ticks, bot, game_args):
+    session = Session(project, folder)
+    session.start(seed=seed, game_args=game_args)
+    points, errors, played = [], [], 0
+    try:
+        while played < ticks:
+            result = session.ask({"cmd": "play", "ticks": min(slice_ticks, ticks - played), "bot": bot})
+            played += slice_ticks
+            points.append(_numbers(result["state"]))
+            errors += result.get("errors", [])
+            if result["over"]:
+                break
+    finally:
+        session.stop()
+    return {"state": result["state"], "over": result["over"], "points": points, "errors": errors}
+
+
+def curve(project, bots, seeds, ticks, slice_ticks, show, jobs, game_args=()):
+    """Plays every bot on every seed and reports each metric's average at each slice."""
+    with tempfile.TemporaryDirectory(prefix="modot-curve-") as temp:
+        plan = [(bot, seed) for bot in bots for seed in seeds]
+
+        def job(item):
+            bot, seed = item
+            folder = Path(temp) / f"run-{plan.index(item)}"
+            return _timeline(project, folder, seed, ticks, slice_ticks, bot, game_args)
+
+        with ThreadPoolExecutor(jobs) as pool:
+            results = dict(zip(plan, pool.map(job, plan)))
+    report = {"slice_seconds": slice_ticks / 60, "bots": {}}
+    for bot in bots:
+        runs = [results[(bot, seed)] for seed in seeds]
+        longest = max(len(r["points"]) for r in runs)
+        entry = {"runs": [], "still_playing": [sum(len(r["points"]) > i for r in runs) for i in range(longest)]}
+        for seed, run in zip(seeds, runs):
+            last = run["state"]
+            entry["runs"].append({"seed": seed, "phase": last.get("phase", "over" if run["over"] else "running"),
+                                  **{k: v for k, v in run["points"][-1].items() if not show or k in show}})
+        for name in show or runs[0]["points"][0]:
+            entry[name] = [round(statistics.mean(r["points"][i].get(name, 0) for r in runs
+                                                 if len(r["points"]) > i), 1) for i in range(longest)]
+        report["bots"][Path(bot).stem] = entry
+    errors = sorted({e for r in results.values() for e in r["errors"]})
     if errors:
         report["errors"] = errors
     return report

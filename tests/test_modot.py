@@ -80,5 +80,11 @@ class Playing(unittest.TestCase):
         self.assertEqual((self.game / "data/things.json").read_text(), before)
 
 
+    def test_curve_shows_each_slice(self):
+        report = trial.curve(self.game, ["res://modot/bot.gd"], [1, 2], 600, 120, ["x"], 2)
+        self.assertEqual(report["bots"]["bot"]["x"], [240, 480, 720, 960, 1000])
+        self.assertEqual(report["bots"]["bot"]["still_playing"], [2, 2, 2, 2, 2])
+
+
 if __name__ == "__main__":
     unittest.main()

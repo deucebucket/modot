@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 
 from .platform import (NO_DRAWING, RENDERERS, ModotError, detached, drawing_options, find_godot, game_environment,
-                       potato_asked, session_folder, start_display, wait_until_gone)
+                       potato_asked, private_folder, session_folder, start_display, wait_until_gone)
 
 HARNESS = Path(__file__).with_name("harness.gd")
 
@@ -142,8 +142,7 @@ class Session:
 
     def _start(self, seed, scene, game_args, draw, renderer):
         self.stop()
-        self.folder.mkdir(parents=True, exist_ok=True, mode=0o700)
-        os.chmod(self.folder, 0o700)
+        private_folder(self.folder)
         ready = self.folder / "ready"
         ready.unlink(missing_ok=True)
         # Whoever has the token can command the game, so it goes in a file only this user can read, which the game

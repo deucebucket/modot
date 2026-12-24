@@ -345,7 +345,7 @@ class Building(unittest.TestCase):
         served = self.temp / f"modot-template-{package.SYSTEMS['linux']}.zip"
         served.write_bytes(b"PK half a file")
         package.RELEASE, package.data_folder = self.temp.as_uri(), lambda: self.temp / "data"
-        with self.assertRaises(ModotError):
+        with self.assertRaises(ModotError), mock.patch.object(package, "engine_folder", lambda: None):
             self.real_template("linux")
         self.assertEqual([p for p in (self.temp / "data").rglob("*") if p.is_file()], [])
 

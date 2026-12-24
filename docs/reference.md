@@ -4,7 +4,8 @@ Run modot inside a Godot project, or point it at one: `modot -p <folder> <comman
 
 ## Output
 
-Each command prints one JSON object on one line.
+Each command prints one JSON object on one line. Wrong words do too: `error`, the command's `usage`, and a `hint`
+where there is a likely fix. Only `--help` and `--version` print plain text.
 
 | Key | Meaning |
 | --- | --- |
@@ -26,7 +27,8 @@ Times are written `500ms`, `2s` or `3m`. The game advances 60 ticks per second o
 `modot start [--seed N] [--scene res://x.tscn] [--draw MODE] [--renderer WHICH] [--potato] [--anyway] [--arg ARG]`
 
 Starts the game, or restarts it, frozen on its first tick. `--seed` reaches the game as `--seed=N`.
-Repeat `--arg` for other game arguments, joined with `=`: `--arg=--meta=2`.
+Repeat `--arg` for other game arguments. They reach the game's `OS.get_cmdline_user_args()` as given.
+One that starts with a dash must be joined with `=`: `--arg=--meta=2`, not `--arg --meta=2`.
 
 `--draw`, `--renderer` and `--potato` are explained under [Pictures](#pictures).
 When the game can draw, `drawing` says what draws it: `adapter`, `vendor`, `renderer`, `driver`, and

@@ -9,6 +9,7 @@
 - `modot import` imports new art now and lists the files that failed, as `failed`, and formats Godot cannot import, as `unknown`.
 - `modot profile "<moves>"` plays like `play` and measures frame times, draw calls, memory and node counts.
 - `modot test` runs the game's own tests. `modot --session NAME ...` keeps several games open at once.
+- Game arguments: `modot start --arg=--zoom=2`, joined with `=`; the game reads them with `OS.get_cmdline_user_args()`.
 - Restart with `modot start` after editing; it imports new art and won't start with broken scripts. Read `errors` in the output even when the exit code is 0.
 - `modot new mygame` makes a running project. `modot edit x.tscn "add Sprite2D Body" "set Body.position = Vector2(1, 2)"` changes scenes and resources, checked by Godot. Don't write .tscn files by hand.
 - `modot build --for windows,linux,macos` packages the finished 2D game.

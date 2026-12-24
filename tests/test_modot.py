@@ -29,6 +29,19 @@ GAME = Path(__file__).with_name("game")
 
 
 class Moves(unittest.TestCase):
+    def test_wrong_words_get_one_json_answer(self):
+        def modot(*words):
+            done = subprocess.run([sys.executable, "-m", "modot", *words], capture_output=True, text=True, encoding="utf-8",
+                                  cwd=GAME.parent.parent)
+            return done.returncode, json.loads(done.stdout)
+        code, answer = modot("start", "--arg", "--zoom=2")
+        self.assertEqual(code, 1)
+        self.assertIn("--arg=--zoom=2", answer["hint"])  # a game argument that starts with a dash needs the =
+        code, answer = modot("start", "--no-such-thing")
+        self.assertEqual(code, 1)
+        self.assertIn("--no-such-thing", answer["error"])
+        self.assertTrue(answer["usage"].startswith("usage: modot"))
+
     def test_hold_then_tap(self):
         events, ticks = parse_moves("hold right+up 2s, wait 500ms, jump")
         self.assertEqual([(e["tick"], e["action"], e["down"]) for e in events], [

@@ -351,8 +351,18 @@ def perform(args, project, session):
     return result
 
 
+class Parser(argparse.ArgumentParser):
+    """Says what was wrong with the words as one JSON object, like every other answer."""
+
+    def error(self, message):
+        hint = {}
+        if "--arg" in message and "expected one argument" in message:
+            hint["hint"] = "A game argument that starts with a dash is joined with =: --arg=--zoom=2"
+        raise ModotError(f"{self.prog}: {message}", usage=self.format_usage().strip(), **hint)
+
+
 def build_parser():
-    parser = argparse.ArgumentParser(prog="modot", description="Godot, worn by an agent instead of driven.")
+    parser = Parser(prog="modot", description="Godot, worn by an agent instead of driven.")
     parser.add_argument("--version", action="version", version=f"modot {__version__}")
     parser.add_argument("-p", "--project", help="Godot project folder (default: here or above)")
     parser.add_argument("--session", help="name for a separate running game, to have several at once (default: $MODOT_SESSION)")
@@ -465,9 +475,8 @@ def main():
             os.environ.pop(name, None)
             if before:
                 os.environ[name] = before
-    args = build_parser().parse_args()
     try:
-        result = run(args)
+        result = run(build_parser().parse_args())
     except ModotError as error:
         result = {"error": str(error), **error.extra}
     except OSError as error:  # a locked file, a full disk, no permission

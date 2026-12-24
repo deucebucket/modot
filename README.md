@@ -29,7 +29,8 @@ You need **Python 3.11 or newer** and **Godot 4**. There is nothing to compile. 
 tested with Godot 4.8 on Linux (x86_64 and ARM), macOS and Windows; other versions may work.
 
 **1. Godot.** Get it from [godotengine.org](https://godotengine.org/download) or your package
-manager. Either .NET or standard is fine if it runs your game. modot uses the first it finds:
+manager. The tests use the standard build; the .NET build is untested. modot uses the first
+it finds:
 
 1. the program named in the `MODOT_GODOT` environment variable
 2. `godot` or `godot4` on your `PATH`

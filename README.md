@@ -29,12 +29,46 @@ run at once.
 
 ## Install
 
-You need **Python 3.11 or newer** and **Godot 4**. There is nothing to compile. Every change is
-tested with Godot 4.8 on Linux (x86_64 and ARM), macOS and Windows; other versions may work.
+There are two versions with the same commands. Pick one.
+
+| | Standalone | Add-on |
+| --- | --- | --- |
+| For | An agent, a server, or a machine without Godot | A computer where you use Godot yourself |
+| Needs | Nothing else | Python 3.11 or newer, and Godot 4 |
+| Runs games with | Its own trimmed Godot 4.8. No editor, nothing to operate by hand | Your Godot |
+| Games | 2D | 2D and 3D |
+
+### Standalone
+
+Download the file for your system from the [latest release](https://github.com/deucebucket/modot/releases/latest):
+
+| System | File |
+| --- | --- |
+| Linux, x86_64 | `modot-standalone-linux-x86_64.tar.gz` |
+| Linux, ARM | `modot-standalone-linux-arm64.tar.gz` |
+| Windows, x86_64 | `modot-standalone-windows-x86_64.zip` |
+| macOS, Apple chips | `modot-standalone-macos-arm64.tar.gz` |
+
+Unpack it anywhere and put that folder on your `PATH`. On Linux and macOS, all of it from a terminal:
+
+```sh
+case "$(uname -s)-$(uname -m)" in
+  Linux-x86_64) system=linux-x86_64 ;; Linux-aarch64) system=linux-arm64 ;; Darwin-arm64) system=macos-arm64 ;;
+esac
+mkdir -p ~/.local/share ~/.local/bin
+curl -fL "https://github.com/deucebucket/modot/releases/latest/download/modot-standalone-$system.tar.gz" | tar -xz -C ~/.local/share
+ln -sf ~/.local/share/modot-standalone-$system/modot ~/.local/bin/modot
+```
+
+Linux needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36). The programs aren't signed: if you
+download with a browser on macOS, run `xattr -dr com.apple.quarantine <folder>` once.
+[What was cut from Godot](engine/README.md), and how to build it yourself.
+
+### Add-on
 
 **1. Godot.** Get it from [godotengine.org](https://godotengine.org/download) or your package
-manager. The tests use the standard build; the .NET build is untested. modot uses the first
-it finds:
+manager. Every change is tested with the standard build of Godot 4.8 on Linux (x86_64 and ARM), macOS
+and Windows. Other versions may work, and the .NET build is untested. modot uses the first it finds:
 
 1. the program named in the `MODOT_GODOT` environment variable
 2. `godot` or `godot4` on your `PATH`
@@ -52,7 +86,9 @@ uv tool install git+https://github.com/deucebucket/modot
 python -m pip install git+https://github.com/deucebucket/modot    # inside a virtual environment
 ```
 
-**3. Optional: pictures and video.** `look` and `film` need somewhere to draw.
+### Optional: pictures and video
+
+ `look` and `film` need somewhere to draw.
 
 | System | What to do |
 | --- | --- |
@@ -62,8 +98,10 @@ python -m pip install git+https://github.com/deucebucket/modot    # inside a vir
 For `.mp4` files, also install [ffmpeg](https://ffmpeg.org/download.html). Without it, `film`
 still makes its sheet of stills.
 
-**4. Check it.** This should print a version. If the command isn't found, run `pipx ensurepath` or
-`uv tool update-shell`, then open a new terminal.
+### Check it
+
+This should print a version. If the command isn't found, open a new terminal and check that your `PATH` includes
+the folder modot is in. `pipx ensurepath` and `uv tool update-shell` do that for those two.
 
 ```sh
 modot --version
@@ -131,7 +169,8 @@ short functions to the game: see [Fitting a game](docs/fitting-a-game.md).
 
 ## Limits
 
-- It needs Godot, but never opens the editor. An agent writes the game's files; modot runs, shows, tests,
+- Standalone modot runs 2D games only. For a 3D game, use the add-on, or point `MODOT_GODOT` at a full Godot.
+- modot never opens an editor. An agent writes the game's files; modot runs, shows, tests,
   balances and packages them.
 - `build` covers 2D games for desktop. For 3D, web, phones, icons and signing, use Godot's own export.
 - Invisible drawing uses OpenGL in software. Forward+ and Mobile games can look different from what

@@ -13,6 +13,7 @@ For using modot on a game, read [skills/modot/SKILL.md](skills/modot/SKILL.md) i
 | `modot/eye.gd` | Takes pictures and works out where things are in them |
 | `modot/trial.py` | `try` and `curve`: many runs at once |
 | `modot/harness.gd` | Runs inside the game as its main loop: freezing, input, state |
+| `engine/` | How the trimmed Godot and standalone modot are built. See [engine/README.md](engine/README.md) |
 | `tests/game` | A tiny game where the right answers are known |
 
 Run the tests from the repo root. They need Godot, and take under a minute:

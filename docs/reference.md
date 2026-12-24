@@ -217,10 +217,11 @@ Closes the game, or the one named by `--session`. It also closes itself after 15
 | Problem | Fix |
 | --- | --- |
 | `modot: command not found` | Run `pipx ensurepath` or `uv tool update-shell`, then open a new terminal |
-| `Godot not found` | Install it, or set the `MODOT_GODOT` environment variable to the program |
+| `This game uses 3D` | Standalone modot is 2D only. Install Godot and set `MODOT_GODOT` to the program |
+| `Godot not found` | Install it, use standalone modot, or set the `MODOT_GODOT` environment variable to the program |
 | `This needs a game that can draw` | See [Pictures](#pictures) |
 | Colors or effects look wrong in pictures | They were drawn with OpenGL. Use `modot start --draw window` |
-| Textures, sounds or fonts fail to load | modot imports what changed when the game starts, so run `modot start` again. To import everything: `godot --headless --path <project> --import` |
+| Textures, sounds or fonts fail to load | modot imports what changed when the game starts, so run `modot start` again. To import everything again, delete the project's `.godot` folder first |
 | `Not started: these files are broken` | Fix the files in `broken`; `errors` has the lines |
 | `The game did not start` | Read `errors`, then run `modot check` |
 | My edit has no effect | Run `modot start` again |

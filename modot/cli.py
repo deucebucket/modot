@@ -12,6 +12,8 @@ import time
 from pathlib import Path
 
 from . import __version__, trial
+from . import filing, make
+from .doc import doc
 from .package import SYSTEMS, build, this_system
 from .platform import ModotError, drawing_mode, picture_folder
 from .ready import import_new, refuse_broken
@@ -241,9 +243,13 @@ def film(session, request, fps, out):
 
 
 def run(args):
+    if args.command == "new":
+        return make.new(args.folder, args.name)
+    if args.command == "doc":
+        return doc(args.words, args.all)
     project = find_project(args.project)
     session = Session.for_project(project, args.session)
-    starts = args.command in ("start", "check", "test", "try", "curve", "build") \
+    starts = args.command in ("start", "check", "test", "try", "curve", "build", "edit", "project", "move", "uses", "unused", "import") \
         or args.command != "stop" and session.info() is None
     imported = import_new(project) if starts else []
     fresh = starts and args.command in ("play", "film", "look", "feel", "do")
@@ -259,6 +265,18 @@ def run(args):
 def perform(args, project, session):
     if args.command == "check":
         return check(project)
+    if args.command == "edit":
+        return make.edit(project, args.file, args.steps, args.replace)
+    if args.command == "move":
+        return filing.move(project, args.old, args.new)
+    if args.command == "uses":
+        return filing.uses(project, args.file)
+    if args.command == "unused":
+        return filing.unused(project)
+    if args.command == "import":
+        return filing.imports(project, args.words)
+    if args.command == "project":
+        return make.settings(project, args.steps)
     if args.command == "build":
         broken = check(project)
         if broken["broken"]:
@@ -388,6 +406,31 @@ def build_parser():
     own.add_argument("tests", nargs="*", help="only these, e.g. rules (default: all)")
     own.add_argument("--limit", default="60s", help="stop a test that takes longer (default 60s)")
     own.add_argument("--jobs", type=int, default=2, help="tests to run at once")
+
+    explain = commands.add_parser("doc", help="look up Godot's classes, properties, methods and signals")
+    explain.add_argument("words", nargs="+", help="Timer, Timer.start, lerp, or words to search for")
+    explain.add_argument("--all", action="store_true", help="list what a class inherits as well")
+
+    fresh = commands.add_parser("new", help="make a new project that already runs")
+    fresh.add_argument("folder")
+    fresh.add_argument("--name", help="the game's name (default: the folder's)")
+
+    edit = commands.add_parser("edit", help="show, make or change a scene or resource")
+    edit.add_argument("file", help="a .tscn or .tres in the project")
+    edit.add_argument("steps", nargs="*", help="e.g. 'add Sprite2D Body', 'set Body.position = Vector2(1, 2)'. None: show it")
+    edit.add_argument("--replace", action="store_true", help="let a 'new' step replace an existing file")
+
+    setup = commands.add_parser("project", help="show or change project settings, input actions and autoloads")
+    setup.add_argument("steps", nargs="*", help="e.g. 'action jump key:Space pad:a'. None: show what differs from the defaults")
+
+    shift = commands.add_parser("move", help="move or rename a file or folder, and fix everything that points at it")
+    shift.add_argument("old")
+    shift.add_argument("new")
+    users = commands.add_parser("uses", help="list what uses a file")
+    users.add_argument("file")
+    commands.add_parser("unused", help="list files nothing seems to use")
+    bring = commands.add_parser("import", help="show or change how art, sound and fonts are imported")
+    bring.add_argument("words", nargs="+", metavar="file or setting=value", help="e.g. 'art/*.png' mipmaps/generate=true")
 
     package = commands.add_parser("build", help="package the finished game for people to play")
     package.add_argument("--for", dest="systems", type=lambda s: s.split(","), help=f"any of {','.join(SYSTEMS)} (default: this one)")

@@ -15,18 +15,57 @@ IMPORTED = {".png", ".jpg", ".jpeg", ".webp", ".svg", ".bmp", ".tga", ".hdr", ".
 
 
 def files(project, folder=None):
-    """Every file Godot would look at: nothing hidden, and nothing in a folder with .gdignore."""
-    folder = folder or project
-    entries = sorted(folder.iterdir())
+    """Every file Godot would look at: nothing hidden, and nothing in a folder with .gdignore. Each file comes once,
+    by its own path where it has one: links are followed only where they stay inside the project and lead to
+    something not already listed, so a link can't lead out, round in a circle, or hide a file behind another name."""
+    root = project.resolve()
+    seen, links = set(), []
+    yield from _walk(folder or project, root, seen, links)
+    while links:
+        link = links.pop(0)
+        real = link.resolve()
+        if not real.is_relative_to(root) or real in seen:
+            continue
+        if link.is_dir():
+            yield from _walk(link, root, seen, links)
+        elif link.is_file():
+            seen.add(real)
+            yield link
+
+
+def _walk(folder, root, seen, links):
+    real = folder.resolve()
+    if real in seen:
+        return
+    seen.add(real)
+    try:
+        entries = sorted(folder.iterdir())
+    except OSError:
+        return
     if any(e.name == ".gdignore" for e in entries):
         return
     for entry in entries:
         if entry.name.startswith("."):
             continue
-        if entry.is_dir():
-            yield from files(project, entry)
-        else:
+        if entry.is_symlink():
+            links.append(entry)
+        elif entry.is_dir():
+            yield from _walk(entry, root, seen, links)
+        elif entry.is_file():
+            seen.add(entry.resolve())
             yield entry
+
+
+def links_out(project):
+    """Links in the project that lead out of it. modot leaves what is there alone, but Godot's own import follows them."""
+    root, found = project.resolve(), []
+    for at, folders, names in os.walk(project):
+        folders[:] = [f for f in folders if not f.startswith(".")]
+        for name in folders + names:
+            entry = Path(at) / name
+            if entry.is_symlink() and not entry.resolve().is_relative_to(root):
+                found.append("res://" + entry.relative_to(project).as_posix())
+    return found
 
 
 def copy_project(project, target):
@@ -90,15 +129,15 @@ def refuse_3d(project, why):
                          files=_names(project, uses[:5]))
 
 
-def import_new(project):
+def import_new(project, everything=False):
     """Imports whatever changed since the last time. Returns those files, usually none."""
     if engine_folder() and not os.environ.get("MODOT_GODOT"):
         refuse_3d(project, "standalone modot leaves out. Install Godot from https://godotengine.org/download "
                            "and set MODOT_GODOT to it.")
-    everything = list(files(project))
-    stale = [f for f in everything if f.suffix.lower() in IMPORTED and _is_stale(project, f)]
-    stale += _unknown_classes(project, [f for f in everything if f.suffix == ".gd"])
-    if not stale:
+    present = list(files(project))
+    stale = [f for f in present if f.suffix.lower() in IMPORTED and _is_stale(project, f)]
+    stale += _unknown_classes(project, [f for f in present if f.suffix == ".gd"])
+    if not stale and not everything:
         return []
     try:
         subprocess.run([find_importer(), "--headless", "--path", str(project), "--import"], stdin=subprocess.DEVNULL,

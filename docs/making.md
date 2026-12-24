@@ -1,0 +1,114 @@
+# Making a game from the command line
+
+Everything here is done by Godot's own code, without opening its editor. Names and types are checked, and
+files are saved the way the editor saves them. Scripts, shaders and JSON are plain text: write those directly.
+
+```sh
+modot new mygame && cd mygame       # a project that already runs, with a player, controls and a bot
+modot start && modot play "hold right 1s"
+```
+
+## Scenes and resources
+
+`modot edit <file.tscn or .tres> "<step>" "<step>" ...`
+
+Steps run in order, and **the file is saved only if every step worked**. A step also fails when Godot reports an
+error while doing it; Godot tells modot about its errors from version 4.5 on, so `edit` and `project` need 4.5 or
+newer. An error names the step and suggests
+what you may have meant. Without steps, it shows what is in the file: each node, and the properties that differ from the
+defaults.
+
+```sh
+modot edit enemy.tscn \
+  "new CharacterBody2D Enemy" \
+  "add Sprite2D Look" \
+  "set Look.texture = res://art/enemy.png" \
+  "add CollisionShape2D Shape" \
+  "set Shape.shape = new CircleShape2D" \
+  "set Shape.shape.radius = 12" \
+  "group Enemy enemies"
+modot edit main.tscn "add res://enemy.tscn Foe" "set Foe.position = Vector2(400, 200)"
+```
+
+| Step | Does |
+| --- | --- |
+| `new Node2D Player` | Starts a file. Must come first. `--replace` allows overwriting one |
+| `add Sprite2D Body in Arm` | Adds a node, or a scene by its `res://` path. Without `in`, it goes in the first node |
+| `set Body.position = Vector2(10, 20)` | Sets a property. `set .x = ...` means the first node, or the open resource |
+| `call Map.set_cell(Vector2i(0, 0), 0, Vector2i(1, 0))` | Calls a method. What it returns is in `results` |
+| `rename Body Torso`, `move Body in Arm at 0`, `copy Body Body2`, `remove Body` | Node paths and animation tracks that point at a renamed or moved node are corrected |
+| `connect Timer.timeout -> Player._on_timer`, `disconnect ...` | Signals. The method must exist |
+| `frames run from res://art/run.png 8x1 at 12` | In a SpriteFrames: an animation from a picture with 8 columns and 1 row, at 12 frames a second. `only 0-3` uses some of them, `once` doesn't loop |
+| `tiles res://art/walls.png 16x16 solid` | In a TileSet: every tile of a picture that isn't empty. `solid` gives them collision boxes |
+| `paint Map 0,10 to 40,10 with 1,0` | On a TileMapLayer: fills cells with the tile in column 1, row 0. `with nothing` erases, `source 1` uses the second picture |
+| `editable Foe` | Lets this scene change the inside of another scene in it, as "Editable Children" does |
+| `group Body enemies`, `ungroup Body enemies`, `unique Body` | Groups, and `%Body` names |
+
+**Values** are written as in GDScript: `5`, `true`, `Vector2(1, 2)`, `"text"`, `[1, 2]`. Also:
+
+- `res://art/a.png` loads a file, and `new CircleShape2D` makes a resource inside this one
+- `#ff8800` is a color
+- `Center` works for a property with a list of choices, and `Timer.TIMER_PROCESS_PHYSICS` for any constant
+- text for a text property needs no quotes
+- inside `call`, use `res("res://a.png")`, `make("CircleShape2D")` and `node("Arm/Body")`
+
+A resource with its own file is changed in that file, not through a scene that uses it. In the same way, the
+inside of an instanced or inherited scene is changed in its own file, unless you make it `editable`.
+
+**Nothing is lost quietly.** Godot leaves out what it can't load when it saves, such as the properties of a script with
+a typo. So `edit` refuses to change a scene while anything it needs is missing or broken, and names it. Before
+writing the file, it opens the result again and compares.
+
+Godot loads the scene's scripts to do this, so their `_init` and property setters run, and so may autoloads.
+
+### Common jobs
+
+```sh
+# A walking hero, and a level of tiles to stand on
+modot edit art/hero.tres "new SpriteFrames" "frames idle from res://art/idle.png 4x1 at 6" "frames run from res://art/run.png 8x1 at 12"
+modot edit art/walls.tres "new TileSet" "tiles res://art/walls.png 16x16 solid"
+modot edit main.tscn "add AnimatedSprite2D Hero" "set Hero.sprite_frames = res://art/hero.tres" "set Hero.autoplay = run" \
+  "add TileMapLayer Map" "set Map.tile_set = res://art/walls.tres" "paint Map 0,20 to 40,22 with 0,0"
+
+# Sprite frames from separate pictures
+modot edit art/run.tres "new SpriteFrames" 'call .add_animation("run")' \
+  'call .add_frame("run", res("res://art/run1.png"))' 'call .add_frame("run", res("res://art/run2.png"))'
+
+# A looping animation that fades a node in
+modot edit fade.tres "new Animation" "set .length = 1.0" "set .loop_mode = Animation.LOOP_LINEAR" "call .add_track(0)" \
+  'call .track_set_path(0, "Body:modulate:a")' "call .track_insert_key(0, 0.0, 0.0)" "call .track_insert_key(0, 1.0, 1.0)"
+
+# A theme
+modot edit ui.tres "new Theme" 'call .set_color("font_color", "Label", Color(1, 0.8, 0))'
+```
+
+## Project settings, controls and autoloads
+
+`modot project` shows what differs from Godot's defaults. With steps, it changes `project.godot`:
+
+| Step | Does |
+| --- | --- |
+| `set display/window/size/viewport_width = 640` | Any setting. Unknown names are refused. Your own can go under `game/` |
+| `get ...`, `reset ...` | Reads one, or puts back its default |
+| `action jump key:Space pad:a mouse:left stick:left_y-` | Makes or replaces an input action. `deadzone 0.3` can follow. Keys take modifiers: `key:Ctrl+S`, `key:Shift+Alt+F`, `key:Meta+S` (also written Cmd, Command, Super or Windows) |
+| `unaction jump` | Removes it |
+| `bus Music -6 to Master`, `unbus Music` | Audio buses, with their volume in decibels |
+| `autoload Score res://score.gd`, `unautoload Score` | Scripts and scenes that are always loaded |
+
+## Files
+
+| Command | Does |
+| --- | --- |
+| `modot move art/a.png art/hero/a.png` | Moves or renames a file or folder, and corrects every scene, resource, script and setting that names it |
+| `modot uses art/a.png` | Lists what uses it: by path, by Godot's id, or by `class_name` |
+| `modot unused` | Lists files nothing seems to use. It can't see paths that scripts build while running |
+| `modot import "art/*.png"` | Shows import settings |
+| `modot import "art/*.png" mipmaps/generate=true` | Changes them and imports again |
+
+Files are named from the top of the project, as `art/a.png` or `res://art/a.png`. Names with `..`, and names that
+lead out of the project through a link, are refused. An import note that names a file outside the project or outside
+`.godot/imported` is refused too, before anything is deleted.
+
+modot never follows a link out of the project, and won't move a link. Godot's own import does follow links, and
+may write `.uid` and `.import` files where they lead, so `move`, `uses`, `unused` and `import` warn with `links_out` when
+the project holds such a link.

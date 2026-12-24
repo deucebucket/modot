@@ -14,8 +14,9 @@ import zlib
 from pathlib import Path
 from unittest import mock
 
-from modot import package, trial
+from modot import filing, make, package, ready, trial
 from modot.cli import differences, film, parse_moves, shorten
+from modot.doc import doc
 from modot.platform import ModotError, drawing_mode, find_godot, start_display
 from modot.ready import import_new, refuse_broken
 from modot.platform import find_xvfb
@@ -225,11 +226,7 @@ class Playing(unittest.TestCase):
 
     def test_new_art_is_imported_once(self):
         picture = self.game / "dot.png"
-        def draw(color):
-            row = b"\0" + bytes(color) * 4
-            chunk = lambda kind, body: struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
-            picture.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 4, 4, 8, 2, 0, 0, 0))
-                                + chunk(b"IDAT", zlib.compress(row * 4)) + chunk(b"IEND", b""))
+        draw = lambda color: picture.write_bytes(tiny_png(color))
         draw((255, 0, 0))
         self.assertEqual(import_new(self.game), ["dot.png"])
         self.assertEqual(import_new(self.game), [])
@@ -332,6 +329,25 @@ class Playing(unittest.TestCase):
         self.assertEqual(report["bots"]["bot"]["still_playing"], [2, 2, 2, 2, 0])  # both end in the last slice
 
 
+BOSS = """extends Node2D
+signal died
+@export var hp := 10
+@export var names: Array[String]
+@export var spots: Array[Vector2]
+@export var scores: Dictionary[String, int]
+@export var pals: Array[Node2D]
+@export var paths: Array[NodePath]
+@export var weapon: Weapon
+"""
+
+
+def tiny_png(color=(255, 0, 0)):
+    chunk = lambda kind, body: struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+    row = b"\0" + bytes(color) * 4
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 4, 4, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(row * 4)) + chunk(b"IEND", b""))
+
+
 def read_png(path):
     """Returns (width, height, pixel function) for the plain RGB or RGBA files Godot writes."""
     data = Path(path).read_bytes()
@@ -358,6 +374,445 @@ def read_png(path):
         rows.append(row)
         above = row
     return width, height, lambda x, y: tuple(rows[y][x * size:x * size + 3])
+
+
+class Docs(unittest.TestCase):
+    def test_looking_things_up(self):
+        self.assertIn("start(time_sec: float = -1) -> void", doc(["Timer.start"])["found"][0]["is"])
+        self.assertEqual(doc(["characterbody2d.position"])["found"][0]["in"], "Node2D")
+        self.assertIn("Supported types: int, float", doc(["lerp"])["found"][0]["about"])
+        self.assertEqual(doc(["@export"])["found"][0]["kind"], "annotation")
+        self.assertEqual(len(doc(["Timer.TimerProcessCallback"])["found"][0]["values"]), 2)
+        self.assertIn("signals", doc(["Timer"]))
+        self.assertIn("from Node", doc(["Timer"], everything=True))
+        with self.assertRaises(ModotError) as caught:
+            doc(["Timer.strat"])
+        self.assertIn("start", caught.exception.extra["alike"])
+
+    def test_searching(self):
+        names = lambda words: [hit["name"] for hit in doc(words.split())["search"]]
+        self.assertEqual(names("move and slide")[0], "CharacterBody2D.move_and_slide")
+        self.assertIn("StyleBoxFlat.corner_radius_top_left", names("rounded corners"))
+
+
+class Making(unittest.TestCase):
+    """New projects, and changes to scenes, resources, settings and files."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.kept = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.kept.cleanup)
+        make.new(Path(cls.kept.name) / "fresh", "Fresh")
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.game = Path(temp.name) / "game"
+        shutil.copytree(Path(self.kept.name) / "fresh", self.game)
+
+    def edit(self, *steps, file="main.tscn"):
+        return make.edit(self.game, file, steps, False)
+
+    def nodes(self, file="main.tscn"):
+        return {n["node"]: n for n in self.edit(file=file)["nodes"]}
+
+    def test_a_new_project_plays(self):
+        session = Session(self.game, self.game.parent / "session")
+        self.addCleanup(session.stop)
+        self.assertTrue(check(self.game)["ok"])
+        session.start()
+        events, ticks = parse_moves("hold right 1s")
+        self.assertAlmostEqual(session.ask({"cmd": "play", "events": events, "ticks": ticks})["state"]["player_x"], 500, 1)
+        self.assertEqual(session.ask({"cmd": "play", "ticks": 120, "bot": "res://modot/bot.gd"})["state"]["player_x"] // 1, 600)
+        with self.assertRaises(ModotError):
+            make.new(self.game, None)  # not empty
+
+    def test_building_up_a_scene(self):
+        self.edit("add Node2D Arm in Player", "move Player/Body in Player/Arm", "copy Player Twin", "set Twin.position.x = 500",
+                  "group Twin enemies", "add Label Score", "set Score.text = Hello there", "set Score.horizontal_alignment = Center",
+                  "add Timer Clock", "set Clock.process_callback = Timer.TIMER_PROCESS_PHYSICS", "unique Clock",
+                  "connect Clock.timeout -> Player.queue_free")
+        nodes = self.nodes()
+        self.assertEqual(nodes["Twin"]["set"]["position"], "Vector2(500, 300)")
+        self.assertEqual(nodes["Twin"]["groups"], ["enemies"])
+        self.assertIn("Twin/Arm/Body", nodes)
+        self.assertEqual(nodes["Score"]["set"], {"text": "Hello there", "horizontal_alignment": 1})
+        self.assertEqual(self.edit()["connected"], ["Clock.timeout -> Player.queue_free"])
+        self.assertTrue(check(self.game)["ok"])
+
+    def test_nothing_is_saved_when_a_step_fails(self):
+        before = (self.game / "main.tscn").read_text()
+        for step, hint in (("set Player.positon = Vector2(1, 2)", "alike"), ("set Player.position = 5", "wants Vector2"),
+                           ("remove Nope", "nodes"), ("add Sprit2D X", "Sprite2D"), ("paint Player red", "examples"),
+                           ("connect Player.nope -> .queue_free", "signals"), ("call Player.set_velocity(1, 2, 3)", "arguments"),
+                           ("set Player.script = res://nope.gd", "nope.gd")):
+            with self.assertRaises(ModotError) as caught:
+                self.edit("group Player heroes", step)
+            self.assertIn(hint, str(caught.exception) + json.dumps(caught.exception.extra), step)
+        self.assertEqual((self.game / "main.tscn").read_text(), before)
+
+    def test_scenes_inside_scenes_and_paths_that_follow(self):
+        self.edit("new Node2D Enemy", "add Sprite2D Look", file="enemy.tscn")
+        self.edit("add res://enemy.tscn Foe", "add RemoteTransform2D Leash", "set Leash.remote_path = ../Player", "rename Player Hero")
+        nodes = self.nodes()
+        self.assertEqual(nodes["Foe"]["scene"], "res://enemy.tscn")
+        self.assertNotIn("Foe/Look", nodes)  # still an instance, not a copy
+        self.assertEqual(nodes["Leash"]["set"]["remote_path"], 'NodePath("../Hero")')
+        with self.assertRaises(ModotError):
+            self.edit("remove Foe/Look")
+
+    def test_resources(self):
+        result = self.edit("new SpriteFrames", 'call .add_animation("run")', 'call .set_animation_speed("run", 12.0)',
+                           "call .get_animation_names()", file="run.tres")
+        self.assertEqual(result["results"], ['PackedStringArray("default", "run")'])
+        self.edit("add AnimatedSprite2D Runner", "set Runner.sprite_frames = res://run.tres")
+        with self.assertRaises(ModotError) as caught:
+            self.edit('call Runner.sprite_frames.add_animation("jump")')
+        self.assertIn("run.tres", str(caught.exception))  # it would not have been saved
+
+    def test_sheets_tiles_and_sound(self):
+        (self.game / "sheet.png").write_bytes(tiny_png())  # 4 x 4 pixels
+        import_new(self.game)
+        self.edit("new SpriteFrames", "frames run from res://sheet.png 2x2 at 12", "frames hit from res://sheet.png 2x2 only 1-2 once",
+                  file="hero.tres")
+        frames = {a["name"]: a for a in self.edit(file="hero.tres")["set"]["animations"]}
+        self.assertEqual({n: (len(a["frames"]), a["speed"]) for n, a in frames.items()}, {'&"run"': (4, 12), '&"hit"': (2, 10)})
+        self.edit("new TileSet", "tiles res://sheet.png 2x2 solid", file="walls.tres")
+        self.edit("add TileMapLayer Map", "set Map.tile_set = res://walls.tres", "paint Map 0,300 to 400,302 with 1,1",
+                  "paint Map 0,300 with nothing", "set Map.position = Vector2(0, 0)", "add RigidBody2D Ball",
+                  "set Ball.position = Vector2(100, 500)", "add CollisionShape2D Round in Ball", "set Ball/Round.shape = new CircleShape2D")
+        session = Session(self.game, self.game.parent / "session")
+        self.addCleanup(session.stop)
+        session.start()
+        session.ask({"cmd": "play", "ticks": 120})
+        self.assertAlmostEqual(session.ask({"cmd": "feel", "node": "Ball"})["position"][1], 590, delta=1.5)  # landed on it
+        for wrong in ("frames run from res://sheet.png 3x1", "frames run from res://sheet.png 2x2 only 2-9"):
+            with self.assertRaises(ModotError):
+                self.edit(wrong, file="hero.tres")
+        with self.assertRaises(ModotError):
+            self.edit("paint Map 0,0 with 7,7")
+        made = make.settings(self.game, ["bus Music -6 to Master", "bus Drums to Music"])["results"]
+        self.assertEqual(made, ["Master: 0.0 dB", "Music: -6.0 dB to Master", "Drums: 0.0 dB to Music"])
+        self.assertEqual(len(make.settings(self.game, ["unbus Drums"])["results"]), 2)
+
+    def test_settings(self):
+        make.settings(self.game, ["set display/window/size/viewport_width = 640", "action jump key:Space pad:a stick:left_y-",
+                                  "autoload Score res://player.gd"])
+        shown = make.settings(self.game, [])["changed_from_default"]
+        self.assertEqual(shown["display/window/size/viewport_width"], 640)
+        self.assertEqual(len(shown["input/jump"]), 3)
+        self.assertIn("autoload/Score", shown)
+        make.settings(self.game, ["unaction jump", "unautoload Score", "reset display/window/size/viewport_width"])
+        self.assertFalse({"input/jump", "autoload/Score", "display/window/size/viewport_width"}
+                         & set(make.settings(self.game, [])["changed_from_default"]))
+        with self.assertRaises(ModotError) as caught:
+            make.settings(self.game, ["set display/window/size/viewport_widht = 640"])
+        self.assertIn("display/window/size/viewport_width", caught.exception.extra["alike"])
+
+    def test_moving_files_keeps_the_game_whole(self):
+        (self.game / "dot.png").write_bytes(tiny_png())
+        import_new(self.game)
+        self.edit("add Sprite2D Dot", "set Dot.texture = res://dot.png")
+        self.assertEqual(filing.uses(self.game, "dot.png")["used_by"], ["res://main.tscn"])
+        filing.imports(self.game, ["*.png", "mipmaps/generate=true"])
+        filing.move(self.game, "dot.png", "art/ball.png")
+        self.assertEqual(filing.move(self.game, "player.gd", "actors/hero.gd")["updated"], ["res://main.tscn"])
+        self.assertEqual(filing.move(self.game, "actors", "people")["updated"], ["res://main.tscn"])
+        self.assertEqual(self.nodes()["Dot"]["set"]["texture"], "res://art/ball.png")
+        self.assertIn("mipmaps/generate=true", (self.game / "art/ball.png.import").read_text())
+        self.assertEqual(import_new(self.game), [])
+        self.assertTrue(check(self.game)["ok"], check(self.game))
+        self.assertEqual(filing.unused(self.game)["unused"], [])
+        with self.assertRaises(ModotError) as caught:
+            filing.imports(self.game, ["art/ball.png", "nope=1"])
+        self.assertIn("mipmaps/generate", caught.exception.extra["settings"])
+
+
+class Keeping(unittest.TestCase):
+    """Editing never loses anything quietly. Each of these once said "saved" and dropped something."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.kept = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.kept.cleanup)
+        game = Path(cls.kept.name) / "fresh"
+        make.new(game, "Keeping")
+        (game / "boss.gd").write_text(BOSS)
+        (game / "weapon.gd").write_text("class_name Weapon\nextends Resource\n\n@export var damage := 1\n")
+        import_new(game)
+        make.edit(game, "foe.tscn", ["new Node2D Foe", "add Node2D Body", "add Timer Clock", "add Node2D Hand in Body",
+                                     "connect Clock.timeout -> .queue_redraw"], False)
+        make.edit(game, "boss.tscn", ["new Node2D Boss", "set .script = res://boss.gd", "set .hp = 999", "add Node2D Pal",
+                                      "add res://foe.tscn Foe", "connect .died -> Pal.hide"], False)
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.game = Path(temp.name) / "game"
+        shutil.copytree(Path(self.kept.name) / "fresh", self.game)
+
+    def edit(self, *steps, file="boss.tscn"):
+        return make.edit(self.game, file, steps, False)
+
+    def text(self, file="boss.tscn"):
+        return (self.game / file).read_text()
+
+    def refused(self, *steps, file="boss.tscn"):
+        """Says no, and leaves the file alone."""
+        before = self.text(file)
+        with self.assertRaises(ModotError, msg=steps) as caught:
+            self.edit(*steps, file=file)
+        self.assertEqual(self.text(file), before)
+        return str(caught.exception) + json.dumps(caught.exception.extra)
+
+    def test_a_scene_with_broken_parts_is_not_saved(self):
+        (self.game / "boss.gd").write_text(BOSS + "\nfunc oops(:\n")
+        self.assertIn("boss.gd", self.refused("add Node2D New"))
+        (self.game / "boss.gd").write_text(BOSS.replace("hp", "health"))
+        self.assertIn("hp", self.refused("add Node2D New"))
+        (self.game / "boss.gd").write_text(BOSS)
+        (self.game / "foe.tscn").unlink()
+        self.assertIn("foe.tscn", self.refused("add Node2D New"))
+
+    def test_a_missing_part_deep_inside(self):
+        foe = self.text("foe.tscn").replace('[node name="Foe"', '[ext_resource type="Texture2D" path="res://gone.png" id="9_gone"]\n\n'
+                                             '[node name="Foe"', 1)
+        (self.game / "foe.tscn").write_text(foe + '\n[node name="Look" type="Sprite2D" parent="."]\ntexture = ExtResource("9_gone")\n')
+        self.assertIn("gone.png", self.refused("add Node2D New"))
+
+    def test_a_different_resource_is_not_the_same(self):
+        (self.game / "same.gd").write_text(
+            "extends SceneTree\n\nfunc _initialize() -> void:\n"
+            f"\tvar hand: Object = load({json.dumps(make.HAND.resolve().as_posix())}).new()\n"
+            "\tvar small := CircleShape2D.new()\n\tsmall.radius = 5\n\tvar big := CircleShape2D.new()\n\tbig.radius = 6\n"
+            "\tvar alike := CircleShape2D.new()\n\talike.radius = 5\n"
+            "\tprint(\"same: \", JSON.stringify([hand._same(small, big), hand._same(small, alike), hand._same(small, RectangleShape2D.new())]))\n"
+            "\thand.free()\n\tquit()\n")
+        said = subprocess.run([make.find_importer(), "--headless", "--path", str(self.game), "--script", "res://same.gd"],
+                              capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL).stdout
+        self.assertIn("same: [false,true,false]", said)
+
+    def test_import_notes_cant_reach_outside(self):
+        victim = self.game.parent / "victim.txt"
+        victim.write_text("keep me")
+        (self.game / "dot.png").write_bytes(tiny_png())
+        (self.game / "text.csv").write_text("keys,en\nHI,Hello\n")
+        import_new(self.game)
+        for name, line in (("dot.png.import", "dest_files=["), ("text.csv.import", "files=[")):
+            note = self.game / name
+            note.write_text(note.read_text().replace("\n" + line, "\n" + line + '"res://../victim.txt", ', 1))
+            self.assertIn("res://../victim.txt", note.read_text())
+        before = self.text("dot.png.import")
+        for move in (("dot.png", "art/dot.png"), ("text.csv", "words/text.csv")):
+            with self.assertRaises(ModotError):
+                filing.move(self.game, *move)
+            self.assertTrue((self.game / move[0]).is_file())
+        with self.assertRaises(ModotError):
+            filing.imports(self.game, ["dot.png", "mipmaps/generate=true"])
+        self.assertEqual(self.text("dot.png.import"), before)
+        self.assertEqual(victim.read_text(), "keep me")
+
+    def test_a_project_reached_through_a_link(self):
+        link = self.game.parent / "link"
+        try:
+            link.symlink_to(self.game, target_is_directory=True)
+        except OSError:
+            self.skipTest("this system can't make links here")
+        (self.game / "lib").mkdir()
+        (self.game / "lib/base.gd").write_text("extends Node\n")
+        (self.game / "lib/derived.gd").write_text('extends "base.gd"\n')
+        self.assertEqual(filing.uses(link, "lib/base.gd")["used_by"], ["res://lib/derived.gd"])
+        with self.assertRaises(ModotError):
+            filing.move(link, "lib/base.gd", "base.gd")
+
+    def test_links_out_of_the_project_are_not_followed(self):
+        outside = self.game.parent / "outside"
+        outside.mkdir()
+        (outside / "theirs.gd").write_text("extends Node\n")
+        try:
+            (self.game / "out").symlink_to(outside, target_is_directory=True)
+        except OSError:
+            self.skipTest("this system can't make links here")
+        for move in (("out/theirs.gd", "theirs.gd"), ("weapon.gd", "out/weapon.gd"), ("weapon.gd", "out/"),
+                     ("weapon.gd", "out/../weapon2.gd"), ("out/../weapon.gd", "weapon2.gd")):
+            with self.assertRaises(ModotError, msg=move):
+                filing.move(self.game, *move)
+        for made in ("out/made.tscn", "out/../made.tscn"):
+            with self.assertRaises(ModotError, msg=made):
+                make.edit(self.game, made, ["new Node2D Made"], False)
+        self.assertFalse((self.game / "made.tscn").exists())
+        with self.assertRaises(ModotError):
+            filing.uses(self.game, "out/theirs.gd")
+        self.assertEqual(sorted(p.name for p in outside.iterdir()), ["theirs.gd"])
+        self.assertTrue((self.game / "weapon.gd").is_file())
+
+    def test_a_move_never_reaches_through_a_link(self):
+        outside = self.game.parent / "outside"
+        outside.mkdir()
+        (outside / "x.gd").write_text('extends Node\nvar art := "res://a.png"\n')
+        (self.game / "a.png").write_bytes(tiny_png())
+        import_new(self.game)
+        try:
+            (self.game / "link").symlink_to(outside, target_is_directory=True)
+            (self.game / "round").symlink_to(self.game, target_is_directory=True)  # a link back into the project
+            (self.game / "trap.gd").symlink_to(outside / "x.gd")  # a file of its own outside
+        except OSError:
+            self.skipTest("this system can't make links here")
+        moved = filing.move(self.game, "a.png", "b.png")
+        self.assertEqual(moved["links_out"], ["res://link", "res://trap.gd"])  # Godot's own import does follow them
+        self.assertEqual((outside / "x.gd").read_text(), 'extends Node\nvar art := "res://a.png"\n')
+        self.assertTrue((self.game / "b.png").is_file())
+        filing.imports(self.game, ["b.png", "mipmaps/generate=true"])  # the link round in a circle is read once
+        self.assertEqual(filing.uses(self.game, "b.png")["used_by"], [])
+        # Were a file outside ever listed, the move is refused before it changes anything, not half way.
+        def follows_links(folder):
+            for at, folders, names in os.walk(folder, followlinks=True):
+                folders[:] = [f for f in folders if f not in (".godot", "round")]
+                yield from (Path(at) / n for n in names if not n.startswith("."))
+
+        (self.game / "c.gd").write_text('extends Node\nvar art := "res://b.png"\n')
+        (outside / "x.gd").write_text('extends Node\nvar art := "res://b.png"\n')
+        before = {f: f.read_bytes() for f in [*follows_links(self.game), outside / "x.gd"]}
+        with mock.patch("modot.filing.files", follows_links), self.assertRaises(ModotError):
+            filing.move(self.game, "b.png", "d.png")
+        self.assertEqual({f: f.read_bytes() for f in before}, before)
+        self.assertFalse((self.game / "d.png").exists())
+
+    def test_a_link_to_the_folder_that_moves(self):
+        (self.game / "sub").mkdir()
+        (self.game / "sub/y.gd").write_text("extends Node\n")
+        (self.game / "sub/x.gd").write_text('extends "res://sub/y.gd"\n')
+        (self.game / "other.gd").write_text('extends "res://sub/y.gd"\n')
+        try:
+            (self.game / "ln").symlink_to(self.game / "sub", target_is_directory=True)  # sorts before sub
+        except OSError:
+            self.skipTest("this system can't make links here")
+        listed = [f.relative_to(self.game).as_posix() for f in ready.files(self.game)]
+        self.assertIn("sub/x.gd", listed)
+        self.assertFalse(any(name.startswith("ln/") for name in listed), listed)  # each file once, by its own path
+        filing.move(self.game, "sub", "sub2")
+        self.assertFalse((self.game / "sub").exists())
+        for name in ("sub2/x.gd", "other.gd"):
+            self.assertEqual(self.text(name), 'extends "res://sub2/y.gd"\n', name)
+
+    def test_links_dont_move(self):
+        (self.game / "sub/lib").mkdir(parents=True)
+        (self.game / "sub/lib/x.gd").write_text("extends Node\n")
+        for notes in (self.game / "notes.txt", self.game.parent / "notes.txt"):
+            notes.write_text("see res://sub/lib/x.gd\n")
+        try:  # inside the project now, but outside once the folder is one level higher
+            (self.game / "sub/lib/peek.txt").symlink_to(Path("..") / ".." / "notes.txt")
+        except OSError:
+            self.skipTest("this system can't make links here")
+        self.assertEqual((self.game / "sub/lib/peek.txt").resolve(), (self.game / "notes.txt").resolve())
+        with self.assertRaises(ModotError) as refused:
+            filing.move(self.game, "sub/lib", "lib")
+        self.assertIn("res://sub/lib/peek.txt", refused.exception.extra["links"])
+        self.assertEqual((self.game.parent / "notes.txt").read_text(), "see res://sub/lib/x.gd\n")
+        self.assertEqual((self.game / "notes.txt").read_text(), "see res://sub/lib/x.gd\n")
+        self.assertTrue((self.game / "sub/lib/x.gd").is_file())
+
+    def test_the_files_id_stays(self):
+        first = self.text().split("\n")[0]
+        self.assertIn('uid="uid://', first)
+        self.edit("add Node2D New")
+        self.assertEqual(self.text().split("\n")[0], first)
+
+    def test_the_inside_of_another_scene(self):
+        for step in ("set Foe/Body.position = Vector2(5, 5)", "group Foe/Body enemies", "add Node2D Deep in Foe/Body",
+                     "connect Foe/Clock.timeout -> .hide"):
+            self.assertIn("editable Foe", self.refused(step))
+        self.edit("editable Foe", "set Foe/Body.position = Vector2(5, 5)", "group Foe/Body enemies", "add Node2D Deep in Foe/Body",
+                  "connect Foe/Clock.timeout -> .hide")
+        for wanted in ("position = Vector2(5, 5)", "enemies", 'name="Deep"', 'method="hide"', "editable path"):
+            self.assertIn(wanted, self.text())
+        self.edit("copy Foe Twin")
+        self.assertNotIn("queue_redraw", self.text())  # comes with the scene, and must not be doubled
+        self.assertIn('[editable path="Twin"]', self.text())  # the copy keeps its changes
+
+    def test_inherited_scenes(self):
+        (self.game / "child.tscn").write_text('[gd_scene format=3]\n\n[ext_resource type="PackedScene" path="res://foe.tscn" id="1"]\n\n'
+                                              '[node name="Child" instance=ExtResource("1")]\n')
+        self.edit("set Body.position = Vector2(7, 7)", "add Node2D Extra", file="child.tscn")
+        self.assertIn("Vector2(7, 7)", self.text("child.tscn"))
+        for step in ("rename Body Torso", "remove Clock"):
+            self.assertIn("comes from the scene this one inherits", self.refused(step, file="child.tscn"))
+        self.refused("disconnect Clock.timeout -> .queue_redraw", file="child.tscn")
+
+    def test_typed_lists_and_own_classes(self):
+        self.edit('set .names = ["a", "b"]', "set .spots = [Vector2(1, 2)]", 'set .scores = {"a": 1}', 'set .pals = [node("Pal")]',
+                  "set .weapon = new Weapon", "set .weapon.damage = 7")
+        for wanted in ('Array[String](["a", "b"])', "Vector2(1, 2)", '"a": 1', 'NodePath("Pal")', "damage = 7"):
+            self.assertIn(wanted, self.text())
+        self.refused("set .weapon = new CircleShape2D")
+        self.refused('set .spots = ["left"]')
+
+    def test_renames_reach_lists_and_text_is_left_alone(self):
+        self.edit('set .paths = [NodePath("Pal")]', "add Label Sign", 'set Sign.text = "Use Node.PROCESS_MODE_ALWAYS here"', "set Pal.name = Buddy")
+        self.assertIn('NodePath("Buddy")', self.text())
+        self.assertIn("Use Node.PROCESS_MODE_ALWAYS here", self.text())
+
+    def test_steps_that_fail_inside_godot(self):
+        self.refused('call Pal.set_position("abc")')
+        self.refused("move Pal at 50")
+        self.refused("set Pal.owner = null")
+        for step in ("autoload 2bad res://boss.gd", "autoload Art res://icon.svg", "action jump key:A deadzone ."):
+            with self.assertRaises(ModotError):
+                make.settings(self.game, [step])
+        make.settings(self.game, ["action save key:Meta+S"])
+        self.assertRegex(self.text("project.godot"), r'"meta_pressed": ?true')  # Godot 4.6 writes no space
+
+    def test_moving(self):
+        write = lambda name, text: (self.game / name).write_bytes(text.encode())
+        (self.game / "lib").mkdir()
+        write("lib/base.gd", "extends Node\n")
+        write("lib/derived.gd", 'extends "base.gd"\n')
+        self.assertEqual(filing.uses(self.game, "lib/base.gd")["used_by"], ["res://lib/derived.gd"])
+        with self.assertRaises(ModotError):
+            filing.move(self.game, "lib/base.gd", "base.gd")
+        with self.assertRaises(ModotError):
+            filing.uses(self.game, "Boss.gd")  # the finished game would not find it either
+        write("opener.gd", 'extends Node\r\nvar at := "res://lib"\r\nvar one := "res://weapon.gd"\r\n')
+        filing.move(self.game, "lib", "code")
+        filing.move(self.game, "weapon.gd", "things/")
+        self.assertEqual((self.game / "opener.gd").read_bytes(),
+                         b'extends Node\r\nvar at := "res://code"\r\nvar one := "res://things/weapon.gd"\r\n')
+        write("text.csv", "keys,en,de\nHI,Hello,Hallo\n")
+        import_new(self.game)
+        make.settings(self.game, ['set internationalization/locale/translations = PackedStringArray("res://text.en.translation")'])
+        filing.move(self.game, "text.csv", "words/all.csv")
+        self.assertTrue((self.game / "words/all.en.translation").is_file())
+        self.assertFalse((self.game / "text.en.translation").exists())
+        self.assertIn("res://words/all.en.translation", self.text("project.godot"))
+
+    def test_a_failed_import_puts_the_old_settings_back(self):
+        (self.game / "dot.png").write_bytes(tiny_png())
+        import_new(self.game)
+        note = self.game / "dot.png.import"
+        before = note.read_text()
+
+        def godot_refuses(project, *_, **__):  # as Godot marks a file it could not import with these settings
+            if "mipmaps/generate=true" in note.read_text():
+                note.write_text(note.read_text().replace("[remap]\n", "[remap]\n\nvalid=false\n", 1))
+
+        def godot_fails(project, *_, **__):
+            if "mipmaps/generate=true" in note.read_text():
+                raise ModotError("The import failed.")
+
+        for godot in (godot_refuses, godot_fails):
+            with mock.patch("modot.filing.import_new", godot), self.assertRaises(ModotError):
+                filing.imports(self.game, ["dot.png", "mipmaps/generate=true"])
+            self.assertEqual(note.read_text(), before, godot.__name__)
+
+    def test_bad_import_settings_change_nothing(self):
+        (self.game / "dot.png").write_bytes(tiny_png())
+        import_new(self.game)
+        filing.imports(self.game, ["dot.png", "mipmaps/generate=true"])
+        before = self.text("dot.png.import")
+        for bad in ("compress/mode=banana", "mipmaps/generate=7"):
+            with self.assertRaises(ModotError):
+                filing.imports(self.game, ["dot.png", bad])
+        self.assertEqual(self.text("dot.png.import"), before)
 
 
 class Building(unittest.TestCase):

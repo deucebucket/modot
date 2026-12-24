@@ -8,6 +8,9 @@ For using modot on a game, read [skills/modot/SKILL.md](skills/modot/SKILL.md) i
 | `modot/session.py` | Starts a game, finds it again, talks to it, reads its errors |
 | `modot/ready.py` | Imports new art and refuses broken scripts before a game starts |
 | `modot/tests_of_game.py` | `test`: runs the game's own tests |
+| `modot/make.py`, `modot/hand.gd` | `new`, `edit` and `project`: reads the steps, and carries them out inside Godot |
+| `modot/doc.py`, `tools/make_docs.py` | `doc`, and what packs Godot's class reference into `godot_docs.json.xz`. Run it again for a new Godot |
+| `modot/filing.py` | `move`, `uses`, `unused` and `import` |
 | `modot/package.py` | `build`: packages the finished game |
 | `modot/platform.py` | Everything that differs between systems: programs, folders, displays |
 | `modot/eye.gd` | Takes pictures and works out where things are in them |

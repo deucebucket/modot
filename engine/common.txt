@@ -36,4 +36,4 @@ module_zip_enabled=yes
 d3d12=no
 metal=no
 angle=no
-lto=none
+lto=full

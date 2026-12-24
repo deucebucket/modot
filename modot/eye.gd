@@ -50,10 +50,11 @@ func _survey_node(node: Node, found: Array[Dictionary]) -> void:
 			if "text" in node and str(node.text) != "":
 				entry["text"] = str(node.text).left(80)
 			found.append(entry)
-	elif node is VisualInstance3D and node.is_visible_in_tree():
-		var camera := tree.root.get_camera_3d()
+	# Named in quotes, because the trimmed Godot has no 3D and would refuse a script that uses its types.
+	elif node.is_class("VisualInstance3D") and node.is_visible_in_tree():
+		var camera: Node = tree.root.call("get_camera_3d")
 		if camera != null and not camera.is_position_behind(node.global_position):
-			var at := stretch * camera.unproject_position(node.global_position)
+			var at: Vector2 = stretch * camera.unproject_position(node.global_position)
 			found.append({"name": str(tree.current_scene.get_path_to(node)), "type": node.get_class(),
 				"rect": Rect2(at, Vector2.ZERO)})
 	for child in node.get_children():
@@ -123,7 +124,8 @@ func report(found: Array[Dictionary], size: Vector2i) -> Dictionary:
 
 ## Which renderer made the picture, since a different one than players use can look different.
 func _drawn_by() -> String:
-	var method := "OpenGL" if RenderingServer.get_rendering_device() == null else "Vulkan, Metal or D3D12"
+	var modern: bool = RenderingServer.has_method("get_rendering_device") and RenderingServer.call("get_rendering_device") != null
+	var method := "Vulkan, Metal or D3D12" if modern else "OpenGL"
 	if RenderingServer.has_method("get_current_rendering_method"):
 		method = RenderingServer.call("get_current_rendering_method")
 	return "%s on %s" % [method, RenderingServer.get_video_adapter_name()]

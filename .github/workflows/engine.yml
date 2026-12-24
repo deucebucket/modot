@@ -45,7 +45,7 @@ jobs:
         id: built
         with:
           path: out
-          key: engine-${{ matrix.what }}-${{ matrix.system.name }}-${{ env.GODOT }}-${{ hashFiles('engine/common.txt', 'engine/no-editor.patch', format('engine/{0}.txt', matrix.what)) }}
+          key: engine-${{ matrix.what }}-${{ matrix.system.name }}-${{ env.GODOT }}-${{ hashFiles('engine/common.txt', 'engine/no-editor.patch', 'engine/cut.sh', format('engine/{0}.txt', matrix.what)) }}
       - name: Get what Godot needs to build
         if: steps.built.outputs.cache-hit != 'true'
         run: |
@@ -55,7 +55,7 @@ jobs:
           fi
           python -m pip install -q scons==4.11.1 zstandard
           git -c core.autocrlf=false clone -q --depth 1 --branch "$GODOT" https://github.com/godotengine/godot source
-          git -C source apply ../engine/no-editor.patch
+          engine/cut.sh source ${{ matrix.what }}
       - name: Build
         if: steps.built.outputs.cache-hit != 'true'
         run: |

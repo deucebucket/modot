@@ -370,7 +370,7 @@ def run(args):
     import_now_asked = args.command == "import" and not args.words  # it imports itself, and says what failed
     starts = not import_now_asked and (
         args.command in ("start", "check", "test", "try", "curve", "build", "edit", "project", "move", "uses", "unused", "import", "debug")
-        or args.command != "stop" and session.info() is None)
+        or args.command not in ("stop", "log") and session.info() is None)
     imported = import_new(project) if starts else []
     fresh = starts and args.command in ("play", "film", "profile", "look", "feel", "do", "eval")
     result = perform(args, project, session)
@@ -429,6 +429,8 @@ def perform(args, project, session):
             result.update(unlike_player(session))
         errors = read_errors(session.log)
         return {**result, "errors": errors} if errors else result
+    if args.command == "log":
+        return session.output(args.lines)
     if args.command == "stop":
         return {"stopped": session.stop()}
     if session.info() is None:
@@ -612,6 +614,8 @@ def build_parser():
         command.add_argument("--arg", action="append", default=[], help="extra game argument, e.g. --arg=--meta=2")
 
     commands.add_parser("check", help="load every script and scene and list what is broken")
+    log = commands.add_parser("log", help="the last lines the game printed")
+    log.add_argument("--lines", type=int, default=40, help="how many of the last lines (default 40)")
     commands.add_parser("stop", help="close the game")
     for command in commands.choices.values():  # these work after the command as well
         command.add_argument("-p", "--project", default=argparse.SUPPRESS, help=argparse.SUPPRESS)

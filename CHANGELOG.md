@@ -13,6 +13,14 @@ What is planned is in the [milestones](https://github.com/deucebucket/modot/mile
 - **`modot move`**, **`uses`**, **`unused`** and **`import`** do what the editor's FileSystem and Import docks do.
 - **`modot doc`** looks up or searches Godot 4.8's whole class reference, without a network.
 - A game without a main scene says so at once.
+- **`modot eval`** runs GDScript inside the running game and returns the last line's value, what it printed and what
+  changed. `play --until '<condition>'` stops as soon as something is true.
+- **`modot debug`** plays a new game under Godot's debugger and stops at the first script error, or at a line, with
+  the call stack and every variable. `debug --slowest` lists the script functions that take the time.
+- `play` takes key combinations (`key ctrl+s`), actions held part way (`hold right@0.5 1s`), and a finger
+  (`touch`, `swipe`).
+- The game's keys and mouse buttons are bound once to a device of modot's own, so no `play` starts with an action
+  just released, and a person at the same computer can't press them.
 
 ## 0.4.0
 

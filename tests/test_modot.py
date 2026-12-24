@@ -1,6 +1,7 @@
 """Runs against real Godot and the tiny game in tests/game."""
 
 import getpass
+import io
 import json
 import os
 import shutil
@@ -15,12 +16,13 @@ from pathlib import Path
 from unittest import mock
 
 from modot import filing, make, package, ready, trial
-from modot.cli import differences, film, parse_moves, shorten
+from modot.cli import differences, film, main, parse_moves, shorten
+from modot.debugging import breakpoints
 from modot.doc import doc
 from modot.platform import ModotError, drawing_mode, find_godot, start_display
 from modot.ready import files, import_new, import_now, refuse_broken
 from modot.platform import find_xvfb
-from modot.session import Session, check, dotnet_missing, project_renderer, read_errors
+from modot.session import Session, check, find_project, dotnet_missing, project_renderer, read_errors
 from modot.tests_of_game import run_tests
 
 # How to draw in tests: hidden, window, or off to skip them where there is no screen.
@@ -59,6 +61,32 @@ class Moves(unittest.TestCase):
         events, _ = parse_moves("drag 0 0 to 10 20 2, scroll down 2")
         self.assertEqual([e for e in events if "point" in e], [{"tick": 0, "point": [0, 0]}])
         self.assertEqual(sum(e.get("button") == "wheel_down" and e["down"] for e in events), 2)
+
+    def test_strength_key_combinations_and_fingers(self):
+        events, _ = parse_moves("hold right@0.5+key:ctrl+shift+s+mouse:left 1s, key shift+1")
+        self.assertEqual([e for e in events if e["down"]], [
+            {"tick": 0, "action": "right", "down": True, "strength": 0.5}, {"tick": 0, "key": "ctrl+shift+s", "down": True},
+            {"tick": 0, "button": "left", "down": True}, {"tick": 60, "key": "shift+1", "down": True}])
+        events, ticks = parse_moves("touch Start 1s, swipe 0 0 to 30 -15 50ms")
+        self.assertEqual(events[:2], [{"tick": 0, "touch": True, "down": True, "point": "Start"},
+                                      {"tick": 60, "touch": True, "down": False}])
+        self.assertEqual([e["move"] for e in events if "move" in e], [[10, -5]] * 3)
+        self.assertEqual((events[-1], ticks), ({"tick": 65, "touch": True, "down": False}, 66))
+        for text in ("hold right@2 1s", "hold right@half 1s", "hold key:w@0.5 1s", "touch", "swipe 1 2 3 4"):
+            with self.assertRaises(ModotError):
+                parse_moves(text)
+
+    def test_breakpoints_are_named_as_godot_names_them(self):
+        with tempfile.TemporaryDirectory() as folder:
+            project = Path(folder)
+            (project / "my scripts").mkdir()
+            (project / "my scripts/player.gd").write_text("extends Node\n\n# hello\nfunc _ready():\n\tpass\n")
+            for place in ("my scripts/player.gd:5", "./my scripts/player.gd:5", "res://my scripts/player.gd:5",
+                          str(project / "my scripts/player.gd") + ":5"):
+                self.assertEqual(breakpoints(project, [place]), ["res://my%20scripts/player.gd:5"])
+            for place in ("my scripts/player.gd:3", "my scripts/player.gd:2", "player.gd:5", "my scripts/player.gd", "../x.gd:1"):
+                with self.assertRaises(ModotError):
+                    breakpoints(project, [place])
 
     def test_the_renderer_a_game_is_made_for(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -429,6 +457,249 @@ def tiny_png(color=(255, 0, 0)):
     row = b"\0" + bytes(color) * 4
     return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 4, 4, 8, 2, 0, 0, 0))
             + chunk(b"IDAT", zlib.compress(row * 4)) + chunk(b"IEND", b""))
+
+
+CONTROLS_GAME = """extends Node2D
+## Keys, mouse, fingers, eval and the debugger, with known answers.
+
+var ticks := 0
+var hp := 10
+var clicks := []
+var saved := false
+var touches := 0
+var swiped := Vector2.ZERO
+var released := 0
+
+
+func _ready() -> void:
+	add_to_group("modot")
+	var key := InputEventKey.new()
+	key.physical_keycode = KEY_D
+	InputMap.add_action("move_right")
+	InputMap.action_add_event("move_right", key)
+	var combination := InputEventKey.new()
+	combination.keycode = KEY_S
+	combination.ctrl_pressed = true
+	InputMap.add_action("save")
+	InputMap.action_add_event("save", combination)
+	$Buy.pressed.connect(func() -> void: clicks.append("buy"))
+	if "--tease" in OS.get_cmdline_user_args():
+		printraw("debug> ")
+
+
+func _input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.pressed:
+		clicks.append(event.button_index)
+	elif event is InputEventScreenTouch and event.pressed:
+		touches += 1
+	elif event is InputEventScreenDrag:
+		swiped += event.relative
+
+
+func _physics_process(_delta: float) -> void:
+	ticks += 1
+	slow_thing()
+	$Player.position.x += 4 * Input.get_action_strength("move_right")
+	if Input.is_action_just_pressed("save"):
+		saved = true
+	if Input.is_action_just_released("ui_right") or Input.is_action_just_released("move_right"):
+		released += 1
+	if $Player.position.x > 420 and ticks % 10 == 0:
+		hurt(3)
+
+
+func slow_thing() -> int:
+	var sum := 0
+	for i in 3000:
+		sum += i
+	return sum
+
+
+func hurt(amount: int) -> void:
+	var left := hp - amount
+	if left < 0:
+		var nobody: Node = null
+		nobody.queue_free()
+	hp = left
+
+
+func modot_state() -> Dictionary:
+	return {"x": $Player.position.x, "hp": hp, "clicks": clicks, "name": $Name.text, "saved": saved,
+		"touches": touches, "swiped": [swiped.x, swiped.y], "released": released}
+"""
+
+CONTROLS_SCENE = """[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://main.gd" id="1"]
+
+[node name="Main" type="Node2D"]
+script = ExtResource("1")
+
+[node name="Player" type="Node2D" parent="."]
+position = Vector2(400, 50)
+
+[node name="Buy" type="Button" parent="."]
+offset_left = 100.0
+offset_top = 100.0
+offset_right = 200.0
+offset_bottom = 140.0
+text = "Buy it"
+
+[node name="Name" type="LineEdit" parent="."]
+unique_name_in_owner = true
+offset_left = 100.0
+offset_top = 200.0
+offset_right = 300.0
+offset_bottom = 230.0
+"""
+
+
+class Controls(unittest.TestCase):
+    """Keys, mouse, fingers, eval and the debugger, through the whole command as an agent runs it."""
+
+    @classmethod
+    def setUpClass(cls):
+        temp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(temp.cleanup)
+        cls.game = Path(temp.name) / "controls"
+        cls.game.mkdir()
+        (cls.game / "project.godot").write_text('config_version=5\n\n[application]\n\nconfig/name="controls"\n'
+                                                'run/main_scene="res://main.tscn"\n')
+        (cls.game / "main.gd").write_text(CONTROLS_GAME)
+        (cls.game / "main.tscn").write_text(CONTROLS_SCENE)
+
+    def run_modot(self, *args):
+        printed = io.StringIO()
+        printed.reconfigure = lambda **_: None
+        with mock.patch("sys.stdout", printed), mock.patch("sys.argv", ["modot", *args, "-p", str(self.game)]), \
+                mock.patch.dict(os.environ, MODOT_DRAW="off", MODOT_SESSION="controls"), self.assertRaises(SystemExit) as ended:
+            main()
+        return json.loads(printed.getvalue()), ended.exception.code
+
+    def start(self):
+        self.assertEqual(self.run_modot("start")[1], 0)
+        self.addCleanup(self.run_modot, "stop")
+
+    def changed(self, moves, *options):
+        answer, code = self.run_modot("play", moves, *options)
+        self.assertEqual(code, 0, answer)
+        return answer["changed"]
+
+    def value(self, code, *options):
+        answer, status = self.run_modot("eval", code, *options)
+        self.assertEqual((status, answer.get("errors")), (0, None), answer)
+        return answer["value"]
+
+    def test_keys_strength_and_combinations(self):
+        self.start()
+        self.assertEqual(self.changed("hold key:d 0.2s")["x"], [400, 448])
+        self.assertEqual(self.changed("hold right@0.5 0.2s")["x"], [448, 472])  # right finds move_right
+        self.assertEqual(self.changed("key ctrl+s")["saved"], [False, True])
+        self.assertEqual(self.changed('click Name, type "a", key shift+1, key shift+a, tap key:space')["name"], ["", "a!A "])
+
+    def test_no_play_starts_with_an_action_just_released(self):
+        self.start()
+        for _ in range(2):
+            self.assertNotIn("released", self.changed("wait 0.1s"))
+        self.assertEqual(self.changed("hold key:d 0.1s, wait 0.1s")["released"], [0, 1])  # and it does hear one
+
+    def test_fingers(self):
+        self.start()
+        changed = self.changed("touch Buy, swipe 100 300 to 300 350 0.5s")
+        self.assertEqual(changed["touches"], [0, 2])
+        self.assertEqual([round(changed[f"swiped[{i}]"][1], 3) for i in (0, 1)], [200, 50])
+        self.assertEqual(changed["clicks[1]"], [None, "buy"])  # Godot makes a mouse of the finger, as on a phone
+
+    def test_until_counts_on_the_last_tick_too(self):
+        self.start()
+        answer, _ = self.run_modot("play", "hold key:d 5s", "--until", "$Player.position.x >= 420")
+        self.assertEqual((answer["until"], answer["ticks"], answer["changed"]["x"]), (True, 5, [400, 420]))
+        answer, _ = self.run_modot("play", "wait 0.1s", "--until", "game.ticks >= 11")  # 5 ticks before, 6 now
+        self.assertEqual((answer["ticks"], answer["until"]), (6, True))
+        answer, _ = self.run_modot("play", "wait 0.1s", "--until", "game.ticks > 1000")
+        self.assertIs(answer["until"], False)
+        answer, code = self.run_modot("play", "--until", "this is not code")
+        self.assertEqual(code, 1)
+        self.assertIn("Parse Error", answer["errors"][0])
+
+    def test_eval_reads_changes_and_prints(self):
+        self.start()
+        self.assertEqual(self.run_modot("eval", "$Player.position.x = 50")[0]["changed"]["x"], [400, 50])
+        self.assertEqual(self.value("var n := 0\nfor c in scene.get_children():\n\tn += 1\nn"), 3)
+        self.assertEqual(self.run_modot("eval", 'print("hp ", game.hp)')[0]["printed"], "hp 10")
+        self.assertEqual(self.value("7 % 4"), 3)
+        self.assertEqual(self.value("$Player")["type"], "Node2D")
+        answer, code = self.run_modot("eval", "this is not code")
+        self.assertEqual(code, 1)
+        self.assertIn("Parse Error", answer["errors"][0])
+
+    def test_eval_takes_what_gdscript_takes(self):
+        self.start()
+        self.assertEqual(self.value('"costs $5, or 5%"'), "costs $5, or 5%")
+        self.assertIs(self.value("not %Name.editable"), False)
+        self.assertEqual(self.value("if %Name.editable:\n    pass\nreturn %Name.get_class()"), "LineEdit")
+        self.assertEqual(self.value("var n := 0\nfor c in scene.get_children():\n    n += 1\nn"), 3)
+        self.assertEqual(self.value("1 + 1  # two\n# and nothing more"), 2)
+        self.assertEqual(self.value("[\n    1,\n    2]"), "[1, 2]")
+        self.assertIsNone(self.value("OS.delay_msec(1)"))
+        self.assertEqual(self.value('$"Buy".text'), "Buy it")
+
+    def test_eval_answers_in_json(self):
+        """JSON has no infinity. Python would print Infinity, which other programs refuse."""
+        self.start()
+        printed = io.StringIO()
+        printed.reconfigure = lambda **_: None
+        with mock.patch("sys.stdout", printed), mock.patch.dict(os.environ, MODOT_DRAW="off", MODOT_SESSION="controls"), \
+                mock.patch("sys.argv", ["modot", "eval", "game.swiped = Vector2(INF, 0)\nINF", "-p", str(self.game)]), \
+                self.assertRaises(SystemExit):
+            main()
+        answer = json.loads(printed.getvalue(), parse_constant=self.fail)
+        self.assertEqual((answer["value"], answer["changed"]["swiped[0]"]), ("inf", [0, "inf"]))
+        self.assertEqual(self.value("Vector2(-INF, 1)"), ["-inf", 1])
+        self.assertEqual(self.value("NAN"), "nan")  # Godot would make it null
+
+    def test_eval_always_answers(self):
+        self.start()
+        session = Session.for_project(find_project(self.game), "controls")  # as modot finds it: /var is /private/var on a Mac
+        ask = lambda code, ticks=600: session.ask({"cmd": "eval", "code": code, "ticks": ticks}, timeout=60)
+        wrong = {**session.info(), "token": "0" * 32}
+        self.assertEqual(session._send(wrong, {"cmd": "eval", "code": "game.hp = 0", "ticks": 60}, timeout=10), "")
+        self.assertEqual(ask("game.hp")["value"], 10)  # refused before it ran
+        self.assertEqual(ask("var gone = Node.new()\ngone.free()\ngone")["value"], "a freed object")
+        with self.assertRaisesRegex(ModotError, "still waited after 60 ticks"):
+            ask("await tree.create_timer(3600).timeout", 60)
+        self.assertEqual(ask("await tree.create_timer(0.5).timeout\n7")["value"], 7)
+        # While code waits, the game doesn't spin as fast as it can: frames come at most every 2 ms.
+        frames = ask("var start = Time.get_ticks_msec()\nvar frames = 0\n"
+                     "while Time.get_ticks_msec() - start < 300:\n\tawait tree.process_frame\n\tframes += 1\nframes", 10 ** 6)["value"]
+        self.assertLess(frames, 200)
+        self.assertEqual(session.ask({"cmd": "feel"})["hp"], 10)
+
+    def test_debug_stops_at_errors_and_lines(self):
+        stop = self.run_modot("debug", "hold key:d 2s")[0]["stops"][0]
+        self.assertIn("null", stop["why"])
+        self.assertEqual((stop["locals"]["amount"], stop["locals"]["left"]), ("3", "-2"))
+        self.assertIn("_physics_process", stop["called_by"][1])
+        line = 1 + CONTROLS_GAME.split("\n").index("\thp = left")
+        stops = self.run_modot("debug", "hold key:d 2s", "--at", f"./main.gd:{line}", "--stops", "2", "--watch", "left * 2",
+                               "--members")[0]["stops"]
+        self.assertEqual([s["watch"]["left * 2"] for s in stops], ["14", "8"])
+        self.assertEqual([s["members"]["hp"] for s in stops], ["10", "7"])
+
+    def test_debug_names_the_slowest_functions(self):
+        answer = self.run_modot("debug", "wait 0.5s", "--slowest", "3")[0]
+        self.assertRegex(answer["slowest"][0]["function"], r"^res://main.gd:\d+ slow_thing$")
+        self.assertEqual((answer["slowest"][0]["calls"], answer["ticks"]), (30, 30))
+        self.assertLessEqual(len(answer["slowest"]), 3)
+        self.assertFalse(any("modot/" in f["function"] for f in answer["slowest"]))
+
+    def test_debug_is_not_fooled_by_what_the_game_prints(self):
+        answer, code = self.run_modot("debug", "wait 0.5s", "--arg=--tease")
+        self.assertEqual((code, answer["stops"], answer["ticks"]), (0, [], 30))
+        self.assertIn("without stopping", answer["note"])
+        stop = self.run_modot("debug", "hold key:d 2s", "--arg=--tease")[0]["stops"][0]
+        self.assertIn("null", stop["why"])
+        self.assertEqual(stop["locals"]["amount"], "3")
 
 
 def read_png(path):
@@ -1089,6 +1360,17 @@ class Pictures(unittest.TestCase):
         self.assertEqual(pixel(x + 2, y + 2), (255, 0, 0))
         for outside in ((x - 3, y + h // 2), (x + w + 3, y + h // 2), (x + w // 2, y - 3)):
             self.assertNotEqual(pixel(*outside), (255, 0, 0))
+
+    def test_the_mouse_moves_only_as_told(self):
+        """Moving the pointer of the display itself would add movements of the system's own, at times nobody chose."""
+        self.session.start(draw=DRAW)
+        turned = lambda: self.session.ask({"cmd": "feel", "node": "Main"})["turned"]
+        for moves, moved in (("point 100 100, point 300 250, turn 10 -5, wait 100ms", [310, 245]),
+                             ("point 300 250, turn 10 -5, wait 100ms", [0, 0])):
+            events, ticks = parse_moves(moves)
+            before = turned()
+            self.session.ask({"cmd": "play", "events": events, "ticks": ticks})
+            self.assertEqual([round(a - b, 3) for a, b in zip(turned(), before)], moved)
 
     def test_zoom_and_off_screen(self):
         self.session.start(draw=DRAW)

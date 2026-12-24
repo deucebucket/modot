@@ -4,10 +4,11 @@
 
 - modot is a shell command, not an MCP server or a Godot plugin.
 - Two versions, same commands. Standalone: one download from https://github.com/deucebucket/modot/releases/latest with a trimmed Godot inside, for 2D games; needs no Godot or Python. Add-on: `pipx install git+https://github.com/deucebucket/modot`, plus a Godot 4 binary on PATH or in `MODOT_GODOT`.
-- Basic loop, inside a Godot project: `modot check`, `modot start --seed 1`, `modot play "hold right 2s"`, `modot feel`. `play` also takes keys, mouse moves, clicks and typed text: `hold key:w 1s, turn 200 0, click Start, type "hi"`. Pixels in clicks are the pixels of `look`'s picture.
+- Basic loop, inside a Godot project: `modot check`, `modot start --seed 1`, `modot play "hold right 2s"`, `modot feel`. `play` also takes keys, mouse moves, clicks, typed text and a finger: `hold key:w 1s, key ctrl+s, turn 200 0, click Start, type "hi", swipe 100 300 to 300 300`. Pixels in clicks are the pixels of `look`'s picture.
 - `modot doc CharacterBody2D.move_and_slide` or `modot doc rounded corners` looks up Godot 4.8's own class reference, offline. Don't guess names.
 - `modot import` imports new art now and lists the files that failed, as `failed`, and formats Godot cannot import, as `unknown`.
 - `modot profile "<moves>"` plays like `play` and measures frame times, draw calls, memory and node counts.
+- When something goes wrong: `modot debug "hold right 2s"` stops at the first script error with the call stack and every variable, `modot eval '$Player.hp'` runs GDScript in the running game, `modot debug --slowest` lists the slowest functions. `play --until '$Player.hp < 5'` stops as soon as something is true.
 - `modot test` runs the game's own tests. `modot --session NAME ...` keeps several games open at once.
 - Game arguments: `modot start --arg=--zoom=2`, joined with `=`; the game reads them with `OS.get_cmdline_user_args()`.
 - Restart with `modot start` after editing; it imports new art and won't start with broken scripts. Read `errors` in the output even when the exit code is 0.

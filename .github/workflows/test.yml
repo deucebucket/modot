@@ -65,7 +65,7 @@ jobs:
         run: python -m pip install .
       - run: modot --version
       - name: Play without drawing
-        run: python -W ignore -m unittest -v tests.test_modot.Moves tests.test_modot.Docs tests.test_modot.Playing
+        run: python -W ignore -m unittest -v tests.test_modot.Moves tests.test_modot.Docs tests.test_modot.Playing tests.test_modot.Controls
       - name: Make a game
         run: python -W ignore -m unittest -v tests.test_modot.Making tests.test_modot.Keeping
       - name: Package a game

@@ -111,11 +111,12 @@ class Session:
             return None
         return info if reply else None
 
-    def start(self, seed=None, scene=None, game_args=(), draw="off", renderer="auto", potato=False):
+    def start(self, seed=None, scene=None, game_args=(), draw="off", renderer="auto", potato=False, debugger=None, options=()):
         """Starts the game. When it draws: on the graphics card with the game's own renderer if there is a card,
-        otherwise, or when `potato` is asked for, the light way: OpenGL, by the processor if need be."""
+        otherwise, or when `potato` is asked for, the light way: OpenGL, by the processor if need be. With a
+        `debugger`, the game runs under Godot's own debugger, with these `options`, and talks to it through pipes."""
         potato = draw != "off" and (potato or potato_asked())
-        info = self._start(seed, scene, game_args, draw, "potato" if potato else renderer)
+        info = self._start(seed, scene, game_args, draw, "potato" if potato else renderer, debugger, options)
         if draw == "off":
             return info
         screen = self._ask_quietly({"cmd": "screen"})
@@ -140,7 +141,7 @@ class Session:
         info = json.loads(self.info_file.read_text())
         return json.loads(self._send(info, request, timeout=60))
 
-    def _start(self, seed, scene, game_args, draw, renderer):
+    def _start(self, seed, scene, game_args, draw, renderer, debugger=None, options=()):
         self.stop()
         private_folder(self.folder)
         ready = self.folder / "ready"
@@ -159,12 +160,19 @@ class Session:
         if draw != "off":
             args.append(f"--modot-draw={draw}")
         command = godot_command(self.project, *args, draw=draw, renderer=renderer)
+        if debugger:
+            command[1:1] = ["--debug", *options]
         env, display = game_environment(), None
         if draw == "hidden":
             display, env["DISPLAY"] = start_display(self.folder / "display.log")
-        with open(self.log, "w") as log:
-            process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log,
+        if debugger:
+            process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                        stderr=subprocess.STDOUT, env=env, **detached())
+            debugger.attach(process, open(self.log, "wb"))
+        else:
+            with open(self.log, "w") as log:
+                process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log,
+                                           stderr=subprocess.STDOUT, env=env, **detached())
         deadline = time.time() + 60
         try:
             while not (ready.exists() and ready.read_text().strip()):
@@ -201,17 +209,27 @@ class Session:
         answer = json.loads(line)
         if info.get("potato"):
             answer["potato"] = info["potato"]
+        errors = read_errors(self.log, offset)
         if "error" in answer:
             if answer["error"] == "cannot draw":
                 answer["error"] = NO_DRAWING
-            errors = read_errors(self.log, offset)
             if errors and "errors" not in answer:
                 answer["errors"] = errors
             raise ModotError(answer.pop("error"), **answer)
-        errors = read_errors(self.log, offset)
         if errors:
             answer["errors"] = errors
+        if request["cmd"] == "eval":
+            printed = self._printed(offset)
+            if printed:
+                answer["printed"] = printed
         return answer
+
+    def _printed(self, offset):
+        """What the game printed, without its errors and their details."""
+        text = "\n".join(_log_lines(self.log, offset)) + "\n"
+        text = re.sub(r"^\s*(SCRIPT ERROR|USER ERROR|USER WARNING|ERROR|WARNING|SCRIPT WARNING):.*\n"
+                      r"(?:\s+(?:at: |GDScript backtrace|\[\d+\]).*\n?)*", "", text, flags=re.M)
+        return text.strip("\n")[:4000]
 
     def stop(self):
         info = self.info()

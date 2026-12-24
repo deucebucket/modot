@@ -163,7 +163,8 @@ def curve(project, bots, seeds, ticks, slice_ticks, show, jobs, game_args=()):
     for bot in bots:
         runs = [results[(bot, seed)] for seed in seeds]
         longest = max(len(r["points"]) for r in runs)
-        entry = {"runs": [], "still_playing": [sum(len(r["points"]) > i for r in runs) for i in range(longest)]}
+        entry = {"runs": [], "still_playing": [sum(len(r["points"]) > i + 1 or len(r["points"]) == i + 1 and not r["over"] for r in runs)
+                                              for i in range(longest)]}
         for seed, run in zip(seeds, runs):
             last = run["state"]
             entry["runs"].append({"seed": seed, "phase": last.get("phase", "over" if run["over"] else "running"),

@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 
 from .platform import (NO_DRAWING, ModotError, detached, drawing_options, find_godot, session_folder,
-                       start_display)
+                       start_display, wait_until_gone)
 
 HARNESS = Path(__file__).with_name("harness.gd")
 
@@ -167,6 +167,8 @@ class Session:
             os.kill(info["pid"], getattr(signal, "SIGKILL", signal.SIGTERM))
         if self._process and self._process.pid == info["pid"]:
             self._process.wait(timeout=30)
+        else:
+            wait_until_gone(info["pid"])
         self.info_file.unlink(missing_ok=True)
         return True
 
@@ -186,7 +188,7 @@ def check(project):
         with open(log, "w") as out:
             subprocess.run(godot_command(project, f"--modot-check={report.as_posix()}"), stdin=subprocess.DEVNULL,
                            stdout=out, stderr=subprocess.STDOUT, timeout=120)
-        errors = read_errors(log)
+        errors = sorted(read_errors(log), key=lambda line: "Could not" in line)  # causes before consequences
         if not report.exists():
             raise ModotError("Godot could not load the project.", errors=errors)
         result = json.loads(report.read_text())

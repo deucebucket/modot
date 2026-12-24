@@ -1,6 +1,7 @@
 # Fitting a game
 
-`check`, `play` with inputs and `feel <node>` work on any Godot 4 project. These additions are
+`check`, `play` with inputs and `feel <node>` work on any Godot 4 project, but `play` can't say what
+`changed` until the game reports its state. These additions are
 optional, and each unlocks more. None of them affects normal play.
 
 ## State and actions

@@ -1,7 +1,6 @@
 # Command reference
 
-Run modot inside a Godot project, or point it at one: `modot -p <folder> <command>`. The `-p` goes
-before the command. `modot <command> --help` lists the options.
+Run modot inside a Godot project, or point it at one: `modot -p <folder> <command>`. `modot <command> --help` lists the options.
 
 ## Output
 
@@ -10,6 +9,7 @@ Each command prints one JSON object on one line.
 | Key | Meaning |
 | --- | --- |
 | `error` | The command failed. Other keys may help, such as `options` or `actions` listing valid names |
+| `note` | Something worth knowing, such as that no game was running and a new one was started |
 | `imported` | New or changed art, sound and named scripts that modot had Godot import first |
 | `errors` | Godot script or engine errors logged during this command, with `[res://file.gd:line]` |
 
@@ -30,7 +30,8 @@ Repeat `--arg` for other game arguments, joined with `=`: `--arg=--meta=2`.
 
 `--draw` and `--renderer` are explained under [Pictures](#pictures).
 
-If a script or scene is broken, the game is **not started**, and `broken` lists the files.
+Any game already running is closed first. If a script or scene is broken, the new one is **not
+started**, and `broken` lists the files.
 `--anyway` starts it regardless. The check is skipped when nothing changed since it last passed.
 
 The other commands start the game themselves if it isn't running. **Use `start` again after
@@ -48,7 +49,7 @@ editing scripts, scenes or data**, because a running game keeps the old version.
 | `wait 1s` | Lets time pass |
 
 Separate moves with commas; they run in order. Names are the game's input actions. `right` also
-finds `move_right` or `ui_right`. `--bot` alone uses `res://modot/bot.gd`; a bot needs `--for`.
+finds `move_right`, the only action ending in `_right`, or `ui_right`; `used` then says which it was. `--bot` alone uses `res://modot/bot.gd`; a bot needs `--for`.
 
 Returns `ticks`, `seconds`, `over` (the run ended, which also stops `play` early), `tick_ms` (time
 per tick on this machine, without drawing) and `changed`, which maps each changed value to
@@ -147,7 +148,8 @@ change is probably noise. `endings` counts how runs ended, using `phase` from th
 
 Plays every bot on every seed. Bot names are files in `res://modot/`, without `.gd`. For each bot:
 `runs` is how each seed ended, and every metric is a list with its average at the end of each
-slice. Averages cover only runs still going, so read them next to `still_playing`.
+slice. `still_playing` counts the runs that had not ended by then. A run counts toward the averages up
+to the slice it ended in, so once runs drop out, only the strong ones are being averaged.
 
 `--jobs` is how many games run at once. The number of physical CPU cores is a good value.
 
@@ -163,13 +165,14 @@ doesn't compile and missing files, not mistakes that only happen during play.
 `modot test [NAME ...] [--limit 60s] [--jobs 2] [--arg ARG]`
 
 Runs the game's own tests: scripts in `res://tests` that extend `SceneTree`. Names pick some of
-them. `ok` is true when all passed, and `tests` has each result. A test fails if it exits with
+them. `ok` is true when all passed, and `tests` has each result: `said`, the last line it printed, or
+`output` and `errors` when it failed. A test fails if it exits with
 anything but 0, logs an error, gets stuck after a script error, or passes the `--limit`. See
 [writing tests](fitting-a-game.md#tests).
 
 ## Several games at once
 
-Each project has one running game. Name more with `--session`, before the command, or with the
+Each project has one running game. Name more with `--session`, or with the
 `MODOT_SESSION` environment variable:
 
 ```sh

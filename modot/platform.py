@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 WINDOWS = sys.platform == "win32"
@@ -128,6 +129,17 @@ def start_display(log):
         process.wait()
         raise ModotError(f"The invisible display did not start. Its log is {log}")
     return process, f":{number}"
+
+
+def wait_until_gone(pid, seconds=5):
+    """Waits for a game another command started to finish closing. Windows can't ask this way."""
+    deadline = time.monotonic() + seconds
+    while not WINDOWS and time.monotonic() < deadline:
+        try:
+            os.kill(pid, 0)
+        except OSError:
+            return
+        time.sleep(0.05)
 
 
 def detached():

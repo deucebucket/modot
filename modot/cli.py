@@ -13,7 +13,7 @@ from pathlib import Path
 from . import __version__, trial
 from .platform import ModotError, drawing_mode, picture_folder
 from .ready import import_new, refuse_broken
-from .session import Session, check, find_project
+from .session import Session, check, find_project, read_errors
 from .tests_of_game import run_tests
 
 TICKS = 60
@@ -110,7 +110,11 @@ def run(args):
     starts = args.command in ("start", "check", "test", "try", "curve") \
         or args.command != "stop" and session.info() is None
     imported = import_new(project) if starts else []
+    fresh = starts and args.command in ("play", "film", "look", "feel", "do")
     result = perform(args, project, session)
+    if fresh:
+        result["note"] = " ".join(filter(None, [
+            "No game was running, so this is a new one, from the start.", result.get("note")]))
     if imported:
         result["imported"] = imported if len(imported) <= 12 else f"{len(imported)} files"
     return result
@@ -129,11 +133,14 @@ def perform(args, project, session):
         return trial.curve(project, bots, args.seeds, round(seconds(args.time) * TICKS),
                            round(seconds(args.slice) * TICKS), args.show, args.jobs, args.arg)
     if args.command == "start":
+        session.stop()  # a refused start must not leave the old version answering
         if not args.anyway:
             refuse_broken(project, session.folder)
         session.start(seed=args.seed, scene=args.scene, game_args=args.arg,
                       draw=drawing_mode(args.draw), renderer=args.renderer)
-        return {"started": str(project), "state": session.ask({"cmd": "feel"})}
+        result = {"started": str(project), "state": session.ask({"cmd": "feel"})}
+        errors = read_errors(session.log)
+        return {**result, "errors": errors} if errors else result
     if args.command == "stop":
         return {"stopped": session.stop()}
     if session.info() is None:
@@ -168,6 +175,9 @@ def perform(args, project, session):
         result = session.ask(request)
     after = result.pop("state")
     result["changed"] = differences(before, after)
+    if "tree" in after and "scene" in after:
+        result["note"] = ("This game doesn't report its state, so `changed` can't show much. Look at one node "
+                          "with `feel <node>`, or add modot_state(): see docs/fitting-a-game.md")
     return result
 
 
@@ -234,6 +244,9 @@ def build_parser():
 
     commands.add_parser("check", help="load every script and scene and list what is broken")
     commands.add_parser("stop", help="close the game")
+    for command in commands.choices.values():  # these work after the command as well
+        command.add_argument("-p", "--project", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
+        command.add_argument("--session", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
     return parser
 
 

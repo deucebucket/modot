@@ -1,8 +1,11 @@
 """Runs against real Godot and the tiny game in tests/game."""
 
+import json
 import os
 import shutil
 import struct
+import subprocess
+import sys
 import tempfile
 import unittest
 import zlib
@@ -114,6 +117,46 @@ class Playing(unittest.TestCase):
             refuse_broken(self.game, folder)
         self.assertEqual(caught.exception.extra["broken"], ["res://bad.gd"])
 
+    def test_a_short_name_finds_the_games_own_action(self):
+        main = self.game / "main.gd"
+        main.write_text(main.read_text().replace("func _ready() -> void:", """func _ready() -> void:
+	for one in ["paddle_right", "red_fire", "blue_fire"]:
+		InputMap.add_action(one)""", 1))
+        self.session.start()
+        play = lambda name: self.session.ask({"cmd": "play", "ticks": 3, "events": [{"tick": 0, "action": name, "down": True}]})
+        self.assertEqual(play("right")["used"], {"right": "paddle_right"})
+        self.assertEqual(play("left")["used"], {"left": "ui_left"})
+        self.assertNotIn("used", play("paddle_right"))
+        with self.assertRaises(ModotError):
+            play("fire")  # two of them: say which
+
+    def test_hooks_are_not_actions_and_arguments_are_counted(self):
+        self.session.start()
+        for request in ({"name": "state"}, {"name": "break", "args": [1, 2, 3, 4]}):
+            with self.assertRaises(ModotError) as caught:
+                self.session.ask({"cmd": "do", **request})
+        self.assertIn("takes", str(caught.exception))
+        with self.assertRaises(ModotError) as caught:
+            self.session.ask({"cmd": "do", "name": "nope"})
+        self.assertNotIn("state", caught.exception.extra["actions"])
+
+    def test_command_line_says_what_happened(self):
+        def modot(*words):
+            done = subprocess.run([sys.executable, "-m", "modot", *words, "-p", str(self.game), "--session", "cli"],
+                                  capture_output=True, text=True, cwd=GAME.parent.parent, env={**os.environ, "MODOT_DRAW": "off"})
+            return json.loads(done.stdout)
+        self.addCleanup(modot, "stop")
+        self.assertIn("No game was running", modot("feel")["note"])
+        self.assertNotIn("note", modot("feel"))
+        main = self.game / "main.gd"
+        good = main.read_text()
+        main.write_text(good + "\nfunc oops(:\n")
+        self.assertIn("res://main.gd", modot("start")["broken"])
+        self.assertFalse(modot("stop")["stopped"])  # the old version is not left running
+        main.write_text(good)
+        (self.game / "extra.gd").write_text("extends Node\nfunc oops(:\n")
+        self.assertIn("started", modot("start", "--anyway"))
+
     def test_two_sessions_at_once(self):
         one, two = (Session.for_project(self.game, name) for name in ("one", "two"))
         for session in (one, two):
@@ -154,7 +197,7 @@ class Playing(unittest.TestCase):
     def test_curve_shows_each_slice(self):
         report = trial.curve(self.game, ["res://modot/bot.gd"], [1, 2], 600, 120, ["x"], 2)
         self.assertEqual(report["bots"]["bot"]["x"], [240, 480, 720, 960, 1000])
-        self.assertEqual(report["bots"]["bot"]["still_playing"], [2, 2, 2, 2, 2])
+        self.assertEqual(report["bots"]["bot"]["still_playing"], [2, 2, 2, 2, 0])  # both end in the last slice
 
 
 def read_png(path):

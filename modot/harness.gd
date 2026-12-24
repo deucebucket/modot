@@ -20,6 +20,7 @@ var _ticks_wanted := 0
 var _events: Array = []
 var _bot: RefCounted
 var _held := {}
+var _meant := {}  # names the agent used -> the action they turned out to be
 var _tick_usec := PackedInt64Array()
 var _last_usec := 0
 
@@ -114,8 +115,11 @@ func _reply(data: Dictionary) -> void:
 func _play(request: Dictionary) -> void:
 	_unplug_real_input()
 	_events = request.get("events", [])
+	_meant = {}
 	for event: Dictionary in _events:
 		var action := _resolve_action(event["action"])
+		if action != event["action"]:
+			_meant[event["action"]] = action
 		if action == "":
 			_reply({"error": "no input action '%s'" % event["action"], "actions": _own_actions()})
 			return
@@ -185,6 +189,8 @@ func _finish() -> void:
 			"p95": snappedf(sorted[int((n - 1) * 0.95)] / 1000.0, 0.01) if sorted else 0.0,
 			"max": snappedf(sorted[-1] / 1000.0, 0.01) if sorted else 0.0},
 	}
+	if _meant:
+		result["used"] = _meant
 	if _film:
 		result.erase("tick_ms")  # taking pictures would distort it
 		result["sheet_frames"] = _eye.film_sheet(_film["sheet"])
@@ -213,12 +219,16 @@ func _unplug_real_input() -> void:
 		Input.action_release(action)
 
 
-## Lets an agent say "right" whether the game calls it right, move_right or ui_right.
+## Lets an agent say "right" whether the game calls it right, move_right, paddle_right or ui_right.
 func _resolve_action(action: String) -> String:
-	for candidate: String in [action, "move_" + action, "ui_" + action]:
+	for candidate: String in [action, "move_" + action]:
 		if InputMap.has_action(candidate):
 			return candidate
-	return ""
+	var ending := InputMap.get_actions().filter(func(a: StringName) -> bool:
+		return a.ends_with("_" + action) and not a.begins_with("ui_"))
+	if ending.size() == 1:
+		return ending[0]
+	return "ui_" + action if ending.is_empty() and InputMap.has_action("ui_" + action) else ""
 
 
 func _own_actions() -> Array:
@@ -237,15 +247,17 @@ func _look(request: Dictionary) -> void:
 	var found: Array[Dictionary] = _eye.survey(_contract())
 	var target: String = request.get("node", "")
 	var focus := Rect2()
+	var same := 1
 	if target != "":
 		var matches := found.filter(func(item: Dictionary) -> bool:
 			return item["name"] == target or item["name"].get_file() == target)
 		if matches.is_empty():
 			_busy = false
 			_reply({"error": "nothing visible is called '%s'" % target,
-				"visible": found.slice(0, 40).map(func(item: Dictionary) -> String: return item["name"])})
+				"visible": _names(found).slice(0, 40)})
 			return
 		focus = matches[0]["rect"]
+		same = matches.size()
 	var overlay: CanvasLayer = _eye.overlay(found) if request.get("marks", false) else null
 	await process_frame  # lets new drawing reach the renderer; the game itself is paused
 	await process_frame
@@ -262,11 +274,20 @@ func _look(request: Dictionary) -> void:
 		image = part["image"]
 		result["crop"] = part["crop"]
 		result["zoom"] = part["zoom"]
+		if same > 1:
+			result["note"] = "%d things have this name. This is the first." % same
 	image.save_png(request["path"])
 	result["image"] = request["path"]
 	_last_command_ms = Time.get_ticks_msec()
 	_busy = false
 	_reply(result)
+
+
+func _names(found: Array) -> Array:
+	var seen := {}
+	for item: Dictionary in found:
+		seen[item["name"]] = true
+	return seen.keys()
 
 
 # --- feel / do ---
@@ -336,13 +357,20 @@ func _tree(node: Node, depth: int) -> Array:
 func _do(action: String, args: Array) -> Dictionary:
 	var node := _contract()
 	var method := "modot_" + action
-	if node == null or not node.has_method(method):
+	if node == null or not node.has_method(method) or action in ["state", "over", "marks"]:
 		var known := []
 		if node != null:
 			for entry in node.get_method_list():
-				if entry["name"].begins_with("modot_"):
+				if entry["name"].begins_with("modot_") and entry["name"] not in ["modot_state", "modot_over", "modot_marks"]:
 					known.append(entry["name"].trim_prefix("modot_"))
 		return {"error": "game has no action '%s'" % action, "actions": known}
+	for entry in node.get_method_list():
+		if entry["name"] == method:
+			var most: int = entry["args"].size()
+			var least: int = most - entry["default_args"].size()
+			if args.size() < least or args.size() > most:
+				return {"error": "'%s' takes %s, not %d" % [action, "%d arguments" % most if least == most else "%d to %d arguments" % [least, most], args.size()],
+					"arguments": entry["args"].map(func(a: Dictionary) -> String: return a["name"])}
 	return {"result": _plain(node.callv(method, args)), "state": _feel("")}
 
 

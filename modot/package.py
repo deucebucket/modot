@@ -6,10 +6,12 @@ import os
 import plistlib
 import re
 import shutil
+import struct
 import subprocess
 import tempfile
 import urllib.request
 import zipfile
+from fnmatch import fnmatch
 from pathlib import Path
 
 from . import __version__
@@ -106,6 +108,33 @@ def use_opengl(project):
     return wanted
 
 
+def _leave_out(copy, patterns):
+    """Takes what the pack leaves out from the copy itself, and from Godot's list of every file's uid, which goes
+    into the pack whole: so the names of bots and tests don't ship with the game either."""
+    patterns = [p.strip().removeprefix("res://") for p in patterns.split(",") if p.strip()]
+    gone = set()
+    for path in sorted(copy.rglob("*"), reverse=True):
+        name = path.relative_to(copy).as_posix()
+        if path.is_file() and not name.startswith(".godot/") and any(fnmatch(name, p) for p in patterns):
+            path.unlink()
+            gone.add("res://" + name)
+    cache = copy / ".godot/uid_cache.bin"
+    if not gone or not cache.is_file():
+        return
+    data, kept, at = cache.read_bytes(), [], 4
+    try:
+        for _ in range(struct.unpack_from("<I", data)[0]):
+            uid, size = struct.unpack_from("<QI", data, at)
+            path = data[at + 12:at + 12 + size]
+            at += 12 + size
+            if path.decode("utf-8") not in gone:
+                kept.append(struct.pack("<QI", uid, size) + path)
+    except (struct.error, UnicodeDecodeError):  # not the layout this was written for: Godot will make a new one
+        cache.unlink()
+        return
+    cache.write_bytes(struct.pack("<I", len(kept)) + b"".join(kept))
+
+
 def make_pack(project, pack):
     """Every resource of the game in one file. Works on a copy, so the project gains no presets.
     Returns the renderer the game is set to."""
@@ -114,6 +143,7 @@ def make_pack(project, pack):
         copy_project(project, copy)  # with .godot, so nothing is imported twice
         renderer = use_opengl(copy)
         include, exclude = _filters(project)
+        _leave_out(copy, exclude)
         (copy / "export_presets.cfg").write_text(
             PRESET.format(include=json.dumps(include), exclude=json.dumps(exclude)), encoding="utf-8")
         with open(log, "w") as out:

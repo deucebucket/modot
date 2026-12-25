@@ -1800,8 +1800,7 @@ class Building(unittest.TestCase):
         take its scripts for the game's own and write .uid files beside them."""
         installed = self.game / "venv/lib/modot"
         shutil.copytree(Path(package.__file__).parent, installed, ignore=shutil.ignore_patterns("__pycache__", "*.uid"))
-        subprocess.run([find_godot(), "--headless", "--path", str(self.game), "--import"], capture_output=True, timeout=300,
-                       env=game_environment())  # as the editor, or a first import, sees the project
+        ready._run_importer(self.game, [])  # Godot's own import, which looks at the whole project as the editor does
         self.assertEqual(sorted(p.name for p in installed.glob("*.uid")), [])
         self.assertNotIn("res://venv/lib/modot/harness.gd", check(self.game)["broken"])
 

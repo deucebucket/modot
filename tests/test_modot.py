@@ -756,6 +756,27 @@ class Playing(unittest.TestCase):
         self.assertIn("still running", result["tests"]["tests/endless"]["stopped"])
         self.assertTrue(run_tests(self.game, ["good"], 8, 1)["ok"])
 
+    def test_a_test_sets_its_own_time_limit(self):
+        tests = self.game / "tests"
+        tests.mkdir()
+        wait = "extends SceneTree\n%s\nfunc _initialize() -> void:\n\tOS.delay_msec(4000)\n\tquit()\n"
+        (tests / "short.gd").write_text(wait % "# modot: limit 2s\n## modot: --word=hello")
+        (tests / "long.gd").write_text(wait % "")
+        began = time.monotonic()
+        result = run_tests(self.game, [], 60, 2)
+        short, long = result["tests"]["tests/short"], result["tests"]["tests/long"]
+        self.assertIn("still running after 2 seconds", short["stopped"])
+        self.assertLess(short["seconds"], 3.5)
+        self.assertEqual((short["limit"], long["limit"]), (2, 60))
+        self.assertTrue(long["ok"], long)
+        self.assertLess(time.monotonic() - began, 30)
+        (tests / "short.gd").write_text("extends SceneTree\n# modot: limit 30s\n## modot: --word=hello\n\n"
+                                        "func _initialize() -> void:\n\tprint(OS.get_cmdline_user_args())\n\tquit()\n")
+        said = run_tests(self.game, ["short"], 60, 1)["tests"]["tests/short"]
+        self.assertEqual(said["limit"], 30)
+        self.assertNotIn("limit", said["said"])  # the limit is modot's, the other words are the test's
+        self.assertIn("--word=hello", said["said"])
+
     def test_try_compares_and_leaves_the_project_alone(self):
         before = (self.game / "data/things.json").read_text()
         report = trial.compare(self.game, ["data/things.json:walker.speed*=1.5"], [1, 2], 60,

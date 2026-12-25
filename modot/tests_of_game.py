@@ -11,6 +11,7 @@ from .platform import ModotError, find_godot, game_environment, own_user_data
 from .session import read_errors
 
 OPTIONS = re.compile(r"^##?\s*modot:\s*(.+)$", re.M)  # "## modot: --seed=5" in a test: arguments it needs
+LIMIT = re.compile(r"limit\s+(\d+(?:\.\d+)?)\s*(ms|s|m)?")  # "# modot: limit 15m": the test's own time limit
 IS_TEST = re.compile(r"^extends\s+(SceneTree|MainLoop)\b", re.M)
 GRACE = 3  # seconds a test may keep going after a script error, which usually means it is stuck
 
@@ -33,12 +34,24 @@ def find_tests(project, wanted):
     return found
 
 
+def header(source):
+    """What a test says about itself in its `# modot:` lines: arguments, and its own time limit."""
+    arguments, limit = [], None
+    for line in OPTIONS.findall(source):
+        own = LIMIT.fullmatch(line.strip())
+        if own:
+            limit = float(own[1]) * {"ms": 0.001, "s": 1, "m": 60, None: 1}[own[2]]
+        else:
+            arguments += line.split()
+    return arguments, limit
+
+
 def run_test(project, script, limit, game_args, user_data="fresh"):
     source = script.read_text(encoding="utf-8", errors="replace")
-    asked = OPTIONS.search(source)
+    asked, own_limit = header(source)
+    limit = own_limit or limit  # the test knows best how long it takes
     command = [find_godot(project), "--headless", "--path", str(project), "--fixed-fps", "60", "--script",
-               "res://" + script.relative_to(project).as_posix(), "--",
-               *(asked[1].split() if asked else []), *game_args]
+               "res://" + script.relative_to(project).as_posix(), "--", *asked, *game_args]
     began = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="modot-test-") as folder:
         log = Path(folder) / "log"
@@ -62,7 +75,7 @@ def run_test(project, script, limit, game_args, user_data="fresh"):
         said = [line for line in log.read_text(encoding="utf-8", errors="replace").splitlines()
                 if line.strip() and not line.startswith("Godot Engine")]
     result = {"ok": process.returncode == 0 and not stuck and not errors,
-              "seconds": round(time.monotonic() - began, 1)}
+              "seconds": round(time.monotonic() - began, 1), "limit": round(limit, 3)}
     if stuck:
         result["stopped"] = "stuck after a script error" if failed_at else f"still running after {limit:g} seconds"
     elif process.returncode:

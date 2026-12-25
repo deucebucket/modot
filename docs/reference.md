@@ -367,7 +367,8 @@ exporting the model as `.glb` needs no Blender.
 Runs the game's own tests: scripts in `res://tests` that extend `SceneTree`. Names pick some of
 them. `ok` is true when all passed, and `tests` has each result: `said`, the last line it printed, or
 `output` and `errors` when it failed. A test fails if it exits with
-anything but 0, logs an error, gets stuck after a script error, or passes the `--limit`. Tests run
+anything but 0, logs an error, gets stuck after a script error, or passes the `--limit`. A test whose script has a
+line `# modot: limit 15m` has that limit instead, and each result says its `limit` in seconds. Tests run
 headless, so what only the renderer keeps, such as a `MultiMesh`'s transforms, reads back empty. See
 [writing tests](fitting-a-game.md#tests), which says how to check what is drawn.
 Each test has a fresh user:// of its own, as games from `start` have, so tests side by side don't share saved

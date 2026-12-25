@@ -42,8 +42,10 @@ modot has a full Godot), with the same seeded play of 600 boxes in 2D and 400 in
 | player, 2D | 6.5 against 6.2 ms (+6%) | 1.0 against 1.4 s | 209 against 256 MB | the same |
 | player3d, 3D | 4.1 against 4.5 ms (-7%) | 0.9 against 1.0 s | 225 against 256 MB | the same |
 
-The computer was busy with other work while this ran, so differences of a few percent per tick are noise. Run it
-again on a quiet computer, and after every later cut:
+The computer was busy with other work while this ran (load average 26), so differences of a few percent per tick
+are noise. Seven runs each at load 50 to 80 gave -11% for the player and +2% for player3d, with the same end states
+and pictures, and 46 and 30 MB less memory. So the trimmed programs are as fast as the official one, within what
+a busy computer can tell. Run it again on a quiet computer, and after every later cut:
 
 ```sh
 python engine/measure.py --full Godot_v4.8-stable_linux.x86_64 --trimmed path/to/standalone/engine

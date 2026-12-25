@@ -33,7 +33,8 @@ On every system, on disk and as a download (a zip, as the workflow packs it), in
 3D costs the player about 12 MB on disk and 4 to 5 MB of download, and the template 9 to 11 MB and 3 to 4 MB. glTF and FBX cost the importer about 3 MB.
 
 The player and template are built for speed. Built for size instead, the player was 36 MB but took 12% or more
-longer per tick. Next to the official Godot 4.8 on Linux x86_64, with the same seeded play of 600 boxes in 2D and 400 in
+longer per tick. Next to the official Godot 4.8 on Linux x86_64 (the editor program, which is what plays games when
+modot has a full Godot), with the same seeded play of 600 boxes in 2D and 400 in
 3D that fall and pile up (`engine/measure.py`, five runs of each, taken in turns):
 
 | | time per tick | start | memory | end state, picture |

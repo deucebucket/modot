@@ -3,11 +3,13 @@
     python engine/released.py <player|player3d|importer|template|template3d> <system> [out]
 
 It compares the files the part is built from (build.sh, cut.sh, the patch and the lists of options) with those of
-the last release's tag. When they are all the same, it downloads the release's file that holds the part, checks it
-against the release's SHA256SUMS.txt, and leaves the part in `out`, as engine/build.sh would. Anything else (a
-changed file, no release, a missing file, a wrong checksum, no network) means the part must be compiled: it says
-why and leaves `out` alone. In GitHub Actions it also writes taken=true or taken=false for the next steps.
-Standard library only.
+the last release's tag. When they are all the same, it downloads the release's file that holds the part and takes
+it only if GitHub's build attestation proves that this repository's engine workflow made that very file for that
+release's tag, on GitHub's own runners (`gh attestation verify`). The release's SHA256SUMS.txt is checked too, but
+proves nothing alone: whoever can change a release's files can change that list with them. Anything else (a changed
+file, no release, no attestation, a missing file, a wrong checksum, no network, no gh) means the part must be
+compiled: it says why and leaves `out` alone. In GitHub Actions it also writes taken=true or taken=false.
+Release builds never call this: what is shipped is always compiled from source.
 """
 
 import hashlib
@@ -18,10 +20,13 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
 import urllib.request
 import zipfile
 from pathlib import Path
 
+REPOSITORY = "deucebucket/modot"  # pinned: a fork's releases and attestations are never taken
+SIGNER = f"{REPOSITORY}/.github/workflows/engine.yml"
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 PARTS = ("player", "player3d", "importer", "template", "template3d")
@@ -82,8 +87,9 @@ def unpack(what, system, data, name, out):
     else:
         with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
             for member in archive.getmembers():
-                if member.isfile() and member.name in wanted:
-                    found[wanted[member.name]] = archive.extractfile(member).read()
+                content = archive.extractfile(member) if member.isfile() and member.name in wanted else None
+                if content is not None:
+                    found[wanted[member.name]] = content.read()
     missing = sorted(set(wanted.values()) - set(found))
     if missing:
         return f"{name} lacks {', '.join(missing)}"
@@ -93,6 +99,23 @@ def unpack(what, system, data, name, out):
         (out / file).write_bytes(content)
         if not file.endswith(".txt"):
             (out / file).chmod(0o755)
+    return None
+
+
+def attested(data, name, tag):
+    """None when GitHub's attestation proves that the engine workflow of this repository made exactly `data` for
+    `tag` on GitHub's runners, otherwise why not."""
+    if shutil.which("gh") is None:
+        return "gh is not installed, so the attestation can't be checked"
+    with tempfile.TemporaryDirectory(prefix="modot-released-") as folder:
+        file = Path(folder) / name
+        file.write_bytes(data)
+        done = subprocess.run(["gh", "attestation", "verify", str(file), "--repo", REPOSITORY,
+                               "--signer-workflow", SIGNER, "--source-ref", f"refs/tags/{tag}",
+                               "--deny-self-hosted-runners"], capture_output=True, text=True, timeout=300)
+    if done.returncode:
+        said = [line for line in (done.stderr + done.stdout).splitlines() if line.strip()]
+        return f"no valid attestation for {name} from {tag}: {said[-1] if said else 'gh refused it'}"
     return None
 
 
@@ -121,10 +144,11 @@ def take(what, system, out, repository, token):
     got = hashlib.sha256(data).hexdigest()
     if got != expected[name]:
         return False, f"{name} from {tag} doesn't match its checksum: {got} against {expected[name]}"
-    problem = unpack(what, system, data, name, out)
+    problem = attested(data, name, tag) or unpack(what, system, data, name, out)
     if problem:
         return False, problem
-    return True, f"taken from {tag}'s {name} (sha256 {got[:16]}…, checked); nothing it is built from changed"
+    return True, (f"taken from {tag}'s {name} (sha256 {got[:16]}…, attested by {SIGNER} for {tag}); "
+                  "nothing it is built from changed")
 
 
 def main():
@@ -132,7 +156,7 @@ def main():
         raise SystemExit(__doc__)
     what, system = sys.argv[1], sys.argv[2]
     out = Path(sys.argv[3] if len(sys.argv) == 4 else "out").resolve()
-    repository = os.environ.get("GITHUB_REPOSITORY", "deucebucket/modot")
+    repository = REPOSITORY
     token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
     taken, how = take(what, system, out, repository, token)
     print(("Not compiled: " if taken else "Compiling, because ") + how)

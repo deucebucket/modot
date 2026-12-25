@@ -3,9 +3,10 @@ name: Standalone
 # Builds the trimmed Godot and standalone modot. A pushed tag also makes a release.
 # A pull request that changes the engine builds Linux x86_64 only while it is worked on (never as a draft), and
 # every system once when it gets the label `ready`. A tag, and a run started by hand, build every system.
-# A part whose sources (build.sh, cut.sh, the patch, its lists of options) are as in the last release is taken
-# from that release, checked against its SHA256SUMS.txt, and not compiled: so a change to packing compiles nothing.
-# The tests of every pull request take their engines from the last release the same way.
+# A tag compiles everything from source, with no cache, and the release attests every file it ships. Elsewhere, a
+# part whose sources (build.sh, cut.sh, the patch, its lists of options) are as at the last release's tag is taken
+# from that release when its attestation proves this workflow made it for that tag (engine/released.py), and not
+# compiled: so a change to packing compiles nothing. The tests of every pull request take their engines that way too.
 on:
   push:
     tags: ["v*"]  # a release, and nothing else
@@ -52,16 +53,17 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      # The engine only changes when these files do, so most runs reuse the last build.
+      # The engine only changes when these files do, so most runs reuse the last build. Never a release's.
       - uses: actions/cache@v4
         id: built
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
         with:
           path: out
           key: engine-${{ matrix.what }}-${{ matrix.system.name }}-${{ matrix.system.os }}-${{ hashFiles('engine/common.txt', 'engine/no-editor.patch', 'engine/cut.sh', 'engine/build.sh', format('engine/{0}.txt', matrix.what)) }}
       # Anything doubtful (a changed source, no release, a missing file, a wrong checksum) means: compile. It says why.
-      - name: Take it from the last release, if nothing it is built from changed
+      - name: Take it from the last release, if nothing it is built from changed and its attestation holds
         id: released
-        if: steps.built.outputs.cache-hit != 'true'
+        if: steps.built.outputs.cache-hit != 'true' && !startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}
         run: python engine/released.py ${{ matrix.what }} ${{ matrix.system.name }} out
@@ -193,8 +195,11 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: standalone
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: write
+      id-token: write  # to sign the attestation
+      attestations: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -209,4 +214,12 @@ jobs:
           [ "$GITHUB_REF_NAME" = "v$version" ] || { echo "The tag is $GITHUB_REF_NAME but the code says $version"; exit 1; }
           rm -f parts/modot-player-* parts/modot-player3d-* parts/modot-importer-*
           (cd parts && sha256sum * > SHA256SUMS.txt)
+      # Proof that this workflow made these very files from this tag, on GitHub's runners. engine/released.py takes
+      # nothing from a release without it.
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: parts/*
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
           gh release create "$GITHUB_REF_NAME" parts/* --title "modot ${GITHUB_REF_NAME#v}" --generate-notes

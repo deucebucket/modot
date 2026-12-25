@@ -1169,9 +1169,27 @@ class EngineFromRelease(unittest.TestCase):
                 return json.dumps(release).encode()
             return files[url.rsplit("/", 1)[1]]
 
+        # The attestation stands for what the engine workflow made: the real archive, and nothing else.
+        made = hashlib.sha256(self.archive).hexdigest()
+        attest = lambda data, name, tag: None if hashlib.sha256(data).hexdigest() == made else "no valid attestation"
         with mock.patch.object(self.released, "fetch", fetch), \
-                mock.patch.object(self.released, "unchanged_since", lambda tag, what: changed):
+                mock.patch.object(self.released, "unchanged_since", lambda tag, what: changed), \
+                mock.patch.object(self.released, "attested", attest):
             return self.released.take("player", "linux-x86_64", self.out, "someone/modot", None)
+
+    def test_the_attestation_is_pinned(self):
+        """gh is asked about this repository's engine workflow and the release's tag, on GitHub's own runners."""
+        with mock.patch.object(self.released.shutil, "which", lambda name: "/usr/bin/gh"), \
+                mock.patch.object(self.released.subprocess, "run") as run:
+            run.return_value = subprocess.CompletedProcess([], 1, "", "no attestations found")
+            self.assertIn("no attestations found", self.released.attested(b"data", "x.zip", "v9.9.9"))
+        command = run.call_args[0][0]
+        for pinned in (["--repo", "deucebucket/modot"], ["--source-ref", "refs/tags/v9.9.9"],
+                       ["--signer-workflow", "deucebucket/modot/.github/workflows/engine.yml"]):
+            self.assertEqual(command[command.index(pinned[0]):command.index(pinned[0]) + 2], pinned)
+        self.assertIn("--deny-self-hosted-runners", command)
+        with mock.patch.object(self.released.shutil, "which", lambda name: None):
+            self.assertIn("gh is not installed", self.released.attested(b"data", "x.zip", "v9.9.9"))
 
     def test_an_unchanged_part_is_taken_and_checked(self):
         taken, how = self.take()
@@ -1187,6 +1205,10 @@ class EngineFromRelease(unittest.TestCase):
             "has no SHA256SUMS.txt": dict(assets=("modot-standalone-linux-x86_64.tar.gz",)),
             "doesn't list": dict(sums="0" * 64 + "  something-else.zip\n"),
         }
+        # Swapped, with SHA256SUMS.txt changed to match: whoever can change a release's files can do both.
+        swapped = self.archive[:-1] + bytes([self.archive[-1] ^ 1])
+        cases["no valid attestation"] = dict(archive=swapped,
+                                             sums=f"{hashlib.sha256(swapped).hexdigest()}  modot-standalone-linux-x86_64.tar.gz\n")
         for why, case in cases.items():
             with self.subTest(why):
                 taken, how = self.take(**case)

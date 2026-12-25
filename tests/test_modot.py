@@ -526,9 +526,12 @@ class Playing(unittest.TestCase):
         folder = self.game.parent / "session"
         refuse_broken(self.game, folder)
         (self.game / "bad.gd").write_text('extends Node\nvar x: int = "no"\n')
+        self.assertEqual(refuse_broken(self.game, folder), ["res://bad.gd"])  # nothing loads it: only a warning
+        main = self.game / "main.gd"
+        main.write_text(main.read_text() + '\nconst BAD = preload("res://bad.gd")\n')
         with self.assertRaises(ModotError) as caught:
             refuse_broken(self.game, folder)
-        self.assertEqual(caught.exception.extra["broken"], ["res://bad.gd"])
+        self.assertIn("res://bad.gd", caught.exception.extra["broken"])
 
     def test_a_short_name_finds_the_games_own_action(self):
         main = self.game / "main.gd"

@@ -16,6 +16,7 @@ If `modot --version` fails, install it: https://raw.githubusercontent.com/deuceb
 modot check                                # do all scripts and scenes load?
 modot import                               # import new art now; `failed` lists what Godot could not use
 modot start --seed 1                       # restart: a running game keeps the OLD code and data
+                                           # refused if a script the scene loads is broken; see `broken`
 modot play "hold right 2s, tap jump"       # act, and see what changed
 modot feel Player                          # values of one node
 modot look --marks                         # see it: open the PNG at `image`

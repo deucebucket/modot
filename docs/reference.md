@@ -34,8 +34,10 @@ One that starts with a dash must be joined with `=`: `--arg=--meta=2`, not `--ar
 When the game can draw, `drawing` says what draws it: `adapter`, `vendor`, `renderer`, `driver`, and
 `software`, which is true when the pictures are made by the processor instead of a graphics card.
 
-Any game already running is closed first. If a script or scene is broken, the new one is **not
-started**, and `broken` lists the files.
+Any game already running is closed first. If a script or scene the game can load is broken, the new one is
+**not started**, and `broken` lists the files. What the game can load is the scene it starts with, the autoloads,
+and whatever they name by path, uid or `class_name`, and so on. Broken files the game never loads don't stop it:
+the game starts, and `broken_elsewhere` lists them.
 `--anyway` starts it regardless. The check is skipped when nothing changed since it last passed.
 
 `--allow-eval` lets this game take [eval](#eval), [debug](#debug) and `play --until`, which run any GDScript they are

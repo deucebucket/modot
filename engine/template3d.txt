@@ -12,3 +12,4 @@ module_vhacd_enabled=yes
 rendering_device=yes
 vulkan=yes
 module_glslang_enabled=yes
+use_volk=yes

@@ -61,7 +61,7 @@ common image, sound and font format, text in any script, TLS, ENet, WebSocket, a
 
 With 3D, in `modot-player3d` and template3d: 3D nodes, meshes, lights, shadows, fog and `WorldEnvironment`, Godot
 Physics and Jolt, 3D navigation, CSG, GridMap, and glTF loaded while the game runs. They draw with the game's own
-renderer: Forward+ and Mobile through Vulkan (Metal on macOS), with SSAO, SSIL, SDFGI, VoxelGI, volumetric fog and
+renderer: Forward+ and Mobile through Vulkan, with SSAO, SSIL, SDFGI, VoxelGI, volumetric fog and
 `RenderingDevice` for a game's own compute and drawing; Compatibility through OpenGL. Where the graphics driver has
 no Vulkan, Godot falls back to OpenGL by itself. The importer brings in glTF,
 FBX, and Blender files where Blender is installed.
@@ -72,6 +72,8 @@ FBX, and Blender files where Blender is installed.
 - the Forward+ and Mobile renderers in the 2D player and template, which draw with Compatibility (OpenGL) only.
   2D games rarely need more, and Vulkan would cost them about 10 MB
 - Direct3D 12 on Windows: Vulkan does the same job there
+- Metal on macOS. There Forward+ and Mobile need MoltenVK or another Vulkan loader installed; without one, Godot
+  draws with OpenGL, and modot's answers name it. Metal waits for a time when every part is compiled anyway
 - lightmap baking and occlusion culling
 - C#, XR, WebRTC and UPnP
 - Wayland and screen readers. On a Wayland desktop, games run through XWayland

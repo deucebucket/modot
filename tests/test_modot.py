@@ -1638,6 +1638,51 @@ class Building(unittest.TestCase):
             sums.write_text(f"{right}  {served.name}\n")
             self.assertTrue(self.real_template("linux").is_file())
 
+    def serve_template(self, sums=True):
+        """A release in a folder, with one template, and its SHA256SUMS.txt when `sums`. Returns the template."""
+        self.addCleanup(setattr, package, "RELEASE", package.RELEASE)
+        self.addCleanup(setattr, package, "data_folder", package.data_folder)
+        package.RELEASE, package.data_folder = self.temp.as_uri(), lambda: self.temp / "data"
+        served = self.temp / f"modot-template-{package.SYSTEMS['linux']}.zip"
+        with zipfile.ZipFile(served, "w") as archive:
+            archive.writestr("game", b"the real program")
+        if sums:
+            (self.temp / "SHA256SUMS.txt").write_text(f"{hashlib.sha256(served.read_bytes()).hexdigest()}  {served.name}\n")
+        patch = mock.patch.object(package, "engine_folder", lambda: None)
+        patch.start()
+        self.addCleanup(patch.stop)
+        return served
+
+    def other_zip(self, path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.writestr("game", b"something else")
+
+    def test_an_unchecked_download_is_kept_apart(self):
+        served = self.serve_template(sums=False)
+        notes = []
+        used = self.real_template("linux", unchecked=True, notes=notes)
+        self.assertEqual(used.parent.name, "unchecked")
+        with self.assertRaisesRegex(ModotError, "--allow-unchecked"):  # not taken for a checked one later
+            self.real_template("linux")
+        notes = []
+        self.assertEqual(self.real_template("linux", unchecked=True, notes=notes), used)  # kept, and still said
+        self.assertEqual(notes, [package.UNCHECKED])
+        self.assertEqual(used.read_bytes(), served.read_bytes())
+
+    def test_a_kept_download_is_checked_each_time(self):
+        served = self.serve_template()
+        kept = self.real_template("linux")
+        self.assertTrue(kept.with_name(kept.name + ".sha256").is_file())
+        self.other_zip(kept)  # changed while it was kept
+        self.assertEqual(self.real_template("linux").read_bytes(), served.read_bytes())  # downloaded again
+
+    def test_a_download_kept_without_its_digest_counts_as_unchecked(self):
+        served = self.serve_template()
+        old = self.temp / "data" / "templates" / package.__version__ / served.name
+        self.other_zip(old)  # kept by an older modot, which wrote no digest
+        self.assertEqual(self.real_template("linux").read_bytes(), served.read_bytes())
+
     def test_unknown_systems_are_named(self):
         with self.assertRaises(ModotError) as caught:
             package.build(self.game, ["amiga"], self.temp / "out")

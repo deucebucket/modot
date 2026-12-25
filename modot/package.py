@@ -80,39 +80,68 @@ def _sum_of(name):
                      url=f"{RELEASE}/SHA256SUMS.txt")
 
 
+def _sha256(path):
+    made = hashlib.sha256()
+    with open(path, "rb") as source:
+        while chunk := source.read(1 << 20):
+            made.update(chunk)
+    return made.hexdigest()
+
+
+def _fetch(url, partial):
+    """Downloads to `partial` and returns its SHA-256."""
+    made = hashlib.sha256()
+    with urllib.request.urlopen(url, timeout=60) as reply, open(partial, "wb") as out:
+        while chunk := reply.read(1 << 20):
+            made.update(chunk)
+            out.write(chunk)
+    return made.hexdigest()
+
+
 def template(system, three_d=False, unchecked=False, notes=None):
     """The program that will run the game: shipped with standalone modot, or downloaded once and checked against
-    the release's SHA256SUMS.txt. Games that use 3D get a larger one that has it. Without a SHA256SUMS.txt, as in
-    old releases, the download is used only when `unchecked`, and `notes` gets a warning."""
+    the release's SHA256SUMS.txt. Games that use 3D get a larger one that has it. A kept download is checked again
+    against the digest kept beside it each time it is used. Without a SHA256SUMS.txt, as in old releases, a download
+    is used only when `unchecked`: it is kept apart, in unchecked/, read only then, and `notes` gets a warning."""
     name = f"modot-template{'3d' if three_d else ''}-{SYSTEMS[system]}.zip"
-    for folder in filter(None, (engine_folder(), data_folder() / "templates" / __version__)):
-        if (folder / name).is_file():
-            return folder / name
-    target = data_folder() / "templates" / __version__ / name
+    shipped = engine_folder()
+    if shipped and (shipped / name).is_file():
+        return shipped / name
+    folder = data_folder() / "templates" / __version__
+    target, digest = folder / name, folder / f"{name}.sha256"
+    if target.is_file() and digest.is_file() and _sha256(target) == digest.read_text().strip():
+        return target
+    target.unlink(missing_ok=True)  # changed since, or kept before digests were: it counts as unchecked
+    digest.unlink(missing_ok=True)
+    url = f"{RELEASE}/{name}"
+    try:
+        wanted = _sum_of(name)
+    except (OSError, http.client.HTTPException) as error:
+        raise ModotError(f"Could not download what {system} games need: {error}", url=f"{RELEASE}/SHA256SUMS.txt") from None
+    if wanted is None:
+        if not unchecked:
+            raise ModotError(f"The release has no SHA256SUMS.txt, so {name} can't be checked. Not downloaded. "
+                             "Use `build --allow-unchecked` to use it anyway.", url=url)
+        if notes is not None:
+            notes.append(UNCHECKED)
+        target = folder / "unchecked" / name
+        if target.is_file():
+            return target
     target.parent.mkdir(parents=True, exist_ok=True)
     partial = target.with_suffix(f".{os.getpid()}.part")
     try:
-        wanted = _sum_of(name)
-        if wanted is None and not unchecked:
-            raise ModotError(f"The release has no SHA256SUMS.txt, so {name} can't be checked. Not downloaded. "
-                             "Use `build --allow-unchecked` to use it anyway.", url=f"{RELEASE}/{name}")
-        made = hashlib.sha256()
-        with urllib.request.urlopen(f"{RELEASE}/{name}", timeout=60) as reply, open(partial, "wb") as out:
-            while chunk := reply.read(1 << 20):
-                made.update(chunk)
-                out.write(chunk)
-        if wanted is None:
-            if notes is not None:
-                notes.append(UNCHECKED)
-        elif made.hexdigest() != wanted:
+        got = _fetch(url, partial)
+        if wanted is not None and got != wanted:
             raise ModotError(f"{name} doesn't match the release's SHA256SUMS.txt: changed or damaged on the way. "
-                             "Not used.", file=name, url=f"{RELEASE}/{name}", expected=wanted, got=made.hexdigest())
+                             "Not used.", file=name, url=url, expected=wanted, got=got)
         with zipfile.ZipFile(partial) as archive:  # a download that broke off must not be kept
             if archive.testzip():
                 raise zipfile.BadZipFile("the download is damaged")
         partial.replace(target)
+        if wanted is not None:
+            digest.write_text(wanted + "\n")
     except (OSError, http.client.HTTPException, zipfile.BadZipFile) as error:
-        raise ModotError(f"Could not download what {system} games need: {error}", url=f"{RELEASE}/{name}") from None
+        raise ModotError(f"Could not download what {system} games need: {error}", url=url) from None
     finally:
         partial.unlink(missing_ok=True)
     return target

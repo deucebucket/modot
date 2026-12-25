@@ -396,7 +396,9 @@ You don't need export presets or Godot's export templates.
 - The first build for a system downloads a small player (from modot's releases) and keeps it. Games that use 3D get
   a larger one that has it. The download must match the release's `SHA256SUMS.txt`; if it doesn't, it is not used,
   and the error names the `file`. A release without `SHA256SUMS.txt` is refused too, unless `--allow-unchecked` is
-  given: then the build goes on and `warnings` says the download wasn't checked.
+  given: then the build goes on and `warnings` says the download wasn't checked. Such a download is kept apart and
+  used only with `--allow-unchecked` again. A kept player is checked again each time it is used, and downloaded
+  again if it changed.
 - Built games use Godot's Compatibility renderer (OpenGL). If yours is set to another, a `note` says so.
 - `modot/`, `tests/` and `test/` are left out. JSON, text, CSV and config files are included. If the project
   has an `export_presets.cfg`, the first preset's own include and exclude filters are used as well.

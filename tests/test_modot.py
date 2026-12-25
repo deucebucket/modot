@@ -663,7 +663,8 @@ class Playing(unittest.TestCase):
         home = self.game.parent / "home"  # stands in for this computer's own data folder, which no test touches
         home.mkdir()
         godot = find_godot(self.game)  # found first: modot may keep Godot in the data folder that moves
-        with mock.patch.dict(os.environ, {"XDG_DATA_HOME": str(home), "APPDATA": str(home), "MODOT_GODOT": godot}):
+        with mock.patch.dict(os.environ, {"XDG_DATA_HOME": str(home), "APPDATA": str(home), "HOME": str(home),
+                                          "MODOT_GODOT": godot}):
             one, two = (Session.for_project(self.game, name) for name in ("one", "two"))
             for session in (one, two):
                 self.addCleanup(session.stop)

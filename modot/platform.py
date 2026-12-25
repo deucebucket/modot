@@ -379,23 +379,27 @@ def user_folder(project, data):
     """Where Godot puts a game's user:// when its data folder is `data`: app_userdata/<name> in Godot's own
     folder, or the project's custom folder."""
     name = _project_setting(project, "application", "config/name") or "[unnamed project]"
+    data = Path(data) / "Library/Application Support" if MAC else Path(data)
     if _project_setting(project, "application", "config/use_custom_user_dir") == "true":
         name = _project_setting(project, "application", "config/custom_user_dir_name") or name
-        place = Path(data)
+        place = data
     else:
-        place = Path(data) / ("godot" if not (WINDOWS or MAC) else "Godot") / "app_userdata"
+        place = data / ("godot" if not (WINDOWS or MAC) else "Godot") / "app_userdata"
     return place / re.sub(r'[\\/:*?"<>|]', "_", name).strip()
 
 
 def own_user_data(env, project, data, start_from=None):
     """Gives a game a user:// of its own: Godot keeps it in its data folder, which it takes from XDG_DATA_HOME
-    (APPDATA on Windows), so pointing those at a fresh `data` for this game alone changes nothing else.
+    (APPDATA on Windows, HOME's Library/Application Support on macOS), so pointing those at a fresh `data` for this
+    game alone changes nothing else.
     `start_from`: a folder copied in first, for a game that needs saved files to begin with."""
     shutil.rmtree(data, ignore_errors=True)
     Path(data).mkdir(parents=True, exist_ok=True)
     env["XDG_DATA_HOME"] = str(data)
     if WINDOWS:
         env["APPDATA"] = str(data)
+    if MAC:
+        env["HOME"] = str(data)
     folder = user_folder(project, data)
     if start_from:
         if not Path(start_from).is_dir():

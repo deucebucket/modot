@@ -298,7 +298,7 @@ def try_out(program, *options):
         with open(log, "w") as out:
             try:
                 env = game_environment()  # its saved files go in the temporary folder, not the player's own
-                env["XDG_DATA_HOME"] = env["APPDATA" if WINDOWS else "XDG_DATA_HOME"] = temp
+                env["XDG_DATA_HOME"] = env["APPDATA" if WINDOWS else "HOME" if MAC else "XDG_DATA_HOME"] = temp
                 code = subprocess.run([str(program), *options, "--headless", "--fixed-fps", "60", "--quit-after", "120"], cwd=temp,
                                       stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, timeout=60,
                                       env=env).returncode

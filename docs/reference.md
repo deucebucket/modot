@@ -24,7 +24,7 @@ Times are written `500ms`, `2s` or `3m`. The game advances 60 ticks per second o
 
 ## start
 
-`modot start [--seed N] [--scene res://x.tscn] [--draw MODE] [--renderer WHICH] [--potato] [--anyway] [--allow-eval] [--end-with-parent] [--max-time 5m] [--arg ARG]`
+`modot start [--seed N] [--scene res://x.tscn] [--draw MODE] [--renderer WHICH] [--potato] [--anyway] [--allow-eval] [--end-with-parent] [--max-time 5m] [--keep-user-data | --user-data DIR] [--arg ARG]`
 
 Starts the game, or restarts it, frozen on its first tick. `--seed` reaches the game as `--seed=N`.
 Repeat `--arg` for other game arguments. They reach the game's `OS.get_cmdline_user_args()` as given.
@@ -46,6 +46,12 @@ commands start. When they are on, the answer says so: `"eval": "code execution i
 
 The other commands start the game themselves if it isn't running. **Use `start` again after
 editing scripts, scenes or data**, because a running game keeps the old version.
+
+Each start has a fresh, empty user:// of its own, so games side by side, and runs one after another, never see
+each other's saved settings and files. `user_data` in the answer is where it is, to look at what the game saved;
+it is emptied at the next start. `--keep-user-data` uses the project's real user:// folder, as the editor does.
+`--user-data DIR` starts from a copy of DIR, for a game that needs saved files to begin with; DIR itself is not
+changed. The games of `try` and `curve` have fresh ones too.
 
 The game outlives the command that started it, on purpose, and runs until `modot stop`, or 15 minutes without a
 command. It ends itself within a few seconds when its project folder or its session folder is deleted.
@@ -356,7 +362,7 @@ exporting the model as `.glb` needs no Blender.
 
 ## test
 
-`modot test [NAME ...] [--limit 60s] [--jobs 2] [--arg ARG]`
+`modot test [NAME ...] [--limit 60s] [--jobs 2] [--keep-user-data | --user-data DIR] [--arg ARG]`
 
 Runs the game's own tests: scripts in `res://tests` that extend `SceneTree`. Names pick some of
 them. `ok` is true when all passed, and `tests` has each result: `said`, the last line it printed, or
@@ -364,6 +370,8 @@ them. `ok` is true when all passed, and `tests` has each result: `said`, the las
 anything but 0, logs an error, gets stuck after a script error, or passes the `--limit`. Tests run
 headless, so what only the renderer keeps, such as a `MultiMesh`'s transforms, reads back empty. See
 [writing tests](fitting-a-game.md#tests), which says how to check what is drawn.
+Each test has a fresh user:// of its own, as games from `start` have, so tests side by side don't share saved
+files; `--keep-user-data` and `--user-data DIR` work as for `start`.
 
 ## doc
 

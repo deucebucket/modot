@@ -365,6 +365,47 @@ def game_environment():
     return {**os.environ, "SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT": "0x0000/0x0000", "SDL_JOYSTICK_HIDAPI": "0"}
 
 
+def _project_setting(project, section, key):
+    text = (Path(project) / "project.godot").read_text(encoding="utf-8", errors="replace")
+    part = re.search(rf"^\[{section}\]$(.*?)(?=^\[|\Z)", text, re.M | re.S)
+    found = part and re.search(rf'^{re.escape(key)}=("(?:\\.|[^"\\])*"|\S+)', part[1], re.M)
+    if not found:
+        return ""
+    value = found[1]
+    return value[1:-1].replace('\\"', '"').replace("\\\\", "\\") if value.startswith('"') else value
+
+
+def user_folder(project, data):
+    """Where Godot puts a game's user:// when its data folder is `data`: app_userdata/<name> in Godot's own
+    folder, or the project's custom folder."""
+    name = _project_setting(project, "application", "config/name") or "[unnamed project]"
+    if _project_setting(project, "application", "config/use_custom_user_dir") == "true":
+        name = _project_setting(project, "application", "config/custom_user_dir_name") or name
+        place = Path(data)
+    else:
+        place = Path(data) / ("godot" if not (WINDOWS or MAC) else "Godot") / "app_userdata"
+    return place / re.sub(r'[\\/:*?"<>|]', "_", name).strip()
+
+
+def own_user_data(env, project, data, start_from=None):
+    """Gives a game a user:// of its own: Godot keeps it in its data folder, which it takes from XDG_DATA_HOME
+    (APPDATA on Windows), so pointing those at a fresh `data` for this game alone changes nothing else.
+    `start_from`: a folder copied in first, for a game that needs saved files to begin with."""
+    shutil.rmtree(data, ignore_errors=True)
+    Path(data).mkdir(parents=True, exist_ok=True)
+    env["XDG_DATA_HOME"] = str(data)
+    if WINDOWS:
+        env["APPDATA"] = str(data)
+    folder = user_folder(project, data)
+    if start_from:
+        if not Path(start_from).is_dir():
+            raise ModotError(f"--user-data: {start_from} is not a folder.")
+        shutil.copytree(start_from, folder, symlinks=True)
+    else:
+        folder.mkdir(parents=True)
+    return folder
+
+
 def detached():
     """Popen options that let the game outlive this command."""
     if WINDOWS:

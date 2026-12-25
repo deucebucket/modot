@@ -15,6 +15,7 @@
 - `modot test` runs the game's own tests, headless: what only the renderer keeps reads back empty there. `modot --session NAME ...` keeps several games open at once.
 - Game arguments: `modot start --arg=--zoom=2`, joined with `=`; the game reads them with `OS.get_cmdline_user_args()`.
 - Restart with `modot start` after editing; it imports new art and won't start with broken scripts the scene can load (others come back as `broken_elsewhere`). Read `errors` in the output even when the exit code is 0.
+- Each `start` and each `modot test` has a fresh, empty user:// of its own; `--user-data DIR` starts from a copy of DIR, `--keep-user-data` uses the project's real one.
 - A game runs until `modot stop`. From a script or a test run, use `modot start --end-with-parent` (or `--max-time 5m`) so a run that is broken off leaves no game behind.
 - `modot new mygame` makes a running project. `modot edit x.tscn "add Sprite2D Body" "set Body.position = Vector2(1, 2)"` changes scenes and resources, checked by Godot. Don't write .tscn files by hand.
 - `modot build --for windows,linux,macos` packages the finished game. The player it downloads must match the release's SHA256SUMS.txt.

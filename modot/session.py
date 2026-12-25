@@ -12,7 +12,8 @@ import time
 from pathlib import Path
 
 from .platform import (NO_DRAWING, RENDERERS, ModotError, detached, drawing_options, find_godot, game_environment,
-                       potato_asked, private_folder, session_folder, start_display, gone, command_line, began)
+                       potato_asked, private_folder, session_folder, start_display, gone, command_line, began,
+                       own_user_data)
 
 HARNESS = Path(__file__).with_name("harness.gd")
 
@@ -92,6 +93,7 @@ class Session:
         self._lifetime = []  # what ends the game besides stop, as arguments for it
         self.log = folder / "game.log"
         self._process = None  # set when this very command started the game
+        self._user_data = "fresh"  # each start has a user:// of its own
 
     @classmethod
     def for_project(cls, project, name=None):
@@ -117,13 +119,16 @@ class Session:
         return info if reply else None
 
     def start(self, seed=None, scene=None, game_args=(), draw="off", renderer="auto", potato=False, debugger=None, options=(),
-              code=False, end_with=None, max_time=None):
+              code=False, end_with=None, max_time=None, user_data="fresh"):
         """Starts the game. When it draws: on the graphics card with the game's own renderer if there is a card,
         otherwise, or when `potato` is asked for, the light way: OpenGL, by the processor if need be. With a
         `debugger`, the game runs under Godot's own debugger, with these `options`, and talks to it through pipes.
         Only with `code` does the game take eval, play --until and the debugger, which run any code.
         The game ends itself when its project or session folder is deleted; also, with `end_with`, when that process
-        ends, and with `max_time`, after so many seconds. They default to $MODOT_END_WITH and $MODOT_MAX_TIME."""
+        ends, and with `max_time`, after so many seconds. They default to $MODOT_END_WITH and $MODOT_MAX_TIME.
+        Each start has a fresh user:// of its own; `user_data` "keep" gives the project's real one, and a folder's
+        path a copy of that folder."""
+        self._user_data = user_data
         end_with = end_with or os.environ.get("MODOT_END_WITH") or None
         max_time = max_time or os.environ.get("MODOT_MAX_TIME") or None
         self._lifetime = [*([f"--modot-end-with={int(end_with)}"] if end_with else []),
@@ -179,6 +184,10 @@ class Session:
         if debugger:
             command[1:1] = ["--debug", *options]
         env, display = game_environment(), None
+        user = None
+        if self._user_data != "keep":
+            user = own_user_data(env, self.project, self.folder / "user",
+                                 None if self._user_data == "fresh" else self._user_data)
         if draw == "hidden":
             display, env["DISPLAY"] = start_display(self.folder / "display.log")
         if debugger:
@@ -201,7 +210,7 @@ class Session:
         finally:
             token_file.unlink(missing_ok=True)  # the game has read it by now, or never will
         info = {"pid": process.pid, "port": int(ready.read_text()), "token": token, "seed": seed, "draw": draw, "eval": code,
-                "began": began(process.pid)}
+                "began": began(process.pid), **({"user_data": str(user)} if user else {})}
         private_write(self.info_file, json.dumps(info))
         self._process = process
         return info

@@ -49,6 +49,7 @@ exit code is still 0. `error` (singular, exit code 1) means the command itself f
 | `curve --bots idle,bot --seeds 1,2,3,4 --show time,level` | How whole runs unfold |
 | `test [name]` | Run the game's own tests in `res://tests`. Headless: check what is drawn with `start`, `eval` and `look` instead |
 | `build [--for linux,windows,macos]` | Package the finished game. Check `starts` in the result. A download that doesn't match its checksum is refused |
+| `export [preset] [--scene res://x.tscn]` | Release build of the project's own export preset (needs Godot's export templates) |
 | `log [--lines 40]` | The last lines the game printed, also after it ended |
 | `stop` | Close the game |
 

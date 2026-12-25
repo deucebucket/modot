@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 
 from . import __version__, trial
-from . import filing, make
+from . import exporting, filing, make
 from .doc import doc
 from .debugging import Debugger, breakpoints, slowest
 from .package import SYSTEMS, build, this_system
@@ -399,7 +399,7 @@ def run(args):
     session = Session.for_project(project, args.session)
     import_now_asked = args.command == "import" and not args.words  # it imports itself, and says what failed
     starts = not import_now_asked and (
-        args.command in ("start", "check", "test", "try", "curve", "build", "edit", "project", "move", "uses", "unused", "import", "debug")
+        args.command in ("start", "check", "test", "try", "curve", "build", "edit", "project", "move", "uses", "unused", "import", "debug", "export")
         or args.command not in ("stop", "log") and session.info() is None)
     imported = import_new(project) if starts else []
     fresh = starts and args.command in ("play", "film", "profile", "look", "feel", "do", "eval")
@@ -437,6 +437,11 @@ def perform(args, project, session):
             raise ModotError("Not built: these files are broken.", broken=broken["broken"], errors=broken.get("errors", []))
         return build(project, args.systems or [this_system() or "macos"], Path(args.out).resolve() if args.out else None,
                      args.allow_unchecked)
+    if args.command == "export":
+        broken = check(project)
+        if broken["broken"]:
+            raise ModotError("Not exported: these files are broken.", broken=broken["broken"], errors=broken.get("errors", []))
+        return exporting.export(project, args.preset, args.out, args.scene)
     if args.command == "test":
         return run_tests(project, args.tests, seconds(args.limit), args.jobs, args.arg)
     if args.command == "try":
@@ -652,6 +657,11 @@ def build_parser():
     bring.add_argument("words", nargs="*", metavar="file or setting=value",
                        help="files to show the settings of, and setting=value to change them, e.g. 'art/*.png' mipmaps/generate=true")
     bring.add_argument("--all", action="store_true", help="also report importable files that failed before, not just what changed")
+
+    out = commands.add_parser("export", help="a release build of the project's own export preset, with Godot's export templates")
+    out.add_argument("preset", nargs="?", help="the preset's name (default: the first one)")
+    out.add_argument("--out", help="where the program goes (default: the preset's export path, else builds/<preset>/)")
+    out.add_argument("--scene", help="start this scene instead of the main one: writes an override.cfg beside the program")
 
     package = commands.add_parser("build", help="package the finished game for people to play")
     package.add_argument("--for", dest="systems", type=lambda s: s.split(","), help=f"any of {','.join(SYSTEMS)} (default: this one)")

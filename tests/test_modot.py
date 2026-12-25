@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import os
+import platform
 import re
 import shutil
 import socket
@@ -21,7 +22,7 @@ import zlib
 from pathlib import Path
 from unittest import mock
 
-from modot import filing, make, package, ready, trial
+from modot import exporting, filing, make, package, ready, trial
 from modot.cli import camera, differences, film, main, parse_moves, shorten
 from modot.debugging import Debugger, breakpoints
 from modot.doc import doc
@@ -1733,6 +1734,66 @@ class Building(unittest.TestCase):
         old = self.temp / "data" / "templates" / package.__version__ / served.name
         self.other_zip(old)  # kept by an older modot, which wrote no digest
         self.assertEqual(self.real_template("linux").read_bytes(), served.read_bytes())
+
+    def tiny_export_project(self, template="", arch="x86_64"):
+        """A made-up game of two scenes, each saying which it is, with one Linux export preset."""
+        game = self.temp / "tiny"
+        game.mkdir()
+        (game / "project.godot").write_text('config_version=5\n\n[application]\n\nconfig/name="Tiny"\n'
+                                            'run/main_scene="res://a.tscn"\n')
+        for name in ("a", "b"):
+            (game / f"{name}.gd").write_text(f'extends Node\n\nfunc _ready() -> void:\n\tprint("scene {name}")\n'
+                                             "\tget_tree().quit()\n")
+            (game / f"{name}.tscn").write_text(f'[gd_scene load_steps=2 format=3]\n[ext_resource type="Script" '
+                                               f'path="res://{name}.gd" id="1"]\n[node name="{name}" type="Node"]\n'
+                                               'script = ExtResource("1")\n')
+        (game / "export_presets.cfg").write_text(
+            '[preset.0]\n\nname="Laptop"\nplatform="Linux"\nrunnable=true\nexport_filter="all_resources"\n'
+            'include_filter=""\nexclude_filter=""\nexport_path=""\n\n[preset.0.options]\n\n'
+            f'custom_template/release={json.dumps(template)}\nbinary_format/embed_pck=false\n'
+            f'binary_format/architecture="{arch}"\n')
+        return game
+
+    def full_godot(self):
+        """Only the editor exports: standalone modot's players can't."""
+        try:
+            return exporting._editor()
+        except ModotError:
+            self.skipTest("no full Godot here: standalone modot can't export")
+
+    def test_export_says_what_is_missing(self):
+        game = self.tiny_export_project()
+        empty = self.temp / "home"
+        godot = self.full_godot()  # found before the home folder moves, which is where modot may keep it
+        with mock.patch.dict(os.environ, {"XDG_DATA_HOME": str(empty), "APPDATA": str(empty), "HOME": str(empty),
+                                          "MODOT_GODOT": godot}):
+            with self.assertRaises(ModotError) as caught:
+                exporting.export(game, "Laptop")
+        self.assertIn("linux_release.x86_64", str(caught.exception))
+        self.assertTrue(caught.exception.extra["template"].startswith(str(empty)), caught.exception.extra)
+        with self.assertRaises(ModotError) as caught:
+            exporting.export(game, "Phone")
+        self.assertEqual(caught.exception.extra["presets"], ["Laptop"])
+        with self.assertRaisesRegex(ModotError, "not in the project"):
+            exporting.export(game, scene="res://c.tscn")
+        (game / "export_presets.cfg").unlink()
+        with self.assertRaisesRegex(ModotError, "no export presets"):
+            exporting.export(game)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "a whole Godot stands in for the Linux template only")
+    def test_export_a_release_build_that_starts_another_scene(self):
+        arch = {"aarch64": "arm64", "arm64": "arm64"}.get(platform.machine().lower(), "x86_64")
+        game = self.tiny_export_project(self.full_godot(), arch)  # a whole Godot can stand in for the template
+        import_new(game)
+        out = self.temp / "out" / f"tiny.{arch}"
+        result = exporting.export(game, out=str(out), scene="b.tscn")
+        self.assertEqual(result["exported"], str(out))
+        self.assertTrue(Path(result["pck"]).is_file())
+        self.assertGreater(result["megabytes"], 1)
+        self.assertIn('run/main_scene="res://b.tscn"', (out.parent / "override.cfg").read_text())
+        played = subprocess.run([str(out), "--headless"], capture_output=True, text=True, timeout=120)
+        self.assertIn("scene b", played.stdout)
+        self.assertNotIn("scene a", played.stdout)
 
     def test_unknown_systems_are_named(self):
         with self.assertRaises(ModotError) as caught:

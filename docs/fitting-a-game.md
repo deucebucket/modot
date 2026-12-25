@@ -93,7 +93,13 @@ modot start --seed 5 && modot play --bot --for 1m
 `modot test` runs every script in `res://tests` that extends `SceneTree`. Call `quit()` when all is
 well and `quit(1)` when it isn't. What it prints is shown when it fails. A `## modot:` line holds
 the arguments it needs, and `# modot: limit 15m` sets its own time limit, for a test that takes much longer
-than the others. It wins over `modot test --limit`, which stays the limit of the rest:
+than the others. It wins over `modot test --limit`, which stays the limit of the rest. A helper or a
+reproduction script kept in `res://tests` that extends `SceneTree` but isn't a test gets a line
+`# modot: not a test`: `modot test` then lists it under `skipped` and runs it only when it is named.
+
+Each test, and each game `modot start` starts, has a fresh, empty user:// of its own (`--keep-user-data` and
+`--user-data DIR` change that). On macOS this is done by pointing HOME at a fresh folder for the game alone, so
+whatever the game reads from `~` there, such as fonts or ssh settings kept in the home folder, it doesn't find.
 
 ```gdscript
 # res://tests/coins.gd

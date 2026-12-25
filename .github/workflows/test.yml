@@ -76,6 +76,8 @@ jobs:
         run: python -W ignore -m unittest -v tests.test_modot.Making tests.test_modot.Keeping
       - name: Package a game
         run: python -W ignore -m unittest -v tests.test_modot.Building
+      - name: Install and update standalone modot
+        run: python -W ignore -m unittest -v tests.test_modot.Versions tests.test_modot.Installing
       - name: Pictures
         env:
           MODOT_TEST_DRAW: ${{ matrix.draw }}
@@ -83,7 +85,7 @@ jobs:
       - name: 3D
         env:
           MODOT_TEST_DRAW: ${{ matrix.draw }}
-        run: python -W ignore -m unittest -v tests.test_modot.ThreeD tests.test_modot.LookIn3D
+        run: python -W ignore -m unittest -v tests.test_modot.ThreeD tests.test_modot.LookIn3D tests.test_modot.CardRenderers
 
   # Standalone modot runs these scripts on the trimmed Godot, whose 2D player lacks 3D and much else, and refuses a
   # whole script that names a class it doesn't have. So every pull request is tested on it too, with the engines of

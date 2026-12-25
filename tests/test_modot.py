@@ -777,6 +777,18 @@ class Playing(unittest.TestCase):
         self.assertNotIn("limit", said["said"])  # the limit is modot's, the other words are the test's
         self.assertIn("--word=hello", said["said"])
 
+    def test_scripts_marked_not_a_test_are_left_out(self):
+        tests = self.game / "tests"
+        (tests / "repro").mkdir(parents=True)
+        (tests / "good.gd").write_text("extends SceneTree\n\nfunc _initialize() -> void:\n\tquit()\n")
+        (tests / "repro/crash.gd").write_text("# modot: not a test\nextends SceneTree\n\nfunc _initialize() -> void:\n"
+                                              "\tprint(\"ran\")\n\tquit(1)\n")
+        result = run_tests(self.game, [], 30, 2)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual((list(result["tests"]), result["skipped"]), (["tests/good"], ["tests/repro/crash"]))
+        named = run_tests(self.game, ["repro/crash.gd"], 30, 1)  # named, it runs
+        self.assertIn("ran", named["tests"]["tests/repro/crash"]["output"])
+
     def test_try_compares_and_leaves_the_project_alone(self):
         before = (self.game / "data/things.json").read_text()
         report = trial.compare(self.game, ["data/things.json:walker.speed*=1.5"], [1, 2], 60,

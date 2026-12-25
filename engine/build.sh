@@ -22,6 +22,9 @@ if [ ! -d source ]; then
   fi
 fi
 options=$(cat "$here/common.txt" "$here/$what.txt" | tr -d '\r')
+# 3D draws with the game's own renderer: Forward+ and Mobile through Vulkan, and through Metal on macOS, which
+# needs no Vulkan SDK there. Without a usable graphics driver, Godot falls back to OpenGL by itself.
+case "$what" in *3d) if [ "$(uname -s)" = Darwin ]; then options="$options vulkan=no metal=yes"; fi ;; esac
 # ANGLE needs the ASTC texture decoder that Godot builds for itself.
 if [ "$what" != importer ] && [ "$(uname -s)" != Linux ]; then options="$options module_astcenc_enabled=yes"; fi
 # Players of a finished game get no console window. Agents need one, to read errors.

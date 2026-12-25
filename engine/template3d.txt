@@ -9,3 +9,6 @@ module_jolt_physics_enabled=yes
 module_navigation_3d_enabled=yes
 module_meshoptimizer_enabled=yes
 module_vhacd_enabled=yes
+rendering_device=yes
+vulkan=yes
+module_glslang_enabled=yes

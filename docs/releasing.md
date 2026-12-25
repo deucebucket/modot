@@ -17,3 +17,16 @@ other one must pass `gh attestation verify` when gh is present.
 **The release after the first attested one removes that list**, in a pull request of its own, before its tag:
 from then on, the latest release and the one before it are both attested, and nothing older is needed. Removing a
 line means that version can no longer be installed with the installers, only by hand.
+
+## After merging a change to the engine
+
+A pull request can only read the compile cache of its own branch and of main, and engine.yml doesn't run on main on
+its own: it runs for a tag, or when started by hand. So **after a pull request that changes what the engine is built
+from** (`engine/build.sh`, `engine/cut.sh`, `engine/no-editor.patch`, `engine/common.txt` or a part's `.txt` list) is
+merged, start the engine workflow by hand on main, once:
+
+    gh workflow run engine.yml --ref main
+
+That compiles the changed parts on every system and keeps them in main's cache. Every later pull request then takes
+them from there instead of compiling them again, and the tests on the trimmed Godot get the new engines from that run.
+Write in the merge report that it was started, with the run's number.

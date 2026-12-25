@@ -20,4 +20,4 @@ packages = ["modot"]
 version = { attr = "modot.__version__" }
 
 [tool.setuptools.package-data]
-modot = ["*.gd", "godot_docs.json.xz"]
+modot = ["*.gd", "godot_docs.json.xz", ".gdignore"]  # .gdignore: a project that holds modot leaves its scripts alone

@@ -33,6 +33,14 @@ with tempfile.TemporaryDirectory() as temp:
     # A 3D game is played and built by the larger player and template.
     shutil.rmtree(game)
     shutil.copytree(Path(__file__).parent.parent / "tests/game3d", game)
+    # The 3D programs have the renderers of the graphics card too, so scripts that use them are fine.
+    (game / "on_the_card.gd").write_text(
+        "extends Node\n\nfunc _ready() -> void:\n"
+        "\tvar device := RenderingServer.get_rendering_device()\n"
+        "\tvar format := RDTextureFormat.new()\n"
+        "\tformat.usage_bits = RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT\n"
+        "\tvar code := RDShaderSPIRV.new()\n"
+        "\tprint(device, format, code)\n")
     assert modot("check")["ok"]
     assert "started" in modot("start")
     assert modot("feel", "Main")["type"] == "Node3D"

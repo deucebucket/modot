@@ -1217,6 +1217,50 @@ class EngineFromRelease(unittest.TestCase):
                 self.assertFalse(self.out.exists())
 
 
+class TextOnlyPushes(unittest.TestCase):
+    """A push to a pull request that changes only text since the push before starts nothing heavy in CI."""
+
+    def setUp(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("ci_changes", Path(__file__).parent.parent / "tools/ci_changes.py")
+        self.ci = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.ci)
+        self.asked = []
+
+    def decide(self, files, workflow="test", event_name="pull_request", action="synchronize", before="a" * 40):
+        def changed(old, new):
+            self.asked.append((old, new))
+            return files
+        event = {"action": action, "before": before, "after": "b" * 40}
+        return self.ci.decide(event_name, event, changed, workflow)
+
+    def test_only_text_skips_the_heavy_jobs(self):
+        heavy, why = self.decide(["README.md", "engine/README.md", "docs/reference.md"])
+        self.assertFalse(heavy)
+        self.assertIn("only text changed since aaaaaaa", why)
+        self.assertEqual(self.asked, [("a" * 40, "b" * 40)])
+        self.assertFalse(self.decide(["engine/measure.py", "CHANGELOG.md"], "engine")[0])
+
+    def test_anything_else_runs_everything(self):
+        self.assertTrue(self.decide(["README.md", "modot/cli.py"])[0])
+        self.assertIn("modot/cli.py", self.decide(["README.md", "modot/cli.py"])[1])
+        self.assertTrue(self.decide(["engine/player3d.txt"], "engine")[0])
+        self.assertTrue(self.decide(["engine/measure.py"], "test")[0])  # only the engine workflow leaves it out
+        self.assertTrue(self.decide(["install.sh"])[0])
+        self.assertTrue(self.decide([])[0])
+        self.assertTrue(self.decide(None)[0])  # a force push whose earlier commit is gone
+        self.assertTrue(self.decide(["README.md"] * 300)[0])  # more than the comparison lists
+        self.assertTrue(self.decide(["README.md"], before="0" * 40)[0])  # the first push of a branch
+
+    def test_every_other_event_runs_everything(self):
+        for event_name, action in (("pull_request", "opened"), ("pull_request", "labeled"), ("pull_request", "reopened"),
+                                   ("pull_request", "ready_for_review"), ("workflow_dispatch", None), ("push", None)):
+            heavy, why = self.decide(["README.md"], event_name=event_name, action=action)
+            self.assertTrue(heavy, (event_name, action))
+            self.assertIn("everything runs", why)
+        self.assertEqual(self.asked, [])
+
+
 class Docs(unittest.TestCase):
     def test_says_what_standalone_modot_lacks(self):
         """It plays 3D games too, with its 3D player. XR and the editor are left out of both."""

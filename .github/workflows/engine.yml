@@ -20,6 +20,7 @@ permissions:
 
 # Each job has its own group (below): a newer push stops the older packing and tests of the same pull request, but
 # waits for a compile that is under way, which then fills the cache for it. Other labels than `ready` change nothing.
+# A push that changes only text since the push before (Markdown, docs/, measure.py) skips the rest: see `changes`.
 
 env:
   # Runs started by hand on main supply the tests' engines when the engine has changed since the last release, so
@@ -27,9 +28,28 @@ env:
   KEEP_DAYS: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && 3 || 1 }}
 
 jobs:
+  # A push to a pull request that changes only text since the push before runs nothing heavy: the last run stands.
+  # Everything runs on opening, on `ready`, by hand, and when the changes can't be listed (tools/ci_changes.py).
+  changes:
+    if: github.event.action != 'labeled' || github.event.label.name == 'ready'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      heavy: ${{ steps.look.outputs.heavy }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: tools/ci_changes.py
+          sparse-checkout-cone-mode: false
+      - id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/ci_changes.py engine
+
   engine:
     name: ${{ matrix.what }} ${{ matrix.system.name }}
-    if: (github.event.action != 'labeled' || github.event.label.name == 'ready') && github.event.pull_request.draft != true
+    needs: changes
+    if: needs.changes.outputs.heavy == 'true' && github.event.pull_request.draft != true
     runs-on: ${{ matrix.system.os }}
     timeout-minutes: 350  # a compile from nothing on Windows takes hours; taken from the release, minutes
     concurrency:

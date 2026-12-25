@@ -1217,6 +1217,50 @@ class EngineFromRelease(unittest.TestCase):
                 self.assertFalse(self.out.exists())
 
 
+class EveryTestClass(unittest.TestCase):
+    """Every test class runs on every system: in a step of test.yml that names it, in its last step, or in
+    tools/test_classes.py's SKIP with the reason."""
+
+    def setUp(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("test_classes", Path(__file__).parent.parent / "tools/test_classes.py")
+        self.tc = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.tc)
+
+    def test_this_repository_has_no_class_left_out(self):
+        here = Path(__file__).parent.parent
+        classes = self.tc.test_classes((here / "tests/test_modot.py").read_text(encoding="utf-8"))
+        workflow = (here / ".github/workflows/test.yml").read_text(encoding="utf-8")
+        named = self.tc.named_in_steps(workflow)
+        self.assertEqual(self.tc.problems(classes, named, self.tc.SKIP), [])
+        self.assertIn(type(self).__name__, classes)
+        self.assertTrue("python tools/test_classes.py" in workflow, "test.yml has no step for every other test class")
+        self.assertEqual(sorted(named + self.tc.rest(classes, named, self.tc.SKIP) + list(self.tc.SKIP)),
+                         sorted(classes))
+
+    def test_a_new_class_runs_in_the_last_step(self):
+        source = "import unittest\nclass Old(unittest.TestCase): pass\nclass New(unittest.TestCase): pass\nclass Helper: pass\n"
+        workflow = "jobs:\n  test:\n    steps:\n      - run: python -m unittest tests.test_modot.Old\n  trimmed:\n" \
+                   "      - run: python -m unittest tests.test_modot.Other\n"
+        classes = self.tc.test_classes(source)
+        self.assertEqual(classes, ["Old", "New"])
+        self.assertEqual(self.tc.named_in_steps(workflow), ["Old"])  # only the four-system job counts
+        self.assertEqual(self.tc.rest(classes, ["Old"], {}), ["New"])
+        self.assertEqual(self.tc.rest(classes, ["Old"], {"New": "needs a robot arm"}), [])
+
+    def test_a_list_that_drifted_is_refused(self):
+        classes = ["Old", "New"]
+        self.assertEqual(self.tc.problems(classes, ["Old", "New"], {}), [])
+        for named, skip, said in ((["Gone"], {}, "test.yml names Gone"),
+                                  ([], {"Gone": "why"}, "SKIP names Gone"),
+                                  (["Old", "Old"], {}, "Old in more than one step"),
+                                  (["Old"], {"Old": "why"}, "Old is in SKIP and in a step"),
+                                  ([], {"New": " "}, "New without a reason")):
+            found = self.tc.problems(classes, named, skip)
+            self.assertEqual(len(found), 1, found)
+            self.assertIn(said, found[0])
+
+
 class TextOnlyPushes(unittest.TestCase):
     """A push to a pull request that only adds text to code an earlier run passed starts nothing heavy in CI;
     every doubt runs everything."""

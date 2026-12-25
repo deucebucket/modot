@@ -139,7 +139,10 @@ jobs:
           fi
           echo "Engines from run $run"
           for part in player importer template; do
-            gh run download "$run" -R "$GITHUB_REPOSITORY" -n "modot-$part-linux-x86_64" -D parts
+            gh run download "$run" -R "$GITHUB_REPOSITORY" -n "modot-$part-linux-x86_64" -D parts || {
+              echo "The engines of run $run are gone (kept 3 days) and the last release has none attested for this engine."
+              echo "Start the Standalone workflow by hand on main: it takes the engines from its cache, or compiles them."
+              exit 1; }
           done
           # Runs from before the 3D player have none. The tests that need it say they were skipped.
           for part in player3d template3d; do

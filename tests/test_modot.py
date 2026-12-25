@@ -2586,6 +2586,285 @@ class CardRenderers(unittest.TestCase):
             self.assertEqual(used, "forward_plus", info)
 
 
+# A made-up crate written as a sculta script, and a made-up tetrahedron as an ASCII STL.
+CRATE_SCRIPT = """# a crate with a lid
+crate = box(1, 1, 0.8) | bevel(vertical, 0.05) | mat("wood", color=(0.6, 0.4, 0.2))
+lid = box(1.1, 1.1, 0.1, z0=0.8) | mat("lid", color=(0.5, 0.3, 0.1))
+"""
+TETRA_STL = "solid tetra\n" + "".join(
+    f"facet normal 0 0 0\nouter loop\n" + "".join(f"vertex {x} {y} {z}\n" for x, y, z in face) + "endloop\nendfacet\n"
+    for face in (((0, 0, 0), (0, 1, 0), (1, 0, 0)), ((0, 0, 0), (1, 0, 0), (0, 0, 1)),
+                 ((0, 0, 0), (0, 0, 1), (0, 1, 0)), ((1, 0, 0), (0, 1, 0), (0, 0, 1)))) + "endsolid tetra\n"
+
+
+class ModelsThroughSculta(unittest.TestCase):
+    """Models Godot can't import, and models written as scripts, become .glb files through sculta when it's installed,
+    and are named, never left out in silence, when it isn't. (ScultaKeptToTheProject has when they may be converted.)"""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.game = Path(temp.name) / "game"
+        shutil.copytree(GAME, self.game)
+        (self.game / "models").mkdir()
+        (self.game / "models/crate.sculta").write_text(CRATE_SCRIPT)
+        (self.game / "models/tetra.stl").write_text(TETRA_STL)
+
+    def needs_sculta(self):
+        from modot.platform import find_sculta
+        if not find_sculta():
+            self.skipTest("sculta isn't installed (https://github.com/wrong-nebula/sculta); set MODOT_SCULTA or put it on PATH")
+
+    def test_without_sculta_they_are_named(self):
+        with mock.patch("modot.ready.find_sculta", return_value=None):
+            result = import_now(self.game, trust_models=True)
+        self.assertEqual(result["needs_sculta"]["files"], ["models/crate.sculta", "models/tetra.stl"])
+        self.assertIn("https://github.com/wrong-nebula/sculta", result["needs_sculta"]["how"])
+        self.assertIs(result["ok"], True)  # like art Godot has no importer for: named, and the rest goes on
+        self.assertFalse(list(self.game.rglob("*.glb")))
+
+    def test_a_script_and_a_model_become_glb_and_are_imported(self):
+        self.needs_sculta()
+        result = import_now(self.game, trust_models=True)
+        self.assertIs(result["ok"], True, result)
+        self.assertEqual(result["converted"], [{"file": "models/crate.sculta", "into": "models/crate.sculta.glb"},
+                                               {"file": "models/tetra.stl", "into": "models/tetra.stl.glb"}])
+        self.assertRegex(result["sculta"], r"^\d+\.\d+")
+        self.assertEqual(result["imported"], 2)
+        for name in ("crate.sculta.glb", "tetra.stl.glb"):
+            note = (self.game / "models" / (name + ".import")).read_text()
+            self.assertNotIn("valid=false", note)
+        self.assertNotIn("converted", import_now(self.game, trust_models=True))  # made already, and not changed since
+        # The same input gives the same .glb: made again, and made in another folder.
+        made = {name: hashlib.sha256((self.game / "models" / name).read_bytes()).hexdigest()
+                for name in ("crate.sculta.glb", "tetra.stl.glb")}
+        other = self.game.parent / "other"
+        shutil.copytree(self.game / "models", other / "models")
+        for glb in other.rglob("*.glb*"):
+            glb.unlink()
+        (other / "project.godot").write_text("")
+        ready.convert_models(other, trust=True)
+        ready.convert_models(self.game, everything=True, trust=True)
+        for name, digest in made.items():
+            self.assertEqual(hashlib.sha256((self.game / "models" / name).read_bytes()).hexdigest(), digest, name)
+            self.assertEqual(hashlib.sha256((other / "models" / name).read_bytes()).hexdigest(), digest, name)
+
+    def test_a_script_that_fails_says_why_and_reads_only_its_project(self):
+        self.needs_sculta()
+        (self.game / "models/broken.sculta").write_text("crate = box(1,\n")
+        outside = self.game.parent / "outside.stl"
+        outside.write_text(TETRA_STL)
+        (self.game / "models/reaching.sculta").write_text(f'thing = load("{outside.as_posix()}")\n')
+        result = import_now(self.game, trust_models=True)
+        self.assertIs(result["ok"], False)
+        failed = {item["file"]: item["error"] for item in result["failed"]}
+        self.assertEqual(sorted(failed), ["models/broken.sculta", "models/reaching.sculta"])
+        self.assertIn("line 2", failed["models/broken.sculta"])
+        self.assertTrue(failed["models/reaching.sculta"])
+        self.assertFalse((self.game / "models/broken.sculta.glb").exists())
+        self.assertFalse((self.game / "models/reaching.sculta.glb").exists())
+        self.assertFalse([f for f in (self.game / "models").iterdir() if f.name.startswith(".")])
+
+    def test_a_changed_script_is_made_again_before_a_game_starts(self):
+        self.needs_sculta()
+        def modot(*words):
+            done = subprocess.run([sys.executable, "-m", "modot", *words, "-p", str(self.game)],
+                                  capture_output=True, text=True, encoding="utf-8", cwd=GAME.parent.parent)
+            return json.loads(done.stdout)
+        modot("import")
+        before = (self.game / "models/crate.sculta.glb").read_bytes()
+        script = self.game / "models/crate.sculta"
+        script.write_text(CRATE_SCRIPT.replace("box(1, 1, 0.8)", "box(1, 1, 1.2)"))
+        later = time.time() + 2
+        os.utime(script, (later, later))
+        answer = modot("check")
+        self.assertEqual(answer["models"]["converted"], [{"file": "models/crate.sculta", "into": "models/crate.sculta.glb"}])
+        self.assertNotEqual((self.game / "models/crate.sculta.glb").read_bytes(), before)
+
+
+def find_sculta_here():
+    from modot.platform import find_sculta
+    return find_sculta()
+
+
+class ScultaKeptToTheProject(unittest.TestCase):
+    """sculta is a program from outside the project, run only as one: never one the project brought along, never
+    writing through a link, and kept to the project by bwrap, or converting models only when trusted."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.game = self.root / "game"
+        (self.game / "models").mkdir(parents=True)
+        (self.game / "project.godot").write_text("")
+
+    def fake_program(self, folder):
+        folder.mkdir(parents=True, exist_ok=True)
+        program = folder / ("sculta.exe" if sys.platform == "win32" else "sculta")
+        program.write_text("#!/bin/sh\necho sculta 9.9.9\n")
+        program.chmod(0o755)
+        return program
+
+    def test_sculta_is_never_taken_from_here_or_the_project(self):
+        from modot import platform as where
+        nowhere = self.root / "empty"
+        with mock.patch.object(where, "data_folder", return_value=nowhere), \
+                mock.patch.dict(os.environ, {"MODOT_SCULTA": ""}):
+            with mock.patch.dict(os.environ, {"MODOT_SCULTA": "tools/sculta"}):
+                with self.assertRaises(ModotError) as caught:
+                    where.find_sculta(self.game)
+                self.assertIn("full path", str(caught.exception))
+            self.fake_program(self.game / "tools")
+            with mock.patch.dict(os.environ, {"PATH": str(self.game / "tools")}):
+                self.assertIsNone(where.find_sculta(self.game))  # brought along by the project
+            here = self.root / "here"
+            self.fake_program(here)
+            before = os.getcwd()
+            os.chdir(here)
+            self.addCleanup(os.chdir, before)
+            for path in (os.curdir, str(here)):  # the current folder, named or not, or by Windows' own habit
+                with mock.patch.dict(os.environ, {"PATH": path}):
+                    self.assertIsNone(where.find_sculta(self.game), path)
+            installed = self.fake_program(self.root / "installed")
+            with mock.patch.dict(os.environ, {"PATH": os.pathsep.join([os.curdir, str(installed.parent)])}):
+                found = where.find_sculta(self.game)
+            self.assertTrue(os.path.isabs(found), found)
+            self.assertEqual(Path(found).resolve(), installed.resolve())
+
+    def test_bwrap_is_never_one_the_project_brought_along(self):
+        from modot import platform as where
+        name = "bwrap.exe" if sys.platform == "win32" else "bwrap"
+        for folder in (self.game / "tools", self.root / "here/tools"):
+            folder.mkdir(parents=True)
+            (folder / name).write_text("#!/bin/sh\nexit 0\n")
+            (folder / name).chmod(0o755)
+        before = os.getcwd()
+        os.chdir(self.root / "here")
+        self.addCleanup(os.chdir, before)
+        for path in (str(self.game / "tools"), "tools", os.pathsep.join(["tools", str(self.game / "tools")])):
+            with mock.patch.dict(os.environ, {"PATH": path}):
+                self.assertIsNone(where.find_program("bwrap", self.game), path)
+                if sys.platform.startswith("linux"):
+                    ready._bwrap_found.clear()
+                    self.assertIsNone(ready.bwrap(self.game), path)  # so models aren't converted on their own
+        # one installed elsewhere is taken, and each project is asked about once
+        installed = self.root / "installed"
+        installed.mkdir()
+        (installed / name).write_text("#!/bin/sh\nexit 0\n")
+        (installed / name).chmod(0o755)
+        with mock.patch.dict(os.environ, {"PATH": os.pathsep.join(["tools", str(self.game / "tools"), str(installed)])}):
+            self.assertEqual(Path(where.find_program("bwrap", self.game)).resolve(), (installed / name).resolve())
+        ready._bwrap_found.clear()
+
+    def recorded(self, jail, trust=False):
+        """convert_models with a made-up sculta that writes what it is asked to; returns its answer and the commands."""
+        asked = []
+
+        def run(command, **kwargs):
+            asked.append(list(command))
+            if "--version" in command:
+                return subprocess.CompletedProcess(command, 0, "sculta 9.9.9\n", "")
+            out = command[command.index("--out") + 1] if "--out" in command else command[-1]
+            Path(out).write_bytes(b"glTF made up")
+            return subprocess.CompletedProcess(command, 0, "{}", "")
+        (self.game / "models/crate.sculta").write_text(CRATE_SCRIPT)
+        (self.game / "models/tetra.stl").write_text(TETRA_STL)
+        with mock.patch("modot.ready.find_sculta", return_value="/opt/sculta/sculta"), \
+                mock.patch("modot.ready.bwrap", return_value=jail), mock.patch("modot.ready.subprocess.run", run):
+            result = ready.convert_models(self.game, trust=trust)
+        return result, asked
+
+    def test_without_bwrap_and_without_the_flag_no_model_is_converted(self):
+        result, asked = self.recorded(None)
+        self.assertEqual(result["needs_trust"], ["models/tetra.stl"])
+        self.assertEqual(ready.needs_trust(result["needs_trust"]),
+                         "converting models/tetra.stl needs sculta confined (bwrap on Linux); "
+                         "run `modot import --trust-models` to convert anyway")
+        self.assertFalse(any("convert" in command for command in asked))
+        self.assertFalse((self.game / "models/tetra.stl.glb").exists())
+        # a script still runs, with no files at all
+        self.assertEqual([item["file"] for item in result["converted"]], ["models/crate.sculta"])
+        script = [command for command in asked if "eval" in command][0]
+        self.assertIn("--no-fs", script)
+        self.assertNotIn("--fs-root", script)
+
+    def test_with_the_flag_it_converts(self):
+        result, asked = self.recorded(None, trust=True)
+        self.assertEqual(result["needs_trust"], [])
+        self.assertEqual(sorted(item["file"] for item in result["converted"]), ["models/crate.sculta", "models/tetra.stl"])
+        self.assertTrue(any("convert" in command for command in asked))
+        self.assertIn("--fs-root", [command for command in asked if "eval" in command][0])
+        self.assertEqual((self.game / "models/tetra.stl.glb").read_bytes(), b"glTF made up")
+
+    def test_with_bwrap_every_conversion_is_confined(self):
+        result, asked = self.recorded("/usr/bin/bwrap")
+        self.assertEqual(sorted(item["file"] for item in result["converted"]), ["models/crate.sculta", "models/tetra.stl"])
+        for command in asked:
+            if "--version" in command:
+                continue
+            self.assertEqual(command[0], "/usr/bin/bwrap")
+            project = str(self.game.resolve())
+            self.assertIn(["--ro-bind", project, project], [command[i:i + 3] for i in range(len(command))])
+            self.assertIn("--unshare-all", command)
+            self.assertNotIn(str(Path.home()), [command[i + 1] for i, word in enumerate(command) if word.endswith("bind")])
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "bwrap is for Linux")
+    def test_under_bwrap_nothing_outside_the_project_is_read_or_written(self):
+        if not ready.bwrap(self.game):
+            if os.environ.get("MODOT_TEST_BWRAP"):
+                found = shutil.which("bwrap")
+                said = found and subprocess.run(ready.sandboxed(found, "/usr/bin/true", self.root, self.root, ["true"]),
+                                                capture_output=True, text=True, timeout=30).stderr.strip()
+                self.fail(f"MODOT_TEST_BWRAP is set, but bwrap can't confine a program here: {said or 'no bwrap'}")
+            self.skipTest("bwrap isn't installed, or can't confine a program here")
+        secret = self.root / "secret.txt"
+        secret.write_text("not for the model")
+        (self.game / "models/inside.txt").write_text("in the project")
+        folder = Path(tempfile.mkdtemp(prefix=".modot-", dir=self.game / "models"))
+        self.addCleanup(shutil.rmtree, folder, True)
+        def inside(script):
+            command = ready.sandboxed(ready.bwrap(self.game), "/bin/sh", self.game, folder, ["sh", "-c", script])
+            return subprocess.run(command, capture_output=True, text=True, timeout=30)
+        self.assertEqual(inside(f"cat '{self.game.resolve()}/models/inside.txt'").stdout, "in the project")
+        for script in (f"cat '{secret.resolve()}'", "cat /etc/hostname", f"ls '{Path.home()}'",
+                       f"echo x > '{self.game.resolve()}/models/written.txt'"):
+            done = inside(script)
+            self.assertNotEqual(done.returncode, 0, script)
+            self.assertNotIn("not for the model", done.stdout)
+        self.assertFalse((self.game / "models/written.txt").exists())
+        self.assertEqual(inside(f"echo made > '{folder.resolve()}/out.glb' && cat '{folder.resolve()}/out.glb'").stdout, "made\n")
+        # and a model that names the planted file gets nothing of it
+        if not find_sculta_here():
+            return
+        (self.game / "models/ref.usda").write_text(f'#usda 1.0\n(\n    subLayers = [@{secret.resolve().as_posix()}@]\n)\n')
+        result = ready.convert_models(self.game)
+        made = self.game / "models/ref.usda.glb"
+        self.assertFalse(made.exists() and b"not for the model" in made.read_bytes(), result)
+
+    @unittest.skipIf(sys.platform == "win32", "making links needs more rights on Windows")
+    def test_the_glb_is_made_in_a_folder_of_its_own_and_never_through_a_link(self):
+        from modot.platform import find_sculta
+        if not find_sculta():
+            self.skipTest("sculta isn't installed (https://github.com/wrong-nebula/sculta); set MODOT_SCULTA or put it on PATH")
+        (self.game / "models/crate.sculta").write_text(CRATE_SCRIPT)
+        kept = {name: self.root / name for name in ("first", "second")}
+        for name, path in kept.items():
+            path.write_text("someone's file")
+        (self.game / "models/.crate.sculta.glb").symlink_to(kept["first"])  # where it was written before
+        (self.game / "models/crate.sculta.glb").symlink_to(kept["second"])
+        os.utime(self.game / "models/crate.sculta.glb", (0, 0), follow_symlinks=False)
+        result = ready.convert_models(self.game)
+        self.assertEqual(result["failed"], [])
+        self.assertEqual([item["file"] for item in result["converted"]], ["models/crate.sculta"])
+        for path in kept.values():
+            self.assertEqual(path.read_text(), "someone's file")
+        made = self.game / "models/crate.sculta.glb"
+        self.assertFalse(made.is_symlink())
+        self.assertEqual(made.read_bytes()[:4], b"glTF")
+        self.assertFalse(list((self.game / "models").glob(".modot-*")))
+
+
 class Versions(unittest.TestCase):
     def say_version(self):
         out = io.StringIO()

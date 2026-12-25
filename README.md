@@ -221,6 +221,11 @@ short functions to the game: see [Fitting a game](docs/fitting-a-game.md).
 - Invisible drawing uses OpenGL in software. Forward+ and Mobile games can look different from what
   players see, and 3D is slow. `--draw window` uses the real renderer and graphics card.
 - `look` finds nodes by itself. Things a game draws in code need [marks](docs/fitting-a-game.md#marks).
+- Models in formats Godot can't import (`.stl`, `.3mf`, USD, `.vox` and more) and models written as scripts need
+  [sculta](https://github.com/wrong-nebula/sculta), a separate program; without it they are listed as `needs_sculta`.
+  Models are converted on their own only on Linux with bwrap, which keeps sculta to the project; elsewhere
+  `modot import --trust-models` converts them.
+  `.blend` files need Blender, as in Godot. STEP files can't be read.
 - No sound is played or recorded.
 - `try` changes values in JSON files only, not scripts or scenes.
 - A bot is only as good as you write it, and can't tell you whether a game is fun.

@@ -106,6 +106,23 @@ modot edit ui.tres "new Theme" 'call .set_color("font_color", "Label", Color(1, 
 | `modot import "art/*.png"` | Shows import settings |
 | `modot import "art/*.png" mipmaps/generate=true` | Changes them and imports again |
 
+### Models from scripts
+
+With [sculta](https://github.com/wrong-nebula/sculta) installed (a separate program, GPL-3.0), a model can be written
+as a script instead of drawn: a `.sculta` file in the project becomes a `.glb` beside it, which scenes use like any
+model. It is remade whenever the script changes, before a game starts, and `modot import` says what it made:
+
+```
+# models/crate.sculta: a crate with a lid (Z is up; sizes in metres)
+crate = box(1, 1, 0.8) | bevel(vertical, 0.05) | mat("wood", color=(0.6, 0.4, 0.2))
+lid = box(1.1, 1.1, 0.1, z0=0.8) | mat("lid", color=(0.5, 0.3, 0.1))
+```
+
+`res://models/crate.sculta.glb` then holds both parts. `sculta spec` describes the language. Models in formats
+Godot can't import, such as `.stl` and `.3mf`, become `.glb` files the same way: on their own on Linux, where bwrap
+keeps sculta to the project, and elsewhere with `modot import --trust-models`. See the
+[command reference](reference.md#import).
+
 Files are named from the top of the project, as `art/a.png` or `res://art/a.png`. Names with `..`, and names that
 lead out of the project through a link, are refused. An import note that names a file outside the project or outside
 `.godot/imported` is refused too, before anything is deleted.

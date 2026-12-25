@@ -205,7 +205,7 @@ class Playing(unittest.TestCase):
                                    cwd=GAME.parent.parent)
         self.addCleanup(program.wait)
         self.addCleanup(program.kill)
-        session = Session.for_project(self.game, "starter")
+        session = Session.for_project(find_project(self.game), "starter")  # as the command finds it: /private/var, long names
         self.addCleanup(session.stop)
         self.assertEqual(program.stdout.readline().strip(), "started")
         return program, session.info()["pid"]

@@ -12,7 +12,7 @@ on:
     tags: ["v*"]  # a release, and nothing else
   pull_request:
     types: [opened, synchronize, reopened, labeled, ready_for_review]
-    paths: [engine/**, "!engine/**.md", .github/workflows/engine.yml]  # what builds the engine, not its notes
+    paths: [engine/**, "!engine/**.md", "!engine/measure.py", .github/workflows/engine.yml]  # what builds the engine, not its notes
   workflow_dispatch:
 
 permissions:

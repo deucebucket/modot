@@ -662,7 +662,8 @@ class Playing(unittest.TestCase):
         """Runs side by side write the same user:// file and never see each other's, nor what an earlier run left."""
         home = self.game.parent / "home"  # stands in for this computer's own data folder, which no test touches
         home.mkdir()
-        with mock.patch.dict(os.environ, {"XDG_DATA_HOME": str(home), "APPDATA": str(home)}):
+        godot = find_godot(self.game)  # found first: modot may keep Godot in the data folder that moves
+        with mock.patch.dict(os.environ, {"XDG_DATA_HOME": str(home), "APPDATA": str(home), "MODOT_GODOT": godot}):
             one, two = (Session.for_project(self.game, name) for name in ("one", "two"))
             for session in (one, two):
                 self.addCleanup(session.stop)

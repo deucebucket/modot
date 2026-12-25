@@ -33,7 +33,25 @@ On every system, on disk and as a download (a zip, as the workflow packs it), in
 3D costs the player about 12 MB on disk and 4 to 5 MB of download, and the template 9 to 11 MB and 3 to 4 MB. glTF and FBX cost the importer about 3 MB.
 
 The player and template are built for speed. Built for size instead, the player was 36 MB but took 12% or more
-longer per tick. On Windows and macOS they also include [ANGLE](https://chromium.googlesource.com/angle/angle),
+longer per tick. Next to the official Godot 4.8 on Linux x86_64 (the editor program, which is what plays games when
+modot has a full Godot), with the same seeded play of 600 boxes in 2D and 400 in
+3D that fall and pile up (`engine/measure.py`, five runs of each, taken in turns):
+
+| | time per tick | start | memory | end state, picture |
+|---|---|---|---|---|
+| player, 2D | 6.5 against 6.2 ms (+6%) | 1.0 against 1.4 s | 209 against 256 MB | the same |
+| player3d, 3D | 4.1 against 4.5 ms (-7%) | 0.9 against 1.0 s | 225 against 256 MB | the same |
+
+The computer was busy with other work while this ran (load average 26), so differences of a few percent per tick
+are noise. Seven runs each at load 50 to 80 gave -11% for the player and +2% for player3d, with the same end states
+and pictures, and 46 and 30 MB less memory. So the trimmed programs are as fast as the official one, within what
+a busy computer can tell. Run it again on a quiet computer, and after every later cut:
+
+```sh
+python engine/measure.py --full Godot_v4.8-stable_linux.x86_64 --trimmed path/to/standalone/engine
+```
+
+On Windows and macOS they also include [ANGLE](https://chromium.googlesource.com/angle/angle),
 which draws through Direct3D or Metal when the graphics driver has no usable OpenGL.
 
 ## What still works

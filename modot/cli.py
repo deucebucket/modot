@@ -454,7 +454,9 @@ def perform(args, project, session):
         elsewhere = [] if args.anyway else refuse_broken(project, session.folder, args.scene)
         code = args.code or eval_asked()
         session.start(seed=args.seed, scene=args.scene, game_args=args.arg,
-                      draw=drawing_mode(args.draw), renderer=args.renderer, potato=args.potato, code=code)
+                      draw=drawing_mode(args.draw), renderer=args.renderer, potato=args.potato, code=code,
+                      end_with=os.getppid() if args.end_with_parent else None,
+                      max_time=seconds(args.max_time) if args.max_time else None)
         result = {"started": str(project), "state": session.ask({"cmd": "feel"}), **({"eval": EVAL_ON} if code else {})}
         if session.info()["draw"] != "off":
             result["drawing"] = session.info()["screen"]
@@ -547,6 +549,10 @@ def build_parser():
     start.add_argument("--scene", help="res:// path of a scene other than the main one")
 
     start.add_argument("--anyway", action="store_true", help="start even when some scripts are broken")
+    start.add_argument("--end-with-parent", action="store_true",
+                       help="end the game when the program that ran this command ends, such as a test run "
+                            "(default: $MODOT_END_WITH, a process number; otherwise it runs until stop)")
+    start.add_argument("--max-time", help="end the game after this long, e.g. 300s or 5m (default: $MODOT_MAX_TIME, in seconds)")
     start.add_argument("--allow-eval", dest="code", action="store_true",
                        help="let this game take eval and play --until, which run any code (default: $MODOT_ALLOW_EVAL)")
 

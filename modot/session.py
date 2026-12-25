@@ -89,6 +89,7 @@ class Session:
         self.project = project
         self.folder = folder
         self.info_file = folder / "session.json"
+        self._lifetime = []  # what ends the game besides stop, as arguments for it
         self.log = folder / "game.log"
         self._process = None  # set when this very command started the game
 
@@ -116,11 +117,17 @@ class Session:
         return info if reply else None
 
     def start(self, seed=None, scene=None, game_args=(), draw="off", renderer="auto", potato=False, debugger=None, options=(),
-              code=False):
+              code=False, end_with=None, max_time=None):
         """Starts the game. When it draws: on the graphics card with the game's own renderer if there is a card,
         otherwise, or when `potato` is asked for, the light way: OpenGL, by the processor if need be. With a
         `debugger`, the game runs under Godot's own debugger, with these `options`, and talks to it through pipes.
-        Only with `code` does the game take eval, play --until and the debugger, which run any code."""
+        Only with `code` does the game take eval, play --until and the debugger, which run any code.
+        The game ends itself when its project or session folder is deleted; also, with `end_with`, when that process
+        ends, and with `max_time`, after so many seconds. They default to $MODOT_END_WITH and $MODOT_MAX_TIME."""
+        end_with = end_with or os.environ.get("MODOT_END_WITH") or None
+        max_time = max_time or os.environ.get("MODOT_MAX_TIME") or None
+        self._lifetime = [*([f"--modot-end-with={int(end_with)}"] if end_with else []),
+                          *([f"--modot-max-time={float(max_time):g}"] if max_time else [])]
         potato = draw != "off" and (potato or potato_asked())
         info = self._start(seed, scene, game_args, draw, "potato" if potato else renderer, debugger, options, code)
         if draw == "off":
@@ -157,7 +164,8 @@ class Session:
         token = secrets.token_hex(16)
         token_file = self.folder / "token"
         private_write(token_file, token)
-        args = [f"--modot-ready={ready.as_posix()}", f"--modot-token-file={token_file.as_posix()}"]
+        args = [f"--modot-ready={ready.as_posix()}", f"--modot-token-file={token_file.as_posix()}",
+                *self._lifetime]
         if scene:
             args.append(f"--modot-scene={scene}")
         if seed is not None:

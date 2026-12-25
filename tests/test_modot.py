@@ -31,6 +31,10 @@ from modot.platform import find_xvfb
 from modot.session import Session, check, find_project, dotnet_missing, project_renderer, read_errors
 from modot.tests_of_game import run_tests
 
+# Every game the tests start ends with the test run, even one that is broken off, and within 10 minutes at most.
+os.environ.setdefault("MODOT_END_WITH", str(os.getpid()))
+os.environ.setdefault("MODOT_MAX_TIME", "600")
+
 # How to draw in tests: hidden, window, or off to skip them where there is no screen.
 DRAW = os.environ.get("MODOT_TEST_DRAW") or drawing_mode(None)
 GAME = Path(__file__).with_name("game")
@@ -171,6 +175,53 @@ class Playing(unittest.TestCase):
         shutil.copytree(GAME, self.game)
         self.session = Session(self.game, Path(temp.name) / "session")
         self.addCleanup(self.session.stop)
+
+    def test_a_game_ends_when_its_project_is_deleted(self):
+        self.session.start()
+        pid = self.session.info()["pid"]
+        shutil.rmtree(self.game, ignore_errors=True)  # Windows keeps the folder the game runs in, but not its files
+        self.assertTrue(gone(pid, 10), "the game outlived its project")
+
+    @unittest.skipIf(sys.platform == "win32", "Windows doesn't delete a folder with the game's log open in it")
+    def test_a_game_ends_when_its_session_is_deleted(self):
+        self.session.start()
+        pid = self.session.info()["pid"]
+        shutil.rmtree(self.session.folder)
+        self.assertTrue(gone(pid, 10), "the game outlived its session")
+
+    def test_a_game_ends_after_its_max_time(self):
+        self.session.start(max_time=3)
+        self.assertTrue(gone(self.session.info()["pid"], 13))
+
+    def starter(self, *words, end_with=True):
+        """Starts the game from a program of its own, as a person or a test run would, and returns that program
+        and the game's process number."""
+        env = {k: v for k, v in os.environ.items() if k not in ("MODOT_END_WITH", "MODOT_MAX_TIME")}
+        command = [sys.executable, "-m", "modot", "start", *(["--end-with-parent"] if end_with else []),
+                   "-p", str(self.game), "--session", "starter", "--draw", "off"]
+        program = subprocess.Popen([sys.executable, "-c", "import subprocess, sys, time\n"
+                                    f"subprocess.run({command!r}, stdout=subprocess.DEVNULL)\nprint('started', flush=True)\n"
+                                    "time.sleep(120)\n"], stdout=subprocess.PIPE, text=True, env=env,
+                                   cwd=GAME.parent.parent)
+        self.addCleanup(program.wait)
+        self.addCleanup(program.kill)
+        session = Session.for_project(self.game, "starter")
+        self.addCleanup(session.stop)
+        self.assertEqual(program.stdout.readline().strip(), "started")
+        return program, session.info()["pid"]
+
+    def test_with_end_with_parent_the_game_ends_with_its_starter(self):
+        program, pid = self.starter()
+        self.assertFalse(gone(pid, 5), "the game ended with the start command, not with its starter")
+        program.kill()
+        program.wait()
+        self.assertTrue(gone(pid, 10), "the game outlived its starter")
+
+    def test_a_game_outlives_its_starter_by_default(self):
+        program, pid = self.starter(end_with=False)
+        program.kill()
+        program.wait()
+        self.assertFalse(gone(pid, 6), "the game ended with whoever started it")
 
     def test_plays_exact_ticks_and_freezes_between_commands(self):
         self.session.start()

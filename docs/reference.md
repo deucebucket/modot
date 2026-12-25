@@ -340,7 +340,7 @@ Godot, not the game, so they are left out of `errors`, and `note` says so. GDScr
 
 ## import
 
-`modot import [--all]`, `modot import FILES [setting=value ...]`
+`modot import [--all] [--trust-models]`, `modot import FILES [setting=value ...]`
 
 Without files, imports new art, sound and models now, and says what failed. With files, it shows
 their import settings, or changes them and imports again: see [Making a game](making.md#files). Other commands do this quietly before
@@ -372,11 +372,20 @@ modot's own folder (`~/.local/share/modot/sculta/` on Linux). A sculta in the cu
 never taken. Each `.glb` is written beside its source, with `.glb` after the whole
 name (`models/crate.sculta` → `models/crate.sculta.glb`), whenever it is missing or older than its source, and is then
 imported like any other model. The same source gives the same `.glb`, byte for byte. A script can load files from its
-own project only. sculta can't be kept to the project when it converts a model, so a model that names another
-file (USD layers and textures, VRML and X3D `url`s, XML entities, a 3MF's outside links) is converted only when
-every such name is a plain path that stays in the project, or in its `.usdz`. Otherwise it is in `failed` with
-the reason, and sculta isn't run on it. A `.usdz` with a binary USD layer is refused too, since what that layer
-names can't be read.
+own project only.
+
+A model file can name other files (USD layers, VRML and X3D `url`s, XML entities), and sculta can't be told to keep
+a conversion to the project. So **on Linux, modot runs sculta inside [bwrap](https://github.com/containers/bubblewrap)**:
+it sees the system's programs and the project, read-only, and a new folder to write the `.glb` into, with no
+network, no home folder and no `/etc`. Where bwrap isn't there (macOS, Windows, or Linux without it), models are
+not converted on their own; `needs_trust` lists them, with one line:
+
+```
+converting models/ship.usdz needs sculta confined (bwrap on Linux); run `modot import --trust-models` to convert anyway
+```
+
+`--trust-models` converts them unconfined: only for models you trust. `.sculta` scripts still run there, with
+`--no-fs`, so they can't load any file, or with the flag, with their project only.
 
 ```json
 {"ok": true, "imported": 2, "failed": [], "unknown": [], "converted": [{"file": "models/crate.sculta", "into": "models/crate.sculta.glb"}], "sculta": "0.5.1", "seconds": 1.2}

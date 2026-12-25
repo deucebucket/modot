@@ -7,9 +7,9 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import time
-import zipfile
 from pathlib import Path
 
 from .platform import SCULTA_LINK, ModotError, files, find_importer, find_sculta
@@ -41,12 +41,14 @@ def _sculta_stale(source):
     return made.is_symlink() or not made.is_file() or made.stat().st_mtime < source.stat().st_mtime
 
 
-def convert_models(project, everything=False):
+def convert_models(project, everything=False, trust=False):
     """Makes the .glb of each model Godot can't import, and of each .sculta script, when it is missing or older than
-    its source (or, with `everything`, again). Says what it made, what failed, and what waits for sculta."""
+    its source (or, with `everything`, again). Says what it made, what failed, and what waits for sculta.
+    sculta can't be told to keep a model conversion to the project, so on Linux bwrap keeps it there. Without bwrap,
+    models are converted only when `trust` says so, and scripts run with no files at all."""
     sources = [f for f in files(project) if f.suffix.lower() in SCULTA_MODELS or f.suffix == SCULTA_SCRIPT]
     stale = [f for f in sources if everything or _sculta_stale(f)]
-    result = {"converted": [], "failed": [], "needs_sculta": []}
+    result = {"converted": [], "failed": [], "needs_sculta": [], "needs_trust": []}
     if not stale:
         return result
     program = find_sculta(project)
@@ -56,11 +58,14 @@ def convert_models(project, everything=False):
     version = subprocess.run([program, "--version"], capture_output=True, text=True, timeout=30,
                              stdin=subprocess.DEVNULL).stdout.strip()
     result["sculta"] = version.removeprefix("sculta ").strip() or "unknown"
+    jail = bwrap()
     for source in stale:
         name = source.relative_to(project).as_posix()
-        error = _refers_outside(source, project) if source.suffix != SCULTA_SCRIPT else None
-        if not error:
-            error = _convert(program, project, source)
+        script = source.suffix == SCULTA_SCRIPT
+        if not script and not jail and not trust:
+            result["needs_trust"].append(name)
+            continue
+        error = _convert(program, project, source, jail, files_allowed=bool(jail or trust))
         if error:
             result["failed"].append({"file": name, "error": error})
         else:
@@ -68,16 +73,62 @@ def convert_models(project, everything=False):
     return result
 
 
-def _convert(program, project, source):
+def needs_trust(names):
+    """The one line that says why these models weren't converted, and how to convert them anyway."""
+    return (f"converting {', '.join(names[:5])}{' and more' if len(names) > 5 else ''} needs sculta confined "
+            "(bwrap on Linux); run `modot import --trust-models` to convert anyway")
+
+
+_bwrap_found = {}
+
+
+def bwrap():
+    """bwrap, when it can confine a program on this computer (Linux only; tried once), else None."""
+    if "program" not in _bwrap_found:
+        _bwrap_found["program"] = None
+        found = shutil.which("bwrap") if sys.platform.startswith("linux") else None
+        if found:
+            found = os.path.abspath(found)
+            with tempfile.TemporaryDirectory(prefix="modot-bwrap-") as folder:
+                try:
+                    tried = subprocess.run(sandboxed(found, "/usr/bin/true", Path(folder), Path(folder), ["true"]),
+                                           capture_output=True, timeout=30, stdin=subprocess.DEVNULL)
+                    if tried.returncode == 0:
+                        _bwrap_found["program"] = found
+                except (OSError, subprocess.TimeoutExpired):
+                    pass
+    return _bwrap_found["program"]
+
+
+def sandboxed(jail, program, project, folder, command):
+    """`command` (its program first) run by bwrap, which shows it the system's programs and the project to read,
+    `folder` to write, and nothing else: no network, no home folder, no /etc, no other processes."""
+    project, folder, program = project.resolve(), folder.resolve(), os.path.realpath(program)
+    args = [jail, "--unshare-all", "--die-with-parent", "--new-session", "--clearenv",
+            "--setenv", "PATH", "/usr/bin:/bin", "--setenv", "HOME", str(folder), "--ro-bind", "/usr", "/usr"]
+    for system in ("/lib", "/lib64", "/bin", "/sbin"):
+        if os.path.islink(system):
+            args += ["--symlink", os.readlink(system), system]
+        elif os.path.isdir(system):
+            args += ["--ro-bind", system, system]
+    args += ["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--ro-bind", program, program,
+             "--ro-bind", str(project), str(project), "--bind", str(folder), str(folder), "--chdir", str(folder), "--"]
+    return args + [program] + list(command[1:])
+
+
+def _convert(program, project, source, jail, files_allowed):
     """Has sculta make the .glb in a new hidden folder of its own, then moves it into place. Returns an error or None."""
     made = made_by_sculta(source)
     folder = Path(tempfile.mkdtemp(prefix=".modot-", dir=source.parent))  # Godot passes over hidden folders
     try:
-        part = folder / made.name
-        if source.suffix == SCULTA_SCRIPT:  # a script reads files of its own project only
-            command = [program, "eval", "--scene", "--json", "--fs-root", str(project), "--out", str(part), str(source)]
+        part = folder.resolve() / made.name
+        if source.suffix == SCULTA_SCRIPT:  # a script reads files of its own project only, or none at all
+            limit = ["--fs-root", str(project.resolve())] if files_allowed else ["--no-fs"]
+            command = [program, "eval", "--scene", "--json", *limit, "--out", str(part), str(source.resolve())]
         else:
-            command = [program, "convert", "--json", str(source), str(part)]
+            command = [program, "convert", "--json", str(source.resolve()), str(part)]
+        if jail:
+            command = sandboxed(jail, program, project, folder, command)
         try:
             done = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace",
                                   timeout=300, stdin=subprocess.DEVNULL, cwd=folder)
@@ -95,72 +146,6 @@ def _convert(program, project, source):
         return None
     finally:
         shutil.rmtree(folder, ignore_errors=True)
-
-
-# sculta's convert can't be kept to the project as its scripts can (--fs-root), so a model that names any other file
-# is checked before it is converted: only plain paths that stay in the project (or in the .usdz) pass.
-OUTSIDE = ("refers to {what}, and sculta can't be kept to the project when it converts a model, so modot doesn't "
-           "convert it. Keep what it uses in the project, named by a path without '..', or export it as .glb.")
-USDA_ASSET = re.compile(r"@@@(.*?)@@@|@([^@\n]*)@")
-VRML_URL = re.compile(r"\burl\s*(\[[^\]]*\]|\"[^\"]*\")")
-X3D_URL = re.compile(r"\burl\s*=\s*(\"[^\"]*\"|'[^']*')")
-QUOTED = re.compile(r'"([^"]*)"')
-
-
-def _plain(reference):
-    """A path that names a file without leaving where it starts: no scheme, drive, root or '..'."""
-    parts = re.split(r"[/\\]", reference)
-    return bool(reference) and not re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:", reference) \
-        and not reference.startswith(("/", "\\")) and ".." not in parts
-
-
-def _refers_outside(source, project):
-    """Why this model may not be converted, or None. Looks at every file name in it that sculta could open."""
-    suffix = source.suffix.lower()
-    if suffix not in (".usda", ".usdz", ".wrl", ".x3d", ".3mf", ".amf"):
-        return None  # .stl, .ply, .off and .vox hold nothing but the model
-    if zipfile.is_zipfile(source):  # .usdz and .3mf always, .amf sometimes
-        with zipfile.ZipFile(source) as archive:
-            members = {name.lstrip("/") for name in archive.namelist()}
-            for member in sorted(members):
-                lower = member.lower()
-                if lower.endswith(".usdc"):
-                    return OUTSIDE.format(what=f"what a binary USD layer ({member}) names, which can't be read here")
-                if not lower.endswith((".usda", ".rels", ".model", ".xml", ".amf", ".x3d", ".wrl")):
-                    continue
-                text = archive.read(member).decode("utf-8", errors="replace")
-                if "<!ENTITY" in text:
-                    return OUTSIDE.format(what=f"an XML entity ({member}), which can name any file")
-                if lower.endswith(".rels") and re.search(r"TargetMode\s*=\s*[\"']External", text):
-                    return OUTSIDE.format(what=f"something outside the archive ({member})")
-                for reference in _references(text, lower):
-                    inner = (Path(member).parent / reference).as_posix()
-                    if not _plain(reference) or inner not in members:
-                        return OUTSIDE.format(what=f"{reference}, outside the archive ({member})")
-        return None
-    text = source.read_bytes().decode("utf-8", errors="replace")
-    if "<!ENTITY" in text:
-        return OUTSIDE.format(what="an XML entity, which can name any file")
-    root = project.resolve()
-    for reference in _references(text, suffix):
-        if not _plain(reference) or not (source.parent / reference).resolve().is_relative_to(root):
-            return OUTSIDE.format(what=f"{reference}, outside the project")
-    return None
-
-
-def _references(text, name):
-    """The file names a model's text gives, by the kind of file it is."""
-    if name.endswith((".usda", ".usd")):
-        return [a if a is not None and a != "" else b for a, b in USDA_ASSET.findall(text)]
-    if name.endswith(".wrl"):
-        return [q for field in VRML_URL.findall(text) for q in QUOTED.findall(field)]
-    if name.endswith(".x3d"):
-        found = []
-        for value in X3D_URL.findall(text):
-            inner = value[1:-1]
-            found += QUOTED.findall(inner) or inner.split()
-        return found
-    return []
 
 
 def _sculta_error(done):
@@ -303,11 +288,11 @@ def _import_errors(project, log, candidates):
     return found
 
 
-def import_now(project, everything=False):
+def import_now(project, everything=False, trust_models=False):
     """Imports what is stale now, and says which files Godot could not import. With `everything` it also looks at
     every other importable file, and reports the ones that failed before."""
     began = time.monotonic()
-    models = convert_models(project, everything)
+    models = convert_models(project, everything, trust_models)
     found = list(files(project))
     importable = [f for f in found if f.suffix.lower() in IMPORTED]
     stale = [f for f in importable if _is_stale(project, f)]
@@ -337,6 +322,8 @@ def import_now(project, everything=False):
             result[key] = models[key]
     if models["needs_sculta"]:
         result["needs_sculta"] = {"files": models["needs_sculta"][:LIST_CAP], "how": NEEDS_SCULTA}
+    if models["needs_trust"]:
+        result["needs_trust"] = {"files": models["needs_trust"][:LIST_CAP], "how": needs_trust(models["needs_trust"])}
     if everything:
         result["checked"] = len(candidates)
     if len(failed) > LIST_CAP:

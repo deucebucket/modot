@@ -2599,7 +2599,7 @@ TETRA_STL = "solid tetra\n" + "".join(
 
 class ModelsThroughSculta(unittest.TestCase):
     """Models Godot can't import, and models written as scripts, become .glb files through sculta when it's installed,
-    and are named, never left out in silence, when it isn't."""
+    and are named, never left out in silence, when it isn't. (ScultaKeptToTheProject has when they may be converted.)"""
 
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -2617,7 +2617,7 @@ class ModelsThroughSculta(unittest.TestCase):
 
     def test_without_sculta_they_are_named(self):
         with mock.patch("modot.ready.find_sculta", return_value=None):
-            result = import_now(self.game)
+            result = import_now(self.game, trust_models=True)
         self.assertEqual(result["needs_sculta"]["files"], ["models/crate.sculta", "models/tetra.stl"])
         self.assertIn("https://github.com/wrong-nebula/sculta", result["needs_sculta"]["how"])
         self.assertIs(result["ok"], True)  # like art Godot has no importer for: named, and the rest goes on
@@ -2625,7 +2625,7 @@ class ModelsThroughSculta(unittest.TestCase):
 
     def test_a_script_and_a_model_become_glb_and_are_imported(self):
         self.needs_sculta()
-        result = import_now(self.game)
+        result = import_now(self.game, trust_models=True)
         self.assertIs(result["ok"], True, result)
         self.assertEqual(result["converted"], [{"file": "models/crate.sculta", "into": "models/crate.sculta.glb"},
                                                {"file": "models/tetra.stl", "into": "models/tetra.stl.glb"}])
@@ -2634,7 +2634,7 @@ class ModelsThroughSculta(unittest.TestCase):
         for name in ("crate.sculta.glb", "tetra.stl.glb"):
             note = (self.game / "models" / (name + ".import")).read_text()
             self.assertNotIn("valid=false", note)
-        self.assertNotIn("converted", import_now(self.game))  # made already, and not changed since
+        self.assertNotIn("converted", import_now(self.game, trust_models=True))  # made already, and not changed since
         # The same input gives the same .glb: made again, and made in another folder.
         made = {name: hashlib.sha256((self.game / "models" / name).read_bytes()).hexdigest()
                 for name in ("crate.sculta.glb", "tetra.stl.glb")}
@@ -2643,8 +2643,8 @@ class ModelsThroughSculta(unittest.TestCase):
         for glb in other.rglob("*.glb*"):
             glb.unlink()
         (other / "project.godot").write_text("")
-        ready.convert_models(other)
-        ready.convert_models(self.game, everything=True)
+        ready.convert_models(other, trust=True)
+        ready.convert_models(self.game, everything=True, trust=True)
         for name, digest in made.items():
             self.assertEqual(hashlib.sha256((self.game / "models" / name).read_bytes()).hexdigest(), digest, name)
             self.assertEqual(hashlib.sha256((other / "models" / name).read_bytes()).hexdigest(), digest, name)
@@ -2655,7 +2655,7 @@ class ModelsThroughSculta(unittest.TestCase):
         outside = self.game.parent / "outside.stl"
         outside.write_text(TETRA_STL)
         (self.game / "models/reaching.sculta").write_text(f'thing = load("{outside.as_posix()}")\n')
-        result = import_now(self.game)
+        result = import_now(self.game, trust_models=True)
         self.assertIs(result["ok"], False)
         failed = {item["file"]: item["error"] for item in result["failed"]}
         self.assertEqual(sorted(failed), ["models/broken.sculta", "models/reaching.sculta"])
@@ -2682,9 +2682,14 @@ class ModelsThroughSculta(unittest.TestCase):
         self.assertNotEqual((self.game / "models/crate.sculta.glb").read_bytes(), before)
 
 
+def find_sculta_here():
+    from modot.platform import find_sculta
+    return find_sculta()
+
+
 class ScultaKeptToTheProject(unittest.TestCase):
     """sculta is a program from outside the project, run only as one: never one the project brought along, never
-    writing through a link, never converting a model that names files outside the project."""
+    writing through a link, and kept to the project by bwrap, or converting models only when trusted."""
 
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -2726,55 +2731,87 @@ class ScultaKeptToTheProject(unittest.TestCase):
             self.assertTrue(os.path.isabs(found), found)
             self.assertEqual(Path(found).resolve(), installed.resolve())
 
-    def refused(self, name, content):
-        source = self.game / "models" / name
-        if isinstance(content, dict):
-            with zipfile.ZipFile(source, "w") as archive:
-                for member, text in content.items():
-                    archive.writestr(member, text)
-        else:
-            source.write_text(content)
-        return ready._refers_outside(source, self.game)
+    def recorded(self, jail, trust=False):
+        """convert_models with a made-up sculta that writes what it is asked to; returns its answer and the commands."""
+        asked = []
 
-    def test_models_that_name_files_outside_are_refused(self):
-        (self.root / "secret.usda").write_text("#usda 1.0\n")
-        for reference in ("../../secret.usda", "/etc/hostname", "C:/secret.usda", "C:\\secret.usda",
-                          "https://example.com/a.usda", "file:///etc/hostname", "models/../../secret.usda"):
-            said = self.refused("ref.usda", f'#usda 1.0\n(\n    subLayers = [@{reference}@]\n)\n')
-            self.assertIn("outside the project", said or "", reference)
-        self.assertIn("outside the project", self.refused("ref.usda", "#usda 1.0\ndef X (references = @@@/a.usda@@@) {}\n"))
-        self.assertIsNone(self.refused("ok.usda", '#usda 1.0\ndef X (references = @parts/wheel.usda@) {}\n'))
-        self.assertIn("../a.wrl", self.refused("in.wrl", '#VRML V2.0 utf8\nInline { url [ "b.wrl" "../a.wrl" ] }\n'))
-        self.assertIsNone(self.refused("ok.wrl", '#VRML V2.0 utf8\nInline { url "b.wrl" }\n'))
-        self.assertIn("/a.x3d", self.refused("in.x3d", "<X3D><Scene><Inline url='\"b.x3d\" \"/a.x3d\"'/></Scene></X3D>"))
-        self.assertIsNone(self.refused("ok.x3d", "<X3D><Scene><Inline url='\"b.x3d\"'/></Scene></X3D>"))
-        self.assertIn("XML entity", self.refused("e.amf", '<!DOCTYPE a [<!ENTITY x SYSTEM "file:///etc/hostname">]><amf>&x;</amf>'))
-        self.assertIn("binary USD", self.refused("b.usdz", {"b.usdc": "PXR-USDC"}))
-        self.assertIsNone(self.refused("ok.usdz", {"a.usda": "#usda 1.0\ndef X (references = @parts/w.usda@) {}\n",
-                                                   "parts/w.usda": "#usda 1.0\n"}))
-        self.assertIn("outside the archive", self.refused("out.usdz", {"a.usda": "#usda 1.0\n(subLayers = [@w.usda@])\n"}))
-        self.assertIn("outside the archive", self.refused("out.3mf", {"_rels/.rels": '<Relationships><Relationship '
-                                                          'Target="file:///etc/hostname" TargetMode="External"/></Relationships>'}))
-        self.assertIsNone(self.refused("plain.stl", TETRA_STL))
-        if sys.platform != "win32":  # a link in the project that leads out of it
-            (self.game / "models/away").symlink_to(self.root)
-            self.assertIn("outside the project", self.refused("link.usda", "#usda 1.0\n(subLayers = [@away/secret.usda@])\n"))
+        def run(command, **kwargs):
+            asked.append(list(command))
+            if "--version" in command:
+                return subprocess.CompletedProcess(command, 0, "sculta 9.9.9\n", "")
+            out = command[command.index("--out") + 1] if "--out" in command else command[-1]
+            Path(out).write_bytes(b"glTF made up")
+            return subprocess.CompletedProcess(command, 0, "{}", "")
+        (self.game / "models/crate.sculta").write_text(CRATE_SCRIPT)
+        (self.game / "models/tetra.stl").write_text(TETRA_STL)
+        with mock.patch("modot.ready.find_sculta", return_value="/opt/sculta/sculta"), \
+                mock.patch("modot.ready.bwrap", return_value=jail), mock.patch("modot.ready.subprocess.run", run):
+            result = ready.convert_models(self.game, trust=trust)
+        return result, asked
 
-    def test_a_refused_model_is_in_failed_and_sculta_is_not_run_on_it(self):
-        (self.game / "models/ref.usda").write_text("#usda 1.0\n(\n    subLayers = [@../../secret.usda@]\n)\n")
-        asked = self.root / "asked"
-        program = self.fake_program(self.root / "installed")
-        program.write_text(f"#!/bin/sh\necho \"$@\" >> '{asked.as_posix()}'\necho sculta 9.9.9\n")
-        with mock.patch("modot.ready.find_sculta", return_value=str(program)):
-            if sys.platform == "win32":  # the made-up program is a shell script; only --version is asked of it
-                with mock.patch("modot.ready.subprocess.run", return_value=subprocess.CompletedProcess([], 0, "sculta 9.9.9\n", "")):
-                    result = ready.convert_models(self.game)
-            else:
-                result = ready.convert_models(self.game)
-        self.assertEqual([item["file"] for item in result["failed"]], ["models/ref.usda"])
-        self.assertIn("sculta can't be kept to the project", result["failed"][0]["error"])
-        if sys.platform != "win32":
-            self.assertEqual(asked.read_text().split(), ["--version"])
+    def test_without_bwrap_and_without_the_flag_no_model_is_converted(self):
+        result, asked = self.recorded(None)
+        self.assertEqual(result["needs_trust"], ["models/tetra.stl"])
+        self.assertEqual(ready.needs_trust(result["needs_trust"]),
+                         "converting models/tetra.stl needs sculta confined (bwrap on Linux); "
+                         "run `modot import --trust-models` to convert anyway")
+        self.assertFalse(any("convert" in command for command in asked))
+        self.assertFalse((self.game / "models/tetra.stl.glb").exists())
+        # a script still runs, with no files at all
+        self.assertEqual([item["file"] for item in result["converted"]], ["models/crate.sculta"])
+        script = [command for command in asked if "eval" in command][0]
+        self.assertIn("--no-fs", script)
+        self.assertNotIn("--fs-root", script)
+
+    def test_with_the_flag_it_converts(self):
+        result, asked = self.recorded(None, trust=True)
+        self.assertEqual(result["needs_trust"], [])
+        self.assertEqual(sorted(item["file"] for item in result["converted"]), ["models/crate.sculta", "models/tetra.stl"])
+        self.assertTrue(any("convert" in command for command in asked))
+        self.assertIn("--fs-root", [command for command in asked if "eval" in command][0])
+        self.assertEqual((self.game / "models/tetra.stl.glb").read_bytes(), b"glTF made up")
+
+    def test_with_bwrap_every_conversion_is_confined(self):
+        result, asked = self.recorded("/usr/bin/bwrap")
+        self.assertEqual(sorted(item["file"] for item in result["converted"]), ["models/crate.sculta", "models/tetra.stl"])
+        for command in asked:
+            if "--version" in command:
+                continue
+            self.assertEqual(command[0], "/usr/bin/bwrap")
+            project = str(self.game.resolve())
+            self.assertIn(["--ro-bind", project, project], [command[i:i + 3] for i in range(len(command))])
+            self.assertIn("--unshare-all", command)
+            self.assertNotIn(str(Path.home()), [command[i + 1] for i, word in enumerate(command) if word.endswith("bind")])
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "bwrap is for Linux")
+    def test_under_bwrap_nothing_outside_the_project_is_read_or_written(self):
+        if not ready.bwrap():
+            if os.environ.get("MODOT_TEST_BWRAP"):
+                self.fail("MODOT_TEST_BWRAP is set, but bwrap can't confine a program here")
+            self.skipTest("bwrap isn't installed, or can't confine a program here")
+        secret = self.root / "secret.txt"
+        secret.write_text("not for the model")
+        (self.game / "models/inside.txt").write_text("in the project")
+        folder = Path(tempfile.mkdtemp(prefix=".modot-", dir=self.game / "models"))
+        self.addCleanup(shutil.rmtree, folder, True)
+        def inside(script):
+            command = ready.sandboxed(ready.bwrap(), "/bin/sh", self.game, folder, ["sh", "-c", script])
+            return subprocess.run(command, capture_output=True, text=True, timeout=30)
+        self.assertEqual(inside(f"cat '{self.game.resolve()}/models/inside.txt'").stdout, "in the project")
+        for script in (f"cat '{secret.resolve()}'", "cat /etc/hostname", f"ls '{Path.home()}'",
+                       f"echo x > '{self.game.resolve()}/models/written.txt'"):
+            done = inside(script)
+            self.assertNotEqual(done.returncode, 0, script)
+            self.assertNotIn("not for the model", done.stdout)
+        self.assertFalse((self.game / "models/written.txt").exists())
+        self.assertEqual(inside(f"echo made > '{folder.resolve()}/out.glb' && cat '{folder.resolve()}/out.glb'").stdout, "made\n")
+        # and a model that names the planted file gets nothing of it
+        if not find_sculta_here():
+            return
+        (self.game / "models/ref.usda").write_text(f'#usda 1.0\n(\n    subLayers = [@{secret.resolve().as_posix()}@]\n)\n')
+        result = ready.convert_models(self.game)
+        made = self.game / "models/ref.usda.glb"
+        self.assertFalse(made.exists() and b"not for the model" in made.read_bytes(), result)
 
     @unittest.skipIf(sys.platform == "win32", "making links needs more rights on Windows")
     def test_the_glb_is_made_in_a_folder_of_its_own_and_never_through_a_link(self):

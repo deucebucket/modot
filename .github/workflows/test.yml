@@ -48,6 +48,8 @@ jobs:
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
+    env:
+      MODOT_TEST_BWRAP: ${{ startsWith(matrix.os, 'ubuntu') && '1' || '' }}  # on Linux, sculta must be confined
     strategy:
       fail-fast: false
       matrix:
@@ -66,10 +68,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
-      - name: Install Xvfb
+      - name: Install Xvfb, and bwrap, which keeps sculta to the project
         if: runner.os == 'Linux'
         timeout-minutes: 10
-        run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends xvfb
+        run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends xvfb bubblewrap
       - name: Install ffmpeg (only the film test's video needs it; a slow mirror doesn't stop the run)
         if: runner.os == 'Linux'
         timeout-minutes: 4
@@ -133,6 +135,8 @@ jobs:
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-22.04
     timeout-minutes: 20
+    env:
+      MODOT_TEST_BWRAP: "1"
     permissions:
       contents: read
       actions: read
@@ -193,9 +197,9 @@ jobs:
           done
           chmod +x engine-bin/modot-*
           ls -l engine-bin parts
-      - name: Install Xvfb
+      - name: Install Xvfb, and bwrap, which keeps sculta to the project
         timeout-minutes: 10
-        run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends xvfb
+        run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends xvfb bubblewrap
       - name: Install ffmpeg (only the film test's video needs it; a slow mirror doesn't stop the run)
         timeout-minutes: 4
         continue-on-error: true

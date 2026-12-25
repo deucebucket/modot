@@ -119,7 +119,8 @@ lid = box(1.1, 1.1, 0.1, z0=0.8) | mat("lid", color=(0.5, 0.3, 0.1))
 ```
 
 `res://models/crate.sculta.glb` then holds both parts. `sculta spec` describes the language. Models in formats
-Godot can't import, such as `.stl` and `.3mf`, become `.glb` files the same way. See the
+Godot can't import, such as `.stl` and `.3mf`, become `.glb` files the same way: on their own on Linux, where bwrap
+keeps sculta to the project, and elsewhere with `modot import --trust-models`. See the
 [command reference](reference.md#import).
 
 Files are named from the top of the project, as `art/a.png` or `res://art/a.png`. Names with `..`, and names that

@@ -17,7 +17,7 @@ from .doc import doc
 from .debugging import Debugger, breakpoints, slowest
 from .package import SYSTEMS, build, this_system
 from .platform import ModotError, drawing_mode, engine_folder, eval_asked, find_godot, picture_folder
-from .ready import NEEDS_SCULTA, convert_models, import_new, import_now, refuse_broken
+from .ready import NEEDS_SCULTA, convert_models, import_new, import_now, needs_trust, refuse_broken
 from .session import Session, Stuck, check, find_project, read_errors
 from .tests_of_game import run_tests
 
@@ -435,10 +435,12 @@ def run(args):
             "No game was running, so this is a new one, from the start.", result.get("note")]))
     if imported:
         result["imported"] = imported if len(imported) <= 12 else f"{len(imported)} files"
-    said = {key: models[key][:50] for key in ("converted", "failed", "needs_sculta") if models.get(key)}
+    said = {key: models[key][:50] for key in ("converted", "failed", "needs_sculta", "needs_trust") if models.get(key)}
     if said:
         if "needs_sculta" in said:
             said["how"] = NEEDS_SCULTA
+        elif "needs_trust" in said:
+            said["how"] = needs_trust(models["needs_trust"])
         result["models"] = said
     return result
 
@@ -457,7 +459,9 @@ def perform(args, project, session):
     if args.command == "import":
         if args.all and args.words:
             raise ModotError("--all imports everything again, so it takes no files or settings.")
-        return filing.imports(project, args.words) if args.words else import_now(project, args.all)
+        if args.trust_models and args.words:
+            raise ModotError("--trust-models converts models now, so it takes no files or settings.")
+        return filing.imports(project, args.words) if args.words else import_now(project, args.all, args.trust_models)
     if args.command == "project":
         return make.settings(project, args.steps)
     if args.command == "build":
@@ -725,6 +729,8 @@ def build_parser():
     bring.add_argument("words", nargs="*", metavar="file or setting=value",
                        help="files to show the settings of, and setting=value to change them, e.g. 'art/*.png' mipmaps/generate=true")
     bring.add_argument("--all", action="store_true", help="also report importable files that failed before, not just what changed")
+    bring.add_argument("--trust-models", action="store_true",
+                       help="convert models through sculta even where it can't be confined (no bwrap): only for models you trust")
 
     out = commands.add_parser("export", help="a release build of the project's own export preset, with Godot's export templates")
     out.add_argument("preset", nargs="?", help="the preset's name (default: the first one)")

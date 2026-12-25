@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import os
+import platform
 import re
 import shutil
 import socket
@@ -1734,7 +1735,7 @@ class Building(unittest.TestCase):
         self.other_zip(old)  # kept by an older modot, which wrote no digest
         self.assertEqual(self.real_template("linux").read_bytes(), served.read_bytes())
 
-    def tiny_export_project(self, template=""):
+    def tiny_export_project(self, template="", arch="x86_64"):
         """A made-up game of two scenes, each saying which it is, with one Linux export preset."""
         game = self.temp / "tiny"
         game.mkdir()
@@ -1750,7 +1751,7 @@ class Building(unittest.TestCase):
             '[preset.0]\n\nname="Laptop"\nplatform="Linux"\nrunnable=true\nexport_filter="all_resources"\n'
             'include_filter=""\nexclude_filter=""\nexport_path=""\n\n[preset.0.options]\n\n'
             f'custom_template/release={json.dumps(template)}\nbinary_format/embed_pck=false\n'
-            'binary_format/architecture="x86_64"\n')
+            f'binary_format/architecture="{arch}"\n')
         return game
 
     def full_godot(self):
@@ -1781,9 +1782,10 @@ class Building(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "a whole Godot stands in for the Linux template only")
     def test_export_a_release_build_that_starts_another_scene(self):
-        game = self.tiny_export_project(template=self.full_godot())  # a whole Godot can stand in for the template
+        arch = {"aarch64": "arm64", "arm64": "arm64"}.get(platform.machine().lower(), "x86_64")
+        game = self.tiny_export_project(self.full_godot(), arch)  # a whole Godot can stand in for the template
         import_new(game)
-        out = self.temp / "out" / "tiny.x86_64"
+        out = self.temp / "out" / f"tiny.{arch}"
         result = exporting.export(game, out=str(out), scene="b.tscn")
         self.assertEqual(result["exported"], str(out))
         self.assertTrue(Path(result["pck"]).is_file())

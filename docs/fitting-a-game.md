@@ -109,6 +109,13 @@ func _initialize() -> void:
 	quit(0 if right else 1)
 ```
 
+Tests run headless: nothing is drawn, and what only the renderer keeps reads back empty. A
+`MultiMesh` answers `get_instance_transform()` with a zero transform, and meshes Godot imported can
+give no arrays. So a test checks the numbers the game itself keeps (where it put things, how many
+there are), not what the renderer holds. To check what is drawn, run the game the way it draws:
+`modot start --allow-eval`, then `modot eval` reads those values for real, `modot look` lists what is
+seen and where, and `modot play --until '<condition>'` plays until it is so.
+
 ## Balance in JSON
 
 `try` can change anything in a `.json` file. Give list entries an `id`, so a path reads

@@ -8,7 +8,8 @@ What is planned is in the [milestones](https://github.com/deucebucket/modot/mile
 - **Models from scripts, and models Godot can't import**, through [sculta](https://github.com/wrong-nebula/sculta)
   when it is installed (a separate program, never shipped): `.sculta` scripts and `.stl`, `.3mf`, `.ply`, `.off`,
   USD, `.amf`, X3D/VRML and `.vox` files become `.glb` files beside them before importing. Without sculta they are
-  listed as `needs_sculta`.
+  listed as `needs_sculta`. Models are converted on their own only inside bwrap on Linux, which keeps sculta to the
+  project; elsewhere `modot import --trust-models` converts them.
 
 ## 0.5.0
 

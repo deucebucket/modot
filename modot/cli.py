@@ -297,23 +297,46 @@ def film(session, request, fps, out):
     every = max(round(TICKS / fps), 1)
     video = picture_path(session, "film", ".mp4", out)
     sheet = video.with_name(video.stem + "-sheet.png")
-    with tempfile.TemporaryDirectory(prefix="modot-film-") as frames:
-        request["film"] = {"dir": frames, "every": every, "sheet": str(sheet)}
-        result = session.ask(request)
-        result["sheet"] = str(sheet)
-        result["sheet_seconds"] = [round(f * every / TICKS, 2) for f in result.pop("sheet_frames")]
-        result.update(unlike_player(session))
-        if shutil.which("ffmpeg") is None:
-            result["note"] = "No video: ffmpeg is not installed. The sheet has the stills."
-            return result
-        made = subprocess.run(
-            ["ffmpeg", "-y", "-loglevel", "error", "-framerate", str(TICKS / every),
-             "-i", f"{frames}/frame_%05d.jpg", "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", "-pix_fmt", "yuv420p",
-             "-movflags", "+faststart", str(video)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
-        if made.returncode:
-            result["note"] = f"No video: {made.stderr.strip()[:300]}"
-        else:
-            result["video"] = str(video)
+    frames = tempfile.mkdtemp(prefix="modot-film-")
+    try:
+        return _film_into(session, request, frames, every, video, sheet)
+    finally:
+        remove_frames(frames)
+
+
+def remove_frames(frames):
+    """When a film ends badly (no answer in time, or stopped), the game may still be writing stills, and a folder
+    that fills up while it is removed can't go at once. Tried again while the game stops; whatever stays is left
+    to the system's temporary folder, and never hides the error that counts."""
+    for wait in (0, 0.1, 0.3, 1, 2):
+        time.sleep(wait)
+        if not os.path.isdir(frames):
+            return
+        try:
+            shutil.rmtree(frames)
+            return
+        except OSError:
+            continue
+
+
+def _film_into(session, request, frames, every, video, sheet):
+    """Plays while recording into the folder of stills, then makes the sheet and the video from them."""
+    request["film"] = {"dir": frames, "every": every, "sheet": str(sheet)}
+    result = session.ask(request)
+    result["sheet"] = str(sheet)
+    result["sheet_seconds"] = [round(f * every / TICKS, 2) for f in result.pop("sheet_frames")]
+    result.update(unlike_player(session))
+    if shutil.which("ffmpeg") is None:
+        result["note"] = "No video: ffmpeg is not installed. The sheet has the stills."
+        return result
+    made = subprocess.run(
+        ["ffmpeg", "-y", "-loglevel", "error", "-framerate", str(TICKS / every),
+         "-i", f"{frames}/frame_%05d.jpg", "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", "-pix_fmt", "yuv420p",
+         "-movflags", "+faststart", str(video)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    if made.returncode:
+        result["note"] = f"No video: {made.stderr.strip()[:300]}"
+    else:
+        result["video"] = str(video)
     return result
 
 

@@ -43,6 +43,39 @@ EXE = ".exe" if sys.platform == "win32" else ""
 
 
 class Moves(unittest.TestCase):
+    def test_a_film_that_ends_badly_is_cleared_away(self):
+        """The game no longer answers, but is still writing stills when the film gives up: the folder of stills
+        goes all the same, and the error that counts is the one about the game."""
+        import threading
+        from modot.session import Stuck
+        folder = {}
+        writer = None
+
+        def write(frames):
+            end = time.monotonic() + 1
+            count = 0
+            while time.monotonic() < end:
+                try:
+                    (Path(frames) / f"frame_{count:05d}.jpg").write_bytes(b"still")
+                except OSError:  # the folder is gone, as it is for the game
+                    return
+                count += 1
+
+        class StillFilming:
+            def ask(self, request):
+                nonlocal writer
+                folder["frames"] = request["film"]["dir"]
+                writer = threading.Thread(target=write, args=(folder["frames"],))
+                writer.start()
+                time.sleep(0.2)
+                raise Stuck("The game didn't answer within 600 s.")
+
+        with tempfile.TemporaryDirectory() as out:
+            with self.assertRaises(Stuck):
+                film(StillFilming(), {"cmd": "play", "events": [], "ticks": 60}, 10, Path(out) / "film.mp4")
+        writer.join()
+        self.assertFalse(Path(folder["frames"]).exists())
+
     def test_quiet_keeps_the_files_and_the_warnings(self):
         from modot.cli import build_parser, quiet
         self.assertTrue(build_parser().parse_args(["look", "--quiet"]).quiet)

@@ -12,7 +12,7 @@
 - `modot import` imports new art now and lists the files that failed, as `failed`, and formats Godot cannot import, as `unknown`.
 - `modot profile "<moves>"` plays like `play` and measures frame times, draw calls, memory and node counts.
 - When something goes wrong: `modot debug "hold right 2s" --allow-eval` stops at the first script error with the call stack and every variable, `modot eval '$Player.hp'` runs GDScript in the running game, `modot debug --allow-eval --slowest` lists the slowest functions. `play --until '$Player.hp < 5'` stops as soon as something is true. eval is code execution in the game with the user's rights: it can read and write files anywhere the user can. So eval, debug and `--until` are off unless switched on: `modot start --allow-eval`, or `MODOT_ALLOW_EVAL=1`.
-- `modot test` runs the game's own tests, headless: what only the renderer keeps reads back empty there. `modot --session NAME ...` keeps several games open at once.
+- `modot test` runs the game's own tests, headless: what only the renderer keeps reads back empty there. A line `# modot: limit 15m` in a test gives it its own time limit. `modot --session NAME ...` keeps several games open at once.
 - Game arguments: `modot start --arg=--zoom=2`, joined with `=`; the game reads them with `OS.get_cmdline_user_args()`.
 - Restart with `modot start` after editing; it imports new art and won't start with broken scripts the scene can load (others come back as `broken_elsewhere`). Read `errors` in the output even when the exit code is 0.
 - Each `start` and each `modot test` has a fresh, empty user:// of its own; `--user-data DIR` starts from a copy of DIR, `--keep-user-data` uses the project's real one.

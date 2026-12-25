@@ -9,6 +9,7 @@ description: Make, play, inspect, test, balance and package a Godot 4 game from 
 prints one JSON object. Run it inside the project, or use `modot -p <folder> <command>`.
 
 If `modot --version` fails, install it: https://raw.githubusercontent.com/deucebucket/modot/main/README.md
+(standalone: `curl -fsSL https://raw.githubusercontent.com/deucebucket/modot/main/install.sh | sh`; run it again to update).
 
 ## After changing the game
 

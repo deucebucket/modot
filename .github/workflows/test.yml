@@ -5,10 +5,10 @@ name: Tests
 on:
   push:
     branches: [main]
-    paths: [modot/**, tests/**, pyproject.toml, .github/workflows/test.yml]
+    paths: [modot/**, tests/**, install.sh, install.ps1, pyproject.toml, .github/workflows/test.yml]
   pull_request:
     types: [opened, synchronize, reopened, labeled]
-    paths: [modot/**, tests/**, pyproject.toml, .github/workflows/test.yml]
+    paths: [modot/**, tests/**, install.sh, install.ps1, pyproject.toml, .github/workflows/test.yml]
   workflow_dispatch:
 
 permissions:

@@ -16,7 +16,7 @@ from . import exporting, filing, make
 from .doc import doc
 from .debugging import Debugger, breakpoints, slowest
 from .package import SYSTEMS, build, this_system
-from .platform import ModotError, drawing_mode, eval_asked, picture_folder
+from .platform import ModotError, drawing_mode, engine_folder, eval_asked, find_godot, picture_folder
 from .ready import import_new, import_now, refuse_broken
 from .session import Session, Stuck, check, find_project, read_errors
 from .tests_of_game import run_tests
@@ -550,6 +550,29 @@ def perform(args, project, session):
     return result
 
 
+def version_text():
+    """Which modot, which of its two versions, and which Godot it plays games with."""
+    standalone = engine_folder() and not os.environ.get("MODOT_GODOT")
+    kind = "standalone" if standalone else "add-on"
+    try:
+        program = find_godot()
+        said = subprocess.run([program, "--version"], capture_output=True, text=True, timeout=60,
+                              stdin=subprocess.DEVNULL).stdout.strip().splitlines()
+        godot = said[-1].strip() if said else "of an unknown version"
+        uses = f"its own Godot {godot}" if standalone else f"Godot {godot} ({program})"
+    except (ModotError, OSError, subprocess.TimeoutExpired):
+        uses = "no Godot found: set MODOT_GODOT, or put godot on PATH"
+    return f"modot {__version__}, {kind}, with {uses}"
+
+
+class Version(argparse.Action):
+    """--version asks Godot for its version only when it is given."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        print(version_text())
+        parser.exit()
+
+
 class Parser(argparse.ArgumentParser):
     """Says what was wrong with the words as one JSON object, like every other answer."""
 
@@ -574,7 +597,7 @@ def chosen_user_data(args):
 
 def build_parser():
     parser = Parser(prog="modot", description="Godot, worn by an agent instead of driven.")
-    parser.add_argument("--version", action="version", version=f"modot {__version__}")
+    parser.add_argument("--version", action=Version, nargs=0, help="say which modot this is, and which Godot it uses")
     parser.add_argument("-p", "--project", help="Godot project folder (default: here or above)")
     parser.add_argument("--session", help="name for a separate running game, to have several at once (default: $MODOT_SESSION)")
     commands = parser.add_subparsers(dest="command", required=True)

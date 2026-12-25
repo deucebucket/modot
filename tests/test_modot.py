@@ -23,7 +23,7 @@ from pathlib import Path
 from unittest import mock
 
 from modot import exporting, filing, make, package, ready, trial
-from modot.cli import camera, differences, film, main, parse_moves, shorten
+from modot.cli import build_parser, camera, differences, film, main, parse_moves, shorten
 from modot.debugging import Debugger, breakpoints
 from modot.doc import doc
 from modot.platform import ModotError, drawing_mode, find_godot, game_environment, gone, start_display
@@ -2409,6 +2409,213 @@ class CardRenderers(unittest.TestCase):
             self.assertIn("has OpenGL only", info.get("unlike_player") or info["potato"])
         elif os.environ.get("MODOT_TEST_GPU"):
             self.assertEqual(used, "forward_plus", info)
+
+
+class Versions(unittest.TestCase):
+    def say_version(self):
+        out = io.StringIO()
+        with mock.patch("sys.stdout", out), self.assertRaises(SystemExit):
+            build_parser().parse_args(["--version"])
+        return out.getvalue().strip()
+
+    def test_version_says_which_modot_and_which_godot(self):
+        godot = find_godot()
+        made = subprocess.run([godot, "--version"], capture_output=True, text=True).stdout.strip().splitlines()[-1]
+        from modot import __version__, cli
+        with mock.patch.dict(os.environ, MODOT_GODOT=godot, MODOT_ENGINE=""):
+            self.assertEqual(self.say_version(), f"modot {__version__}, add-on, with Godot {made} ({godot})")
+        with mock.patch.dict(os.environ, MODOT_GODOT=""), mock.patch.object(cli, "engine_folder", lambda: Path("engine")), \
+                mock.patch.object(cli, "find_godot", lambda: godot):
+            self.assertEqual(self.say_version(), f"modot {__version__}, standalone, with its own Godot {made}")
+        with mock.patch.dict(os.environ, MODOT_GODOT="", MODOT_ENGINE=""), \
+                mock.patch.object(cli, "find_godot", mock.Mock(side_effect=ModotError("Godot not found."))):
+            self.assertIn("add-on, with no Godot found", self.say_version())
+
+
+class Installing(unittest.TestCase):
+    """One line installs standalone modot, checks it against SHA256SUMS.txt and, with gh, its attestation; run
+    again, it updates. Anything doubtful leaves the old version as it was."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.temp = Path(temp.name)
+        self.served = self.temp / "github"  # stands in for https://github.com
+        import functools
+        import http.server
+        import threading
+        test = self
+
+        class Quiet(http.server.SimpleHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def send_head(self):
+                # github.com/.../releases/latest leads to the latest release's page, which names its tag
+                if self.path.rstrip("/") == "/deucebucket/modot/releases/latest" and test.latest:
+                    self.send_response(302)
+                    self.send_header("Location", f"/deucebucket/modot/releases/tag/{test.latest}")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return None
+                return super().send_head()
+
+        handler = functools.partial(Quiet, directory=str(self.served))
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.github = f"http://127.0.0.1:{server.server_address[1]}"
+        self.latest = None
+        machine = platform.machine().lower()
+        self.system = {("linux", "x86_64"): "linux-x86_64", ("linux", "aarch64"): "linux-arm64",
+                       ("darwin", "arm64"): "macos-arm64", ("win32", "amd64"): "windows-x86_64"}.get((sys.platform, machine))
+        if not self.system:
+            self.skipTest(f"no standalone version for {sys.platform} {machine}")
+        self.name = f"modot-standalone-{self.system}"
+        self.home = self.temp / "home"
+        self.home.mkdir()
+        # A made-up gh: signed in, the latest release is $FAKE_TAG, attestations hold unless $FAKE_ATTEST is "no".
+        self.gh = self.temp / ("gh.cmd" if sys.platform == "win32" else "gh")
+        self.asked_gh = self.temp / "asked"
+        if sys.platform == "win32":
+            self.gh.write_text(
+                "@echo off\r\necho %*>> \"%FAKE_ASKED%\"\r\n"
+                "if \"%1\"==\"release\" echo %FAKE_TAG%\r\n"
+                "if \"%1\"==\"attestation\" if \"%FAKE_ATTEST%\"==\"no\" (echo no attestations found & exit /b 1)\r\n"
+                "exit /b 0\r\n")
+        else:
+            self.gh.write_text(
+                '#!/bin/sh\necho "$*" >> "$FAKE_ASKED"\n'
+                'case "$1" in\n  release) echo "$FAKE_TAG" ;;\n'
+                '  attestation) [ "$FAKE_ATTEST" != no ] || { echo "no attestations found"; exit 1; } ;;\nesac\n')
+            self.gh.chmod(0o755)
+
+    def publish(self, tag, says, sums=None):
+        """A made-up release `tag`, also the latest, whose modot answers --version with `says`."""
+        folder = self.temp / "pack" / self.name
+        shutil.rmtree(folder.parent, ignore_errors=True)
+        folder.mkdir(parents=True)
+        if sys.platform == "win32":
+            made = self.temp / f"{self.name}.zip"
+            shutil.copy(sys.executable, folder / "modot.exe")  # answers --version with Python's own
+            shutil.make_archive(str(made.with_suffix("")), "zip", folder.parent, self.name)
+        else:
+            made = self.temp / f"{self.name}.tar.gz"
+            (folder / "modot").write_text(f"#!/bin/sh\necho '{says}'\n")
+            (folder / "modot").chmod(0o755)
+            subprocess.run(["tar", "-czf", str(made), "-C", str(folder.parent), self.name], check=True)
+        digest = sums or hashlib.sha256(made.read_bytes()).hexdigest()
+        release = self.served / "deucebucket/modot/releases/download" / tag
+        release.mkdir(parents=True, exist_ok=True)
+        shutil.copy(made, release / made.name)
+        (release / "SHA256SUMS.txt").write_text(f"{'0' * 64}  other.zip\n{digest}  {made.name}\n")
+        page = self.served / "deucebucket/modot/releases/tag" / tag
+        page.mkdir(parents=True, exist_ok=True)
+        (page / "index.html").write_text("a release")
+        self.latest = tag
+
+    def install(self, gh=None, tag="", attest="yes", *words):
+        script = Path(__file__).parent.parent / ("install.ps1" if sys.platform == "win32" else "install.sh")
+        env = {**os.environ, "MODOT_GITHUB": self.github, "HOME": str(self.home), "MODOT_GH": str(gh or self.temp / "no-gh"),
+               "FAKE_TAG": tag, "FAKE_ATTEST": attest, "FAKE_ASKED": str(self.asked_gh)}
+        if sys.platform == "win32":
+            env.update(MODOT_HOME=str(self.home), MODOT_NO_PATH="1")
+            command = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script), *words]
+        else:
+            env.update(XDG_DATA_HOME=str(self.home / "data"), MODOT_BIN=str(self.home / "bin"))
+            command = ["sh", str(script), *words]
+        done = subprocess.run(command, env=env, capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
+        return done.returncode, " ".join((done.stdout + done.stderr).split())  # PowerShell wraps its errors at 80
+
+    def installed(self):
+        if sys.platform == "win32":
+            return self.home / self.name / "modot.exe"
+        return self.home / "data" / self.name / "modot"
+
+    def refused(self, said, why, before):
+        self.assertIn(why, said)
+        self.assertIn("Nothing was installed", said)
+        self.assertEqual(self.installed().read_bytes(), before)  # the old version is as it was
+        self.assertEqual([p.name for p in self.installed().parent.parent.iterdir() if p.name.startswith(".modot")], [])
+
+    def test_installs_updates_and_refuses_a_changed_download(self):
+        self.publish("v1.0.0", "modot 1.0.0, standalone")
+        code, said = self.install()
+        self.assertEqual(code, 0, said)
+        self.assertIn("Installed:", said)
+        self.assertIn("Checked: checksum only; install gh (https://cli.github.com) to check who made it", said)
+        if sys.platform != "win32":
+            self.assertIn("modot 1.0.0, standalone", said)
+            self.assertEqual((self.home / "bin/modot").resolve(), self.installed().resolve())
+        code, said = self.install()
+        self.assertEqual(code, 0, said)
+        self.assertIn("Already the latest", said)
+        if sys.platform != "win32":
+            self.publish("v1.1.0", "modot 1.1.0, standalone")
+            code, said = self.install()
+            self.assertEqual(code, 0, said)
+            self.assertIn("Updated: modot 1.0.0, standalone", said)
+            self.assertIn("to: modot 1.1.0, standalone", said)
+        before = self.installed().read_bytes()
+        self.publish("v1.2.0", "modot 6.6.6, changed on the way", sums="1" * 64)
+        code, said = self.install()
+        self.assertNotEqual(code, 0, said)
+        self.refused(said, "doesn't match SHA256SUMS.txt", before)
+
+    def test_with_gh_the_attestation_must_hold(self):
+        self.publish("v1.0.0", "modot 1.0.0, standalone")
+        code, said = self.install(self.gh, "v1.0.0")
+        self.assertEqual(code, 0, said)
+        self.assertIn("Checked: checksum and attestation of deucebucket/modot's release workflow for v1.0.0", said)
+        asked = self.asked_gh.read_text()
+        self.assertIn("release view --repo deucebucket/modot", asked)
+        self.assertIn("--repo deucebucket/modot --signer-workflow deucebucket/modot/.github/workflows/engine.yml "
+                      "--source-ref refs/tags/v1.0.0 --deny-self-hosted-runners", asked)
+        # A download whose sums were changed along with it has no attestation from the release workflow.
+        before = self.installed().read_bytes()
+        self.publish("v1.1.0", "modot 6.6.6, swapped with its sums")
+        code, said = self.install(self.gh, "v1.1.0", attest="no")
+        self.assertNotEqual(code, 0, said)
+        self.refused(said, "has no valid attestation from deucebucket/modot's release workflow for v1.1.0", before)
+        # A release from before attestations installs only with the digest the installer knows for it: a made-up
+        # v0.5.0, even with sums that match, is refused.
+        self.publish("v0.5.0", "modot 0.5.0, made up")
+        code, said = self.install(self.gh, "v0.5.0", attest="no")
+        self.assertNotEqual(code, 0, said)
+        self.refused(said, "of v0.5.0 doesn't have the digest this installer knows for it", before)
+
+    def test_without_gh_the_tag_is_known_first_and_old_releases_are_pinned(self):
+        self.publish("v1.0.0", "modot 1.0.0, standalone")
+        self.assertEqual(self.install()[0], 0)
+        before = self.installed().read_bytes()
+        # The latest release says it is v0.5.0, sums and all: without gh too, only the known digest will do.
+        self.publish("v0.5.0", "modot 0.5.0, made up")
+        code, said = self.install()
+        self.assertNotEqual(code, 0, said)
+        self.refused(said, "of v0.5.0 doesn't have the digest this installer knows for it", before)
+        # No tag, no install.
+        self.latest = None
+        code, said = self.install()
+        self.assertNotEqual(code, 0, said)
+        self.refused(said, "Could not find which release is the latest", before)
+
+    @unittest.skipIf(sys.platform == "win32", "the made-up modot.exe can't say a version of its own")
+    def test_an_older_version_only_when_asked(self):
+        self.publish("v1.1.0", "modot 1.1.0, standalone")
+        self.assertEqual(self.install(self.gh, "v1.1.0")[0], 0)
+        before = self.installed().read_bytes()
+        self.publish("v1.0.0", "modot 1.0.0, standalone")
+        code, said = self.install(self.gh, "v1.0.0")
+        self.assertNotEqual(code, 0, said)
+        self.refused(said, "offers modot 1.0.0, older than the 1.1.0 installed", before)
+        self.assertIn("--allow-older", said)
+        code, said = self.install(self.gh, "v1.0.0", "yes", "--allow-older")
+        self.assertEqual(code, 0, said)
+        self.assertIn("to: modot 1.0.0, standalone", said)
+        self.publish("v1.10.0", "modot 1.10.0, standalone")  # numbers, not letters: 10 is after 1
+        code, said = self.install(self.gh, "v1.10.0")
+        self.assertEqual(code, 0, said)
 
 
 class Renderers(unittest.TestCase):

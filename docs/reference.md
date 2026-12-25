@@ -5,7 +5,8 @@ Run modot inside a Godot project, or point it at one: `modot -p <folder> <comman
 ## Output
 
 Each command prints one JSON object on one line. Wrong words do too: `error`, the command's `usage`, and a `hint`
-where there is a likely fix. Only `--help` and `--version` print plain text.
+where there is a likely fix. Only `--help` and `--version` print plain text. `--version` says which modot, `standalone` or `add-on`,
+and which Godot it plays games with.
 
 | Key | Meaning |
 | --- | --- |

@@ -46,7 +46,48 @@ There are two versions with the same commands. Pick one.
 
 ### Standalone
 
-Download the file for your system from the [latest release](https://github.com/deucebucket/modot/releases/latest):
+One line installs it, and the same line again updates it to the latest release. Linux and macOS:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/deucebucket/modot/main/install.sh | sh
+```
+
+Windows, in PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/deucebucket/modot/main/install.ps1 | iex
+```
+
+The safer way is two steps: download the script, read it, then run it.
+
+```sh
+curl -fsSLO https://raw.githubusercontent.com/deucebucket/modot/main/install.sh   # read install.sh, then:
+sh install.sh
+```
+
+```powershell
+irm https://raw.githubusercontent.com/deucebucket/modot/main/install.ps1 -OutFile install.ps1   # read it, then:
+powershell -ExecutionPolicy Bypass -File install.ps1
+```
+
+What it checks, and says on its last line (`Checked: …`):
+
+- always, that the download matches the release's `SHA256SUMS.txt`. That proves it arrived whole, not who made it:
+  the sums come from the same release.
+- it finds the latest release's tag first (through gh, or where github.com/deucebucket/modot/releases/latest leads),
+  and downloads only that release. No tag, no install.
+- releases from before attestations (only 0.5.0) install only when the download has the exact digest written in the
+  script itself, with gh or without.
+- every other release, with the [GitHub CLI](https://cli.github.com) installed and signed in, must pass
+  `gh attestation verify`: this repository's release workflow built that very file for that release's tag, on
+  GitHub's own runners. Without gh it says plainly: "checksum only; install gh to check who made it".
+- an older version than the one installed is refused. To go back on purpose: `curl … | sh -s -- --allow-older`.
+
+Anything that doesn't hold leaves the old version as it was. Everything in the script is in one function called on
+its last line, so a download that breaks off runs nothing. It goes into `~/.local/share` with a link in
+`~/.local/bin` on Linux and macOS, and into `%LOCALAPPDATA%` on Windows, put on your `PATH`.
+
+By hand instead: download the file for your system from the [latest release](https://github.com/deucebucket/modot/releases/latest):
 
 | System | File |
 | --- | --- |
@@ -55,17 +96,7 @@ Download the file for your system from the [latest release](https://github.com/d
 | Windows, x86_64 | `modot-standalone-windows-x86_64.zip` |
 | macOS, Apple chips | `modot-standalone-macos-arm64.tar.gz` |
 
-Unpack it anywhere and put that folder on your `PATH`. On Linux and macOS, all of it from a terminal:
-
-```sh
-case "$(uname -s)-$(uname -m)" in
-  Linux-x86_64) system=linux-x86_64 ;; Linux-aarch64) system=linux-arm64 ;; Darwin-arm64) system=macos-arm64 ;;
-esac
-mkdir -p ~/.local/share ~/.local/bin
-rm -rf ~/.local/share/modot-standalone-$system    # an older version
-curl -fL "https://github.com/deucebucket/modot/releases/latest/download/modot-standalone-$system.tar.gz" | tar -xz -C ~/.local/share
-ln -sf ~/.local/share/modot-standalone-$system/modot ~/.local/bin/modot
-```
+Unpack it anywhere and put that folder on your `PATH`.
 
 Linux needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36). If `modot` isn't
 found afterwards, which is usual on macOS, add `export PATH="$HOME/.local/bin:$PATH"` to `~/.zshrc` or `~/.bashrc`.
@@ -110,7 +141,8 @@ still makes its sheet of stills.
 
 ### Check it
 
-This should print a version. If the command isn't found, open a new terminal and check that your `PATH` includes
+This should print a version, which of the two versions of modot it is, and which Godot it plays games with:
+for example `modot 0.6.0, standalone, with its own Godot 4.8.stable.custom_build.6b1d9928d`. If the command isn't found, open a new terminal and check that your `PATH` includes
 the folder modot is in. `pipx ensurepath` and `uv tool update-shell` do that for those two.
 
 ```sh

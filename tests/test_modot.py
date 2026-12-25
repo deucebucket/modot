@@ -2526,7 +2526,7 @@ class Installing(unittest.TestCase):
             env.update(XDG_DATA_HOME=str(self.home / "data"), MODOT_BIN=str(self.home / "bin"))
             command = ["sh", str(script), *words]
         done = subprocess.run(command, env=env, capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
-        return done.returncode, done.stdout + done.stderr
+        return done.returncode, " ".join((done.stdout + done.stderr).split())  # PowerShell wraps its errors at 80
 
     def installed(self):
         if sys.platform == "win32":

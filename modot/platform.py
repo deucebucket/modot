@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import zipfile
 from pathlib import Path
 
 WINDOWS = sys.platform == "win32"
@@ -239,8 +240,46 @@ def drawing_mode(asked):
     return asked
 
 
-def drawing_options(mode, renderer):
-    """Godot options for a drawing mode."""
+# Only a Godot that has the renderers of the graphics card (Forward+ and Mobile, through Vulkan or Metal) carries
+# this class's name. modot's 2D programs don't have them, and nor did its 3D ones before 0.6.
+CARD_RENDERERS_MARK = b"RDShaderSPIRV"
+_card_renderers = {}
+
+
+def card_renderers(program):
+    """Whether this Godot program, or the one in this zip of a template, can draw with Forward+ and Mobile.
+    It looks for a class name in the program itself, which takes a tenth of a second the first time."""
+    program = Path(program)
+    key = (str(program), program.stat().st_mtime_ns)
+    if key not in _card_renderers:
+        if program.suffix.lower() == ".zip":
+            with zipfile.ZipFile(program) as archive:
+                inside = [e for e in archive.infolist() if Path(e.filename).name.lower() in ("game", "game.exe")]
+                _card_renderers[key] = bool(inside) and _has_mark(archive.open(inside[0]))
+        else:
+            with open(program, "rb") as source:
+                _card_renderers[key] = _has_mark(source)
+    return _card_renderers[key]
+
+
+def _has_mark(source):
+    tail = b""
+    while block := source.read(1 << 22):
+        if CARD_RENDERERS_MARK in tail + block:
+            return True
+        tail = block[-len(CARD_RENDERERS_MARK):]
+    return False
+
+
+def opengl_only(program):
+    """Whether this Godot draws with OpenGL alone: modot's trimmed 2D programs, and its 3D ones before 0.6.
+    A full Godot has every renderer."""
+    trimmed = engine_folder() and not os.environ.get("MODOT_GODOT")
+    return bool(trimmed) and not (program and card_renderers(program))
+
+
+def drawing_options(mode, renderer, program=None):
+    """Godot options for a drawing mode, for this Godot `program`."""
     if mode == "off":
         return ["--headless"]
     # Drawing only when asked keeps play fast.
@@ -249,9 +288,8 @@ def drawing_options(mode, renderer):
         options += ["--display-driver", "x11"]
     # The game's own renderer, so pictures look the way players see them. Vulkan reaches the graphics card
     # even on the invisible display. Without a card the session falls back to OpenGL: see Session.start.
-    # The trimmed Godot has only OpenGL, and would not start a game that asks for another.
-    trimmed = engine_folder() and not os.environ.get("MODOT_GODOT")
-    if trimmed or renderer in ("compatibility", "potato"):
+    # A trimmed Godot without Forward+ and Mobile would not start a game that asks for them.
+    if renderer in ("compatibility", "potato") or opengl_only(program):
         options += ["--rendering-method", "gl_compatibility", "--rendering-driver", "opengl3"]
     return options
 

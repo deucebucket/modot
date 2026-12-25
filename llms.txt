@@ -3,7 +3,7 @@
 > A command-line tool that lets AI agents play, see, inspect, test and balance Godot 4 games. The game stays frozen between commands, and every command prints one JSON object. Linux, macOS and Windows, MIT licensed.
 
 - modot is a shell command, not an MCP server or a Godot plugin.
-- Two versions, same commands. Standalone: one download from https://github.com/deucebucket/modot/releases/latest with a trimmed Godot inside, for 2D games and for 3D drawn with OpenGL; needs no Godot or Python. Add-on: `pipx install git+https://github.com/deucebucket/modot`, plus a Godot 4 binary on PATH or in `MODOT_GODOT`.
+- Two versions, same commands. Standalone: one download from https://github.com/deucebucket/modot/releases/latest with a trimmed Godot inside, for 2D games (drawn with OpenGL) and 3D (with the game's own renderer); needs no Godot or Python. Add-on: `pipx install git+https://github.com/deucebucket/modot`, plus a Godot 4 binary on PATH or in `MODOT_GODOT`.
 - Basic loop, inside a Godot project: `modot check`, `modot start --seed 1`, `modot play "hold right 2s"`, `modot feel`. `play` also takes keys, mouse moves, clicks, typed text and a finger: `hold key:w 1s, key ctrl+s, turn 200 0, click Start, type "hi", swipe 100 300 to 300 300`. Pixels in clicks are the pixels of `look`'s picture.
 - `modot do <name>` calls the game's `modot_<name>()`: on the node in the `modot` group, or else the running scene's root.
 - `modot log` shows the last lines the game printed; `errors` in answers already carries its errors.

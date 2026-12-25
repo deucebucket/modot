@@ -240,14 +240,17 @@ Set the `MODOT_DRAW` environment variable to change the default.
 card, hidden or in a window: Forward+ and Mobile use Vulkan, which reaches the card even on the
 invisible display. Only when no card can be used does it fall back to OpenGL (Godot's Compatibility
 renderer) drawn by the processor, which works everywhere but is slow and looks different.
-`project` always keeps the game's own; `compatibility` always uses OpenGL. Standalone modot always
-uses OpenGL, for 3D games too: it plays them with its second, larger Godot, picked by itself when a scene, script or
-model of the game uses 3D. `drawing` in the answer of `start` names the `adapter`, and `software: true` means the
+`project` always keeps the game's own; `compatibility` always uses OpenGL. Standalone modot plays 3D
+games with its second, larger Godot, picked by itself when a scene, script or model of the game uses 3D. That one
+has Forward+ and Mobile too (through Vulkan, and Metal on macOS); its small one for 2D games has OpenGL only, and so
+did the 3D one before 0.6. When the renderer used isn't the game's, the answer says which it is and why. `drawing` in the answer of `start` names the `adapter`, and `software: true` means the
 processor draws.
 
 **When a picture isn't what the player sees,** `look` and `film` say so in their own answer:
 `not_as_players_see` when it was drawn with another renderer than the game's, for example
-"Not what the player sees: drawn with OpenGL (Compatibility), the game uses Forward+".
+"Not what the player sees: drawn with OpenGL (Compatibility) because the graphics driver has no Vulkan here,
+and the game uses Forward+". The reason is one of: as asked (`--renderer compatibility`), the Godot that
+standalone modot uses for this game has OpenGL only, or the graphics driver has no Vulkan (or Metal).
 
 **Potato mode** draws the light way on purpose: OpenGL, by the processor if need be, without extra
 samples (no anti-aliasing), with smaller film stills at 15 per second. Ask for it with
@@ -416,7 +419,10 @@ You don't need export presets or Godot's export templates.
   given: then the build goes on and `warnings` says the download wasn't checked. Such a download is kept apart and
   used only with `--allow-unchecked` again. A kept player is checked again each time it is used, and downloaded
   again if it changed.
-- Built games use Godot's Compatibility renderer (OpenGL). If yours is set to another, a `note` says so.
+- 3D games keep their own renderer (Forward+ or Mobile, through Vulkan, and Metal on macOS) when every system's
+  player has it; on a computer without Vulkan, the finished game falls back to OpenGL by itself. 2D games, and 3D
+  games built with players from before 0.6, use Godot's Compatibility renderer (OpenGL), and a `note` says so if
+  the game is set to another. `renderer` in the answer names the one the built game uses.
 - `modot/`, `tests/` and `test/` are left out. JSON, text, CSV and config files are included. If the project
   has an `export_presets.cfg`, the first preset's own include and exclude filters are used as well.
 - **Not covered:** GDExtension plugins, custom icons, code signing and web or phone builds. Use

@@ -18,9 +18,9 @@ from pathlib import Path
 
 from . import __version__
 from .platform import (MAC, WINDOWS, ModotError, data_folder, engine_folder, find_godot, find_importer,
-                       game_environment, uses_3d)
+                       game_environment, uses_3d, card_renderers)
 from .ready import copy_project
-from .session import read_errors
+from .session import project_renderer, read_errors
 
 RELEASE = f"https://github.com/deucebucket/modot/releases/download/v{__version__}"
 SYSTEMS = {"linux": "linux-x86_64", "linux-arm": "linux-arm64", "windows": "windows-x86_64", "macos": "macos-arm64"}
@@ -205,13 +205,14 @@ def _leave_out(copy, patterns):
     cache.write_bytes(struct.pack("<I", len(kept)) + b"".join(kept))
 
 
-def make_pack(project, pack):
-    """Every resource of the game in one file. Works on a copy, so the project gains no presets.
-    Returns the renderer the game is set to."""
+def make_pack(project, pack, opengl=True):
+    """Every resource of the game in one file. Works on a copy, so the project gains no presets. With `opengl`,
+    the copy is set to the Compatibility renderer, for programs that have no other. Returns the renderer the game
+    is set to."""
     with tempfile.TemporaryDirectory(prefix="modot-build-") as temp:
         copy, log = Path(temp) / "game", Path(temp) / "log"
         copy_project(project, copy)  # with .godot, so nothing is imported twice
-        renderer = use_opengl(copy)
+        renderer = use_opengl(copy) if opengl else project_renderer(copy)
         include, exclude = _filters(project)
         _leave_out(copy, exclude)
         (copy / "export_presets.cfg").write_text(
@@ -253,7 +254,7 @@ def _zip(folder, archive, program):
                 shutil.copyfileobj(source, target)
 
 
-def assemble(system, name, version, pack, out, three_d=False, unchecked=False, notes=None):
+def assemble(system, name, version, pack, out, three_d=False, unchecked=False, notes=None, zipped=None):
     """Puts the program and the pack together the way each system expects."""
     folder = out / f"{name}-{system}"
     if folder.exists():
@@ -262,7 +263,7 @@ def assemble(system, name, version, pack, out, three_d=False, unchecked=False, n
         shutil.rmtree(folder)
     folder.mkdir(parents=True)
     (folder / MADE_HERE).touch()
-    _unzip(template(system, three_d, unchecked, notes), folder)
+    _unzip(zipped or template(system, three_d, unchecked, notes), folder)
     if system == "macos":
         contents = folder / f"{name}.app/Contents"
         (contents / "MacOS").mkdir(parents=True)
@@ -328,12 +329,17 @@ def build(project, systems, out, unchecked=False):
     result, notes = {"built": {}}, []
     with tempfile.TemporaryDirectory(prefix="modot-pack-") as temp:
         pack = Path(temp) / "game.pck"
-        renderer = make_pack(project, pack)
-        if renderer != "gl_compatibility":
+        # The 3D templates draw with the game's own renderer, falling back to OpenGL on computers without Vulkan
+        # (or Metal). The 2D ones, and 3D ones before 0.6, have OpenGL only: every system gets the same pack.
+        programs = {system: template(system, three_d, unchecked, notes) for system in systems}
+        opengl = not all(card_renderers(program) for program in programs.values())
+        renderer = make_pack(project, pack, opengl)
+        result["renderer"] = "gl_compatibility" if opengl else renderer
+        if opengl and renderer != "gl_compatibility":
             result["note"] = (f"This game is set to the {renderer} renderer. The built game uses gl_compatibility, "
                               "which can look different. Set the project to it as well, so you see what players see.")
         for system in systems:
-            program, archive = assemble(system, name, version, pack, out, three_d, unchecked, notes)
+            program, archive = assemble(system, name, version, pack, out, three_d, unchecked, notes, programs[system])
             entry = result["built"][system] = {
                 "program": str(program), "zip": str(archive), "megabytes": round(archive.stat().st_size / 1e6, 1)}
             if system == this_system():

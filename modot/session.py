@@ -13,7 +13,7 @@ from pathlib import Path
 
 from .platform import (NO_DRAWING, RENDERERS, ModotError, detached, drawing_options, find_godot, game_environment,
                        potato_asked, private_folder, session_folder, start_display, gone, command_line, began,
-                       own_user_data)
+                       own_user_data, opengl_only, MAC)
 
 HARNESS = Path(__file__).with_name("harness.gd")
 
@@ -75,7 +75,8 @@ def read_errors(log, offset=0):
 
 def godot_command(project, *user_args, draw="off", renderer="auto"):
     # --fixed-fps makes every loop exactly one tick and lets the game run faster than real time.
-    return [find_godot(project), *drawing_options(draw, renderer), "--path", str(project), "--fixed-fps", "60",
+    program = find_godot(project)
+    return [program, *drawing_options(draw, renderer, program), "--path", str(project), "--fixed-fps", "60",
             "--script", str(HARNESS), "--", *user_args]
 
 
@@ -143,14 +144,25 @@ class Session:
             info = self._start(seed, scene, game_args, draw, "potato", code=code)  # no card: OpenGL is far lighter there
             screen = self._ask_quietly({"cmd": "screen"})
         wanted = project_renderer(self.project)
+        held = wanted != "gl_compatibility" and opengl_only(find_godot(self.project))
+        only = "the Godot that standalone modot uses for this game has OpenGL only"
         if potato or screen["software"]:
             why = "asked for" if potato else "the processor draws here, not a graphics card"
+            if held and not potato:
+                why += f", and {only}"
             info["potato"] = (f"Potato mode, {why}: drawn the light way, with {RENDERERS.get(screen.get('renderer'), 'OpenGL')} "
                               f"on {screen['adapter']}, fewer samples. Don't judge light, shadows or effects by it.")
             self._ask_quietly({"cmd": "potato"})
         elif screen.get("renderer", wanted) != wanted:
-            info["unlike_player"] = (f"Not what the player sees: drawn with {RENDERERS.get(screen['renderer'], screen['renderer'])}, "
-                                     f"the game uses {RENDERERS.get(wanted, wanted)}. Light, shadows and effects may differ.")
+            if renderer == "compatibility":
+                why = "as asked"
+            elif held:
+                why = f"because {only}"
+            else:
+                why = "because the graphics driver has no Vulkan here" + (" or Metal" if MAC else "")
+            info["unlike_player"] = (f"Not what the player sees: drawn with {RENDERERS.get(screen['renderer'], screen['renderer'])} "
+                                     f"{why}, and the game uses {RENDERERS.get(wanted, wanted)}. "
+                                     "Light, shadows and effects may differ.")
         info["screen"] = screen
         private_write(self.info_file, json.dumps(info))
         return info

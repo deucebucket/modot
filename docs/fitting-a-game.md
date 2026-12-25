@@ -97,6 +97,10 @@ than the others. It wins over `modot test --limit`, which stays the limit of the
 reproduction script kept in `res://tests` that extends `SceneTree` but isn't a test gets a line
 `# modot: not a test`: `modot test` then lists it under `skipped` and runs it only when it is named.
 
+Each test, and each game `modot start` starts, has a fresh, empty user:// of its own (`--keep-user-data` and
+`--user-data DIR` change that). On macOS this is done by pointing HOME at a fresh folder for the game alone, so
+whatever the game reads from `~` there, such as fonts or ssh settings kept in the home folder, it doesn't find.
+
 ```gdscript
 # res://tests/coins.gd
 extends SceneTree

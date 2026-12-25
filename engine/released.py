@@ -159,7 +159,7 @@ def main():
     repository = REPOSITORY
     token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
     taken, how = take(what, system, out, repository, token)
-    print(("Not compiled: " if taken else "Compiling, because ") + how)
+    print(("Taken from the release, not compiled: " if taken else "Not taken from the release: ") + how)
     if os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a") as output:
             output.write(f"taken={'true' if taken else 'false'}\n")

@@ -92,7 +92,7 @@ proves that this repository's engine workflow made that very file for that tag o
 for releases before 0.6, a missing file, a wrong checksum, no network) means it is compiled, and the log says why:
 
 ```sh
-python engine/released.py player linux-x86_64 out   # "Not compiled: taken from v0.5.0's …" or "Compiling, because …"
+python engine/released.py player linux-x86_64 out   # "Taken from the release, not compiled: …" or "Not taken from the release: …"
 ```
 
 The tests of pull requests take their engines the same way, or else from the last good run started by hand on main.

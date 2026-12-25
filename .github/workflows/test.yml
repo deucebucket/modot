@@ -115,7 +115,7 @@ jobs:
           taken=yes
           for part in player player3d importer template template3d; do
             python engine/released.py "$part" linux-x86_64 "released/$part" | tee said
-            grep -q "^Not compiled" said || taken=no
+            grep -q "^Taken from the release" said || taken=no
           done
           if [ "$taken" = yes ]; then
             for part in player player3d importer; do cp "released/$part/modot-$part" engine-bin/; done

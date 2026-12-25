@@ -413,6 +413,29 @@ You don't need export presets or Godot's export templates.
   Godot's export for those. Windows and macOS warn players about
   unsigned games, and macOS games run on Apple's own chips, not Intel Macs.
 
+## export
+
+`modot export [PRESET] [--out FILE] [--scene res://x.tscn]`
+
+A release build of one of the project's own export presets (`export_presets.cfg`, made in Godot's editor under
+Project > Export), the first one without a name. It imports new art first, refuses broken scripts as `build` does,
+and needs a full Godot with Godot's export templates; standalone modot's players can't export.
+
+| Key | Meaning |
+| --- | --- |
+| `exported` | The program, or the file the preset makes |
+| `pck` | The game's data, when the preset keeps it beside the program |
+| `megabytes` | Both together |
+| `override` | The `override.cfg` that `--scene` wrote |
+
+- Without `--out`, it goes where the preset's export path says, or to `builds/<preset>/` in the project.
+- For Linux, Windows and macOS presets, modot looks for the template first. When it is missing, the error names the
+  file and the folder Godot looks in. Install them from the editor (Editor > Manage Export Templates), or unpack
+  the export templates download there. A preset's own custom template is used as it is.
+- A release build takes no scene on its command line. `--scene` writes an `override.cfg` beside the program that
+  sets the main scene, so the same build starts another scene. Not for macOS apps.
+- `build` is the other way: no presets and no templates, modot's small players, and it checks that the game starts.
+
 ## Several games at once
 
 Each project has one running game. Name more with `--session`, or with the

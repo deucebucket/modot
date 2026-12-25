@@ -217,6 +217,25 @@ def find_godot(project=None):
                      "Or use standalone modot, which has its own: https://github.com/deucebucket/modot/releases")
 
 
+SCULTA_LINK = "https://github.com/wrong-nebula/sculta"
+
+
+def find_sculta():
+    """sculta, which turns models Godot can't import, and models written as scripts, into .glb files: MODOT_SCULTA,
+    then PATH, then modot's own folder. None when it isn't installed. It is a separate program under the GPL-3.0,
+    which modot runs and never ships."""
+    chosen = os.environ.get("MODOT_SCULTA")
+    if chosen:
+        if not runnable(chosen):
+            raise ModotError(f"MODOT_SCULTA is set to {chosen}, which is not a program that can be run.")
+        return chosen
+    exe = ".exe" if WINDOWS else ""
+    for candidate in (shutil.which("sculta"), str(data_folder() / "sculta" / ("sculta" + exe))):
+        if runnable(candidate):
+            return candidate
+    return None
+
+
 def find_xvfb():
     """The invisible display for Linux, or None."""
     if WINDOWS or MAC:

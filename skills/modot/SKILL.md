@@ -16,6 +16,7 @@ If `modot --version` fails, install it: https://raw.githubusercontent.com/deuceb
 ```sh
 modot check                                # do all scripts and scenes load?
 modot import                               # import new art now; `failed` lists what Godot could not use
+                                           # with sculta: .sculta scripts and .stl/.3mf/USD models become .glb first
 modot start --seed 1                       # restart: a running game keeps the OLD code and data
                                            # refused if a script the scene loads is broken; see `broken`
 modot play "hold right 2s, tap jump"       # act, and see what changed

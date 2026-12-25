@@ -5,10 +5,10 @@ name: Tests
 on:
   push:
     branches: [main]
-    paths: [modot/**, tests/**, install.sh, install.ps1, tools/ci_changes.py, tools/test_classes.py, pyproject.toml, .github/workflows/test.yml]
+    paths: [modot/**, tests/**, install.sh, install.ps1, tools/ci_changes.py, tools/test_classes.py, tools/install_sculta.py, pyproject.toml, .github/workflows/test.yml]
   pull_request:
     types: [opened, synchronize, reopened, labeled]
-    paths: [modot/**, tests/**, install.sh, install.ps1, tools/ci_changes.py, tools/test_classes.py, pyproject.toml, .github/workflows/test.yml]
+    paths: [modot/**, tests/**, install.sh, install.ps1, tools/ci_changes.py, tools/test_classes.py, tools/install_sculta.py, pyproject.toml, .github/workflows/test.yml]
   workflow_dispatch:
 
 permissions:
@@ -93,6 +93,8 @@ jobs:
       - name: Install modot
         run: python -m pip install .
       - run: modot --version
+      - name: Install sculta, which modot runs for models Godot can't import (a pinned release, its digest checked)
+        run: python tools/install_sculta.py "$RUNNER_TEMP/sculta"
       - name: Play without drawing
         run: python -W ignore -m unittest -v tests.test_modot.Moves tests.test_modot.Docs tests.test_modot.EveryTestClass tests.test_modot.TextOnlyPushes tests.test_modot.Playing tests.test_modot.Controls
       - name: Make a game
@@ -200,6 +202,8 @@ jobs:
         run: sudo apt-get install -yq --no-install-recommends ffmpeg
       - name: Install modot
         run: python -m pip install .
+      - name: Install sculta, which modot runs for models Godot can't import (a pinned release, its digest checked)
+        run: python tools/install_sculta.py "$RUNNER_TEMP/sculta"
       - name: modot's own tests, on the trimmed Godot
         env:
           MODOT_TEST_DRAW: hidden

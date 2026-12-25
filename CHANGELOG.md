@@ -5,6 +5,11 @@ What is planned is in the [milestones](https://github.com/deucebucket/modot/mile
 
 ## Unreleased
 
+- **Models from scripts, and models Godot can't import**, through [sculta](https://github.com/wrong-nebula/sculta)
+  when it is installed (a separate program, never shipped): `.sculta` scripts and `.stl`, `.3mf`, `.ply`, `.off`,
+  USD, `.amf`, X3D/VRML and `.vox` files become `.glb` files beside them before importing. Without sculta they are
+  listed as `needs_sculta`.
+
 ## 0.5.0
 
 - **3D in standalone modot:** a second trimmed Godot with 3D drawn by OpenGL (glTF, CSG, GridMap, Godot Physics

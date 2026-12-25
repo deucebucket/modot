@@ -364,6 +364,23 @@ Godot is not started and `imported` is 0. To retry a failed file, fix it, or del
 `filesystem/import/blender/blender_path`. Without it, the file fails with an error that says so;
 exporting the model as `.glb` needs no Blender.
 
+**Models Godot can't import, and models written as scripts** (`.stl`, `.3mf`, `.ply`, `.off`, `.usda`, `.usdz`,
+`.amf`, `.x3d`, `.wrl`, `.vox`, and `.sculta` scripts) become `.glb` files through
+[sculta](https://github.com/wrong-nebula/sculta) when it is installed. sculta is a separate program under the
+GPL-3.0: modot runs it and never ships it. modot finds it through `MODOT_SCULTA`, then `PATH`, then modot's own
+folder (`~/.local/share/modot/sculta/` on Linux). Each `.glb` is written beside its source, with `.glb` after the whole
+name (`models/crate.sculta` → `models/crate.sculta.glb`), whenever it is missing or older than its source, and is then
+imported like any other model. The same source gives the same `.glb`, byte for byte. A script can load files from its
+own project only.
+
+```json
+{"ok": true, "imported": 2, "failed": [], "unknown": [], "converted": [{"file": "models/crate.sculta", "into": "models/crate.sculta.glb"}], "sculta": "0.5.1", "seconds": 1.2}
+```
+
+A source that sculta can't turn into a model is in `failed`, with sculta's error, and no `.glb` is written.
+Without sculta, `needs_sculta` lists them with how to get it, and the rest is imported as usual. Other commands
+that start a game make the `.glb` files first too, and say so in `models`. `--all` makes them all again.
+
 ## test
 
 `modot test [NAME ...] [--limit 60s] [--jobs 2] [--keep-user-data | --user-data DIR] [--arg ARG]`

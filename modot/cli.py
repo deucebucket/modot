@@ -17,7 +17,7 @@ from .doc import doc
 from .debugging import Debugger, breakpoints, slowest
 from .package import SYSTEMS, build, this_system
 from .platform import ModotError, drawing_mode, engine_folder, eval_asked, find_godot, picture_folder
-from .ready import import_new, import_now, refuse_broken
+from .ready import NEEDS_SCULTA, convert_models, import_new, import_now, refuse_broken
 from .session import Session, Stuck, check, find_project, read_errors
 from .tests_of_game import run_tests
 
@@ -424,6 +424,7 @@ def run(args):
     starts = not import_now_asked and (
         args.command in ("start", "check", "test", "try", "curve", "build", "edit", "project", "move", "uses", "unused", "import", "debug", "export")
         or args.command not in ("stop", "log") and session.info() is None)
+    models = convert_models(project) if starts else {}  # models Godot can't import, and model scripts
     imported = import_new(project) if starts else []
     fresh = starts and args.command in ("play", "film", "profile", "look", "feel", "do", "eval")
     result = perform(args, project, session)
@@ -434,6 +435,11 @@ def run(args):
             "No game was running, so this is a new one, from the start.", result.get("note")]))
     if imported:
         result["imported"] = imported if len(imported) <= 12 else f"{len(imported)} files"
+    said = {key: models[key][:50] for key in ("converted", "failed", "needs_sculta") if models.get(key)}
+    if said:
+        if "needs_sculta" in said:
+            said["how"] = NEEDS_SCULTA
+        result["models"] = said
     return result
 
 

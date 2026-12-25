@@ -1,6 +1,7 @@
 """Gets a project ready to run: imports new art and sound, and refuses to start broken scripts."""
 
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -9,7 +10,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from .platform import ModotError, files, find_importer
+from .platform import SCULTA_LINK, ModotError, files, find_importer, find_sculta
 from .session import check
 
 IMPORTED = {".png", ".jpg", ".jpeg", ".webp", ".svg", ".bmp", ".tga", ".hdr", ".exr", ".wav", ".ogg", ".mp3",
@@ -19,6 +20,73 @@ IMPORTED = {".png", ".jpg", ".jpeg", ".webp", ".svg", ".bmp", ".tga", ".hdr", ".
 UNKNOWN = {".psd", ".xcf", ".kra", ".aseprite", ".ase", ".blend1", ".mov", ".mp4", ".avi", ".mkv", ".flac",
            ".aif", ".aiff", ".m4a", ".3ds", ".max", ".ma", ".mb", ".c4d", ".ai", ".tiff", ".tif", ".gif", ".heic"}
 LIST_CAP = 50
+
+# Models Godot has no importer for, which sculta turns into .glb, and models written as sculta scripts.
+# (sculta writes STEP but doesn't read it, and reads .blend only through Blender, as Godot does.)
+SCULTA_MODELS = {".stl", ".3mf", ".ply", ".off", ".usda", ".usdz", ".amf", ".x3d", ".wrl", ".vox"}
+SCULTA_SCRIPT = ".sculta"
+NEEDS_SCULTA = (f"These need sculta to become .glb files that Godot can import. It is a separate program (GPL-3.0): "
+                f"install it from {SCULTA_LINK}, and put it on PATH or set MODOT_SCULTA.")
+
+
+def made_by_sculta(source):
+    """The .glb that sculta makes from a model or a script: beside it, with .glb after its whole name."""
+    return source.with_name(source.name + ".glb")
+
+
+def _sculta_stale(source):
+    made = made_by_sculta(source)
+    return not made.is_file() or made.stat().st_mtime < source.stat().st_mtime
+
+
+def convert_models(project, everything=False):
+    """Makes the .glb of each model Godot can't import, and of each .sculta script, when it is missing or older than
+    its source (or, with `everything`, again). Says what it made, what failed, and what waits for sculta."""
+    sources = [f for f in files(project) if f.suffix.lower() in SCULTA_MODELS or f.suffix == SCULTA_SCRIPT]
+    stale = [f for f in sources if everything or _sculta_stale(f)]
+    result = {"converted": [], "failed": [], "needs_sculta": []}
+    if not stale:
+        return result
+    program = find_sculta()
+    if program is None:
+        result["needs_sculta"] = _names(project, stale)
+        return result
+    version = subprocess.run([program, "--version"], capture_output=True, text=True, timeout=30,
+                             stdin=subprocess.DEVNULL).stdout.strip()
+    result["sculta"] = version.removeprefix("sculta ").strip() or "unknown"
+    for source in stale:
+        made = made_by_sculta(source)
+        part = made.with_name("." + made.name)  # hidden from Godot until it is whole
+        if source.suffix == SCULTA_SCRIPT:  # a script reads files of its own project only
+            command = [program, "eval", "--scene", "--json", "--fs-root", str(project), "--out", str(part), str(source)]
+        else:
+            command = [program, "convert", "--json", str(source), str(part)]
+        try:
+            done = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                  timeout=300, stdin=subprocess.DEVNULL, cwd=source.parent)
+            error = None if done.returncode == 0 and part.is_file() else _sculta_error(done)
+        except subprocess.TimeoutExpired:
+            error = "sculta spent 5 minutes on it and was stopped"
+        name = source.relative_to(project).as_posix()
+        if error:
+            part.unlink(missing_ok=True)
+            result["failed"].append({"file": name, "error": error})
+        else:
+            os.replace(part, made)
+            result["converted"].append({"file": name, "into": made.relative_to(project).as_posix()})
+    return result
+
+
+def _sculta_error(done):
+    for line in done.stdout.splitlines():
+        try:
+            said = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(said, dict) and said.get("error"):
+            return str(said["error"])
+    lines = [line.strip() for line in (done.stderr + done.stdout).splitlines() if line.strip()]
+    return (lines[-1] if lines else f"sculta stopped with exit status {done.returncode}").removeprefix("ERR: ")
 
 
 def links_out(project):
@@ -153,6 +221,7 @@ def import_now(project, everything=False):
     """Imports what is stale now, and says which files Godot could not import. With `everything` it also looks at
     every other importable file, and reports the ones that failed before."""
     began = time.monotonic()
+    models = convert_models(project, everything)
     found = list(files(project))
     importable = [f for f in found if f.suffix.lower() in IMPORTED]
     stale = [f for f in importable if _is_stale(project, f)]
@@ -172,10 +241,16 @@ def import_now(project, everything=False):
                 error = BLENDER_NEEDED
             failed.append({"file": file.relative_to(project).as_posix(),
                            "error": error or "Godot could not import it. Replace the file, or fix it and delete its .import file."})
+    failed = models["failed"] + failed
     gone_wrong = {item["file"] for item in failed}
     result = {"ok": not failed, "imported": sum(f.relative_to(project).as_posix() not in gone_wrong for f in stale),
               "failed": failed[:LIST_CAP], "unknown": _names(project, unknown[:LIST_CAP]),
               "seconds": round(time.monotonic() - began, 2)}
+    for key in ("converted", "sculta"):
+        if models.get(key):
+            result[key] = models[key]
+    if models["needs_sculta"]:
+        result["needs_sculta"] = {"files": models["needs_sculta"][:LIST_CAP], "how": NEEDS_SCULTA}
     if everything:
         result["checked"] = len(candidates)
     if len(failed) > LIST_CAP:

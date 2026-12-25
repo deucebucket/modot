@@ -2586,6 +2586,102 @@ class CardRenderers(unittest.TestCase):
             self.assertEqual(used, "forward_plus", info)
 
 
+# A made-up crate written as a sculta script, and a made-up tetrahedron as an ASCII STL.
+CRATE_SCRIPT = """# a crate with a lid
+crate = box(1, 1, 0.8) | bevel(vertical, 0.05) | mat("wood", color=(0.6, 0.4, 0.2))
+lid = box(1.1, 1.1, 0.1, z0=0.8) | mat("lid", color=(0.5, 0.3, 0.1))
+"""
+TETRA_STL = "solid tetra\n" + "".join(
+    f"facet normal 0 0 0\nouter loop\n" + "".join(f"vertex {x} {y} {z}\n" for x, y, z in face) + "endloop\nendfacet\n"
+    for face in (((0, 0, 0), (0, 1, 0), (1, 0, 0)), ((0, 0, 0), (1, 0, 0), (0, 0, 1)),
+                 ((0, 0, 0), (0, 0, 1), (0, 1, 0)), ((1, 0, 0), (0, 1, 0), (0, 0, 1)))) + "endsolid tetra\n"
+
+
+class ModelsThroughSculta(unittest.TestCase):
+    """Models Godot can't import, and models written as scripts, become .glb files through sculta when it's installed,
+    and are named, never left out in silence, when it isn't."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.game = Path(temp.name) / "game"
+        shutil.copytree(GAME, self.game)
+        (self.game / "models").mkdir()
+        (self.game / "models/crate.sculta").write_text(CRATE_SCRIPT)
+        (self.game / "models/tetra.stl").write_text(TETRA_STL)
+
+    def needs_sculta(self):
+        from modot.platform import find_sculta
+        if not find_sculta():
+            self.skipTest("sculta isn't installed (https://github.com/wrong-nebula/sculta); set MODOT_SCULTA or put it on PATH")
+
+    def test_without_sculta_they_are_named(self):
+        with mock.patch("modot.ready.find_sculta", return_value=None):
+            result = import_now(self.game)
+        self.assertEqual(result["needs_sculta"]["files"], ["models/crate.sculta", "models/tetra.stl"])
+        self.assertIn("https://github.com/wrong-nebula/sculta", result["needs_sculta"]["how"])
+        self.assertIs(result["ok"], True)  # like art Godot has no importer for: named, and the rest goes on
+        self.assertFalse(list(self.game.rglob("*.glb")))
+
+    def test_a_script_and_a_model_become_glb_and_are_imported(self):
+        self.needs_sculta()
+        result = import_now(self.game)
+        self.assertIs(result["ok"], True, result)
+        self.assertEqual(result["converted"], [{"file": "models/crate.sculta", "into": "models/crate.sculta.glb"},
+                                               {"file": "models/tetra.stl", "into": "models/tetra.stl.glb"}])
+        self.assertRegex(result["sculta"], r"^\d+\.\d+")
+        self.assertEqual(result["imported"], 2)
+        for name in ("crate.sculta.glb", "tetra.stl.glb"):
+            note = (self.game / "models" / (name + ".import")).read_text()
+            self.assertNotIn("valid=false", note)
+        self.assertNotIn("converted", import_now(self.game))  # made already, and not changed since
+        # The same input gives the same .glb: made again, and made in another folder.
+        made = {name: hashlib.sha256((self.game / "models" / name).read_bytes()).hexdigest()
+                for name in ("crate.sculta.glb", "tetra.stl.glb")}
+        other = self.game.parent / "other"
+        shutil.copytree(self.game / "models", other / "models")
+        for glb in other.rglob("*.glb*"):
+            glb.unlink()
+        (other / "project.godot").write_text("")
+        ready.convert_models(other)
+        ready.convert_models(self.game, everything=True)
+        for name, digest in made.items():
+            self.assertEqual(hashlib.sha256((self.game / "models" / name).read_bytes()).hexdigest(), digest, name)
+            self.assertEqual(hashlib.sha256((other / "models" / name).read_bytes()).hexdigest(), digest, name)
+
+    def test_a_script_that_fails_says_why_and_reads_only_its_project(self):
+        self.needs_sculta()
+        (self.game / "models/broken.sculta").write_text("crate = box(1,\n")
+        outside = self.game.parent / "outside.stl"
+        outside.write_text(TETRA_STL)
+        (self.game / "models/reaching.sculta").write_text(f'thing = load("{outside.as_posix()}")\n')
+        result = import_now(self.game)
+        self.assertIs(result["ok"], False)
+        failed = {item["file"]: item["error"] for item in result["failed"]}
+        self.assertEqual(sorted(failed), ["models/broken.sculta", "models/reaching.sculta"])
+        self.assertIn("line 2", failed["models/broken.sculta"])
+        self.assertTrue(failed["models/reaching.sculta"])
+        self.assertFalse((self.game / "models/broken.sculta.glb").exists())
+        self.assertFalse((self.game / "models/reaching.sculta.glb").exists())
+        self.assertFalse([f for f in (self.game / "models").iterdir() if f.name.startswith(".")])
+
+    def test_a_changed_script_is_made_again_before_a_game_starts(self):
+        self.needs_sculta()
+        def modot(*words):
+            done = subprocess.run([sys.executable, "-m", "modot", *words, "-p", str(self.game)],
+                                  capture_output=True, text=True, encoding="utf-8", cwd=GAME.parent.parent)
+            return json.loads(done.stdout)
+        modot("import")
+        before = (self.game / "models/crate.sculta.glb").read_bytes()
+        script = self.game / "models/crate.sculta"
+        script.write_text(CRATE_SCRIPT.replace("box(1, 1, 0.8)", "box(1, 1, 1.2)"))
+        later = time.time() + 2
+        os.utime(script, (later, later))
+        answer = modot("check")
+        self.assertEqual(answer["models"]["converted"], [{"file": "models/crate.sculta", "into": "models/crate.sculta.glb"}])
+        self.assertNotEqual((self.game / "models/crate.sculta.glb").read_bytes(), before)
+
+
 class Versions(unittest.TestCase):
     def say_version(self):
         out = io.StringIO()

@@ -192,6 +192,7 @@ short functions to the game: see [Fitting a game](docs/fitting-a-game.md).
 - `try` changes values in JSON files only, not scripts or scenes.
 - A bot is only as good as you write it, and can't tell you whether a game is fun.
 - modot runs the game's code on your machine, like pressing Play. Only use it on projects you trust.
+- On real desktops, modot is used every day on Linux. macOS and Windows pass every test on GitHub's machines, but how the download and packaged games open there (warnings, signing) is only known from people who try it: [tell us how it went](https://github.com/deucebucket/modot/issues/new?template=platform-report.yml), works or not.
 
 ## Help
 

@@ -1,0 +1,82 @@
+name: Tried it on my machine
+description: Say how standalone modot, or a game it packaged, ran on your Mac, Windows or Linux machine. Works and fails are both welcome.
+title: "Tried on: "
+labels: ["platform report"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for trying. modot is tested every day on GitHub's machines, but those are not real desktops: what a person sees when they download and open it is only known from reports like this one.
+        Please leave out anything personal (your name, user name or home folder in paths).
+  - type: dropdown
+    id: what
+    attributes:
+      label: What did you try?
+      options:
+        - Standalone modot (the download)
+        - A game that modot packaged (modot build or export)
+        - Both
+    validations:
+      required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: System
+      options:
+        - macOS on Apple silicon (M1 or later)
+        - macOS on Intel
+        - Windows 11 (x64)
+        - Windows 10 (x64)
+        - Windows on ARM
+        - Linux (x86_64)
+        - Linux (ARM)
+        - Other (say below)
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: System version
+      placeholder: "macOS 15.2, Windows 11 24H2, Fedora 41"
+    validations:
+      required: true
+  - type: input
+    id: modot
+    attributes:
+      label: modot version
+      description: The answer of `modot --version`, or the release you downloaded.
+      placeholder: "0.5.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: Did it open and run?
+      options:
+        - "Yes, with no warning"
+        - "Yes, after a warning I had to get past"
+        - "No"
+    validations:
+      required: true
+  - type: textarea
+    id: warning
+    attributes:
+      label: Any warning or error, word for word
+      description: What the system said (Gatekeeper, SmartScreen, antivirus) and what you clicked. A screenshot is welcome.
+  - type: textarea
+    id: steps
+    attributes:
+      label: What you did
+      description: From download to running, in short steps. For a packaged game, which system packaged it.
+      placeholder: |
+        1. Downloaded modot-macos.zip from the 0.5.0 release
+        2. Double-clicked it
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      description: If you ran a modot command, its answer (one JSON object). Paste it as it came.
+      render: json

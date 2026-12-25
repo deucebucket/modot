@@ -12,7 +12,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from .platform import SCULTA_LINK, ModotError, files, find_importer, find_sculta
+from .platform import SCULTA_LINK, ModotError, files, find_importer, find_program, find_sculta
 from .session import check
 
 IMPORTED = {".png", ".jpg", ".jpeg", ".webp", ".svg", ".bmp", ".tga", ".hdr", ".exr", ".wav", ".ogg", ".mp3",
@@ -58,7 +58,7 @@ def convert_models(project, everything=False, trust=False):
     version = subprocess.run([program, "--version"], capture_output=True, text=True, timeout=30,
                              stdin=subprocess.DEVNULL).stdout.strip()
     result["sculta"] = version.removeprefix("sculta ").strip() or "unknown"
-    jail = bwrap()
+    jail = bwrap(project)
     for source in stale:
         name = source.relative_to(project).as_posix()
         script = source.suffix == SCULTA_SCRIPT
@@ -82,22 +82,24 @@ def needs_trust(names):
 _bwrap_found = {}
 
 
-def bwrap():
-    """bwrap, when it can confine a program on this computer (Linux only; tried once), else None."""
-    if "program" not in _bwrap_found:
-        _bwrap_found["program"] = None
-        found = shutil.which("bwrap") if sys.platform.startswith("linux") else None
+def bwrap(project):
+    """bwrap, when it can confine a program on this computer (Linux only; tried once for each project), else None.
+    It is found by the same rules as sculta: never one in the current folder or the project, which would let a
+    project replace its own sandbox."""
+    key = str(project.resolve())
+    if key not in _bwrap_found:
+        _bwrap_found[key] = None
+        found = find_program("bwrap", project) if sys.platform.startswith("linux") else None
         if found:
-            found = os.path.abspath(found)
             with tempfile.TemporaryDirectory(prefix="modot-bwrap-") as folder:
                 try:
                     tried = subprocess.run(sandboxed(found, "/usr/bin/true", Path(folder), Path(folder), ["true"]),
                                            capture_output=True, timeout=30, stdin=subprocess.DEVNULL)
                     if tried.returncode == 0:
-                        _bwrap_found["program"] = found
+                        _bwrap_found[key] = found
                 except (OSError, subprocess.TimeoutExpired):
                     pass
-    return _bwrap_found["program"]
+    return _bwrap_found[key]
 
 
 def sandboxed(jail, program, project, folder, command):

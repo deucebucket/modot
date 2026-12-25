@@ -2723,13 +2723,39 @@ class ScultaKeptToTheProject(unittest.TestCase):
             before = os.getcwd()
             os.chdir(here)
             self.addCleanup(os.chdir, before)
-            with mock.patch.dict(os.environ, {"PATH": os.curdir}):
-                self.assertIsNone(where.find_sculta(self.game))  # in the current folder, by PATH or by Windows
+            for path in (os.curdir, str(here)):  # the current folder, named or not, or by Windows' own habit
+                with mock.patch.dict(os.environ, {"PATH": path}):
+                    self.assertIsNone(where.find_sculta(self.game), path)
             installed = self.fake_program(self.root / "installed")
             with mock.patch.dict(os.environ, {"PATH": os.pathsep.join([os.curdir, str(installed.parent)])}):
                 found = where.find_sculta(self.game)
             self.assertTrue(os.path.isabs(found), found)
             self.assertEqual(Path(found).resolve(), installed.resolve())
+
+    def test_bwrap_is_never_one_the_project_brought_along(self):
+        from modot import platform as where
+        name = "bwrap.exe" if sys.platform == "win32" else "bwrap"
+        for folder in (self.game / "tools", self.root / "here/tools"):
+            folder.mkdir(parents=True)
+            (folder / name).write_text("#!/bin/sh\nexit 0\n")
+            (folder / name).chmod(0o755)
+        before = os.getcwd()
+        os.chdir(self.root / "here")
+        self.addCleanup(os.chdir, before)
+        for path in (str(self.game / "tools"), "tools", os.pathsep.join(["tools", str(self.game / "tools")])):
+            with mock.patch.dict(os.environ, {"PATH": path}):
+                self.assertIsNone(where.find_program("bwrap", self.game), path)
+                if sys.platform.startswith("linux"):
+                    ready._bwrap_found.clear()
+                    self.assertIsNone(ready.bwrap(self.game), path)  # so models aren't converted on their own
+        # one installed elsewhere is taken, and each project is asked about once
+        installed = self.root / "installed"
+        installed.mkdir()
+        (installed / name).write_text("#!/bin/sh\nexit 0\n")
+        (installed / name).chmod(0o755)
+        with mock.patch.dict(os.environ, {"PATH": os.pathsep.join(["tools", str(self.game / "tools"), str(installed)])}):
+            self.assertEqual(Path(where.find_program("bwrap", self.game)).resolve(), (installed / name).resolve())
+        ready._bwrap_found.clear()
 
     def recorded(self, jail, trust=False):
         """convert_models with a made-up sculta that writes what it is asked to; returns its answer and the commands."""
@@ -2785,7 +2811,7 @@ class ScultaKeptToTheProject(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "bwrap is for Linux")
     def test_under_bwrap_nothing_outside_the_project_is_read_or_written(self):
-        if not ready.bwrap():
+        if not ready.bwrap(self.game):
             if os.environ.get("MODOT_TEST_BWRAP"):
                 self.fail("MODOT_TEST_BWRAP is set, but bwrap can't confine a program here")
             self.skipTest("bwrap isn't installed, or can't confine a program here")
@@ -2795,7 +2821,7 @@ class ScultaKeptToTheProject(unittest.TestCase):
         folder = Path(tempfile.mkdtemp(prefix=".modot-", dir=self.game / "models"))
         self.addCleanup(shutil.rmtree, folder, True)
         def inside(script):
-            command = ready.sandboxed(ready.bwrap(), "/bin/sh", self.game, folder, ["sh", "-c", script])
+            command = ready.sandboxed(ready.bwrap(self.game), "/bin/sh", self.game, folder, ["sh", "-c", script])
             return subprocess.run(command, capture_output=True, text=True, timeout=30)
         self.assertEqual(inside(f"cat '{self.game.resolve()}/models/inside.txt'").stdout, "in the project")
         for script in (f"cat '{secret.resolve()}'", "cat /etc/hostname", f"ls '{Path.home()}'",

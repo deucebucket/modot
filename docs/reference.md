@@ -368,8 +368,8 @@ exporting the model as `.glb` needs no Blender.
 `.amf`, `.x3d`, `.wrl`, `.vox`, and `.sculta` scripts) become `.glb` files through
 [sculta](https://github.com/wrong-nebula/sculta) when it is installed. sculta is a separate program under the
 GPL-3.0: modot runs it and never ships it. modot finds it through `MODOT_SCULTA` (a full path), then `PATH`, then
-modot's own folder (`~/.local/share/modot/sculta/` on Linux). A sculta in the current folder or in the project is
-never taken. Each `.glb` is written beside its source, with `.glb` after the whole
+modot's own folder (`~/.local/share/modot/sculta/` on Linux). A sculta or bwrap in the current folder or in the
+project is never taken, nor one found through a relative `PATH` entry. Each `.glb` is written beside its source, with `.glb` after the whole
 name (`models/crate.sculta` → `models/crate.sculta.glb`), whenever it is missing or older than its source, and is then
 imported like any other model. The same source gives the same `.glb`, byte for byte. A script can load files from its
 own project only.

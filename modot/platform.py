@@ -223,8 +223,7 @@ SCULTA_LINK = "https://github.com/wrong-nebula/sculta"
 def find_sculta(project=None):
     """sculta, which turns models Godot can't import, and models written as scripts, into .glb files: MODOT_SCULTA,
     then PATH, then modot's own folder, as a full path. None when it isn't installed. It is a separate program
-    under the GPL-3.0, which modot runs and never ships. A program in the current folder or in the project is never
-    taken: it would be one the project brought along."""
+    under the GPL-3.0, which modot runs and never ships."""
     chosen = os.environ.get("MODOT_SCULTA")
     if chosen:
         if not os.path.isabs(chosen):
@@ -233,31 +232,36 @@ def find_sculta(project=None):
             raise ModotError(f"MODOT_SCULTA is set to {chosen}, which is not a program that can be run.")
         return chosen
     exe = ".exe" if WINDOWS else ""
+    return find_program("sculta", project, also=[str(data_folder() / "sculta" / ("sculta" + exe))])
+
+
+def find_program(name, project=None, also=()):
+    """A program on PATH (then in `also`), as a full path, or None. Relative PATH entries are passed over, and so is
+    any program that is, or leads by links to, one in the current folder or in the project: that would be one the
+    project brought along. On Windows the current folder isn't searched first."""
     here = Path.cwd().resolve()
     inside = [project.resolve()] if project else []
-    for candidate in _which_all("sculta") + [str(data_folder() / "sculta" / ("sculta" + exe))]:
-        if not candidate or not runnable(candidate):
-            continue
-        real = Path(os.path.abspath(candidate)).resolve()
-        if real.parent == here or any(real.is_relative_to(folder) for folder in inside):
-            continue
-        return os.path.abspath(candidate)
-    return None
 
-
-def _which_all(name):
-    """Every match on PATH, in order, without Windows' habit of looking in the current folder first."""
+    def brought_along(candidate):
+        for path in (Path(os.path.abspath(candidate)), Path(candidate).resolve()):
+            if path.parent == here or any(path.is_relative_to(folder) for folder in inside):
+                return True
+        return False
     before = os.environ.get("NoDefaultCurrentDirectoryInExePath")
     if WINDOWS:
         os.environ["NoDefaultCurrentDirectoryInExePath"] = "1"
     try:
-        found = [shutil.which(name, path=folder) for folder in os.environ.get("PATH", "").split(os.pathsep) if folder]
+        found = [shutil.which(name, path=folder) for folder in os.environ.get("PATH", "").split(os.pathsep)
+                 if folder and os.path.isabs(folder)]
     finally:
         if WINDOWS and before is None:
             del os.environ["NoDefaultCurrentDirectoryInExePath"]
         elif WINDOWS:
             os.environ["NoDefaultCurrentDirectoryInExePath"] = before
-    return [match for match in found if match]
+    for candidate in [match for match in found if match] + list(also):
+        if runnable(candidate) and not brought_along(candidate):
+            return os.path.abspath(candidate)
+    return None
 
 
 def find_xvfb():

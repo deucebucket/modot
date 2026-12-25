@@ -466,7 +466,7 @@ def perform(args, project, session):
             raise ModotError("Not exported: these files are broken.", broken=broken["broken"], errors=broken.get("errors", []))
         return exporting.export(project, args.preset, args.out, args.scene)
     if args.command == "test":
-        return run_tests(project, args.tests, seconds(args.limit), args.jobs, args.arg)
+        return run_tests(project, args.tests, seconds(args.limit), args.jobs, args.arg, chosen_user_data(args))
     if args.command == "try":
         return trial.compare(project, args.change, args.seeds, round(seconds(args.time) * TICKS),
                              args.bot, args.jobs, args.arg)
@@ -484,8 +484,10 @@ def perform(args, project, session):
         session.start(seed=args.seed, scene=args.scene, game_args=args.arg,
                       draw=drawing_mode(args.draw), renderer=args.renderer, potato=args.potato, code=code,
                       end_with=os.getppid() if args.end_with_parent else None,
-                      max_time=seconds(args.max_time) if args.max_time else None)
+                      max_time=seconds(args.max_time) if args.max_time else None, user_data=chosen_user_data(args))
         result = {"started": str(project), "state": session.ask({"cmd": "feel"}), **({"eval": EVAL_ON} if code else {})}
+        if "user_data" in session.info():
+            result["user_data"] = session.info()["user_data"]  # this run's own user://, to look at what it saved
         if session.info()["draw"] != "off":
             result["drawing"] = session.info()["screen"]
             result.update(unlike_player(session))
@@ -558,6 +560,18 @@ class Parser(argparse.ArgumentParser):
         raise ModotError(f"{self.prog}: {message}", usage=self.format_usage().strip(), **hint)
 
 
+def user_data_options(command):
+    kept = command.add_mutually_exclusive_group()
+    kept.add_argument("--keep-user-data", dest="user_data", action="store_const", const="keep", default="fresh",
+                      help="use the project's real user:// folder (default: a fresh one for each run)")
+    kept.add_argument("--user-data", dest="user_data", metavar="DIR",
+                      help="start user:// as a copy of this folder, for a game that needs saved files to begin with")
+
+
+def chosen_user_data(args):
+    return args.user_data if args.user_data in ("fresh", "keep") else str(Path(args.user_data).resolve())
+
+
 def build_parser():
     parser = Parser(prog="modot", description="Godot, worn by an agent instead of driven.")
     parser.add_argument("--version", action="version", version=f"modot {__version__}")
@@ -583,6 +597,7 @@ def build_parser():
     start.add_argument("--max-time", help="end the game after this long, e.g. 300s or 5m (default: $MODOT_MAX_TIME, in seconds)")
     start.add_argument("--allow-eval", dest="code", action="store_true",
                        help="let this game take eval and play --until, which run any code (default: $MODOT_ALLOW_EVAL)")
+    user_data_options(start)
 
     play = commands.add_parser("play", help="advance the game with inputs, then report what changed")
     movie = commands.add_parser("film", help="like play, but also makes a video and a sheet of stills")
@@ -653,6 +668,7 @@ def build_parser():
     own.add_argument("tests", nargs="*", help="only these, e.g. rules (default: all)")
     own.add_argument("--limit", default="60s", help="stop a test that takes longer (default 60s)")
     own.add_argument("--jobs", type=int, default=2, help="tests to run at once")
+    user_data_options(own)
 
     explain = commands.add_parser("doc", help="look up Godot's classes, properties, methods and signals")
     explain.add_argument("words", nargs="+", help="Timer, Timer.start, lerp, or words to search for")

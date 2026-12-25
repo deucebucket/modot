@@ -7,7 +7,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from .platform import ModotError, find_godot, game_environment
+from .platform import ModotError, find_godot, game_environment, own_user_data
 from .session import read_errors
 
 OPTIONS = re.compile(r"^##?\s*modot:\s*(.+)$", re.M)  # "## modot: --seed=5" in a test: arguments it needs
@@ -33,7 +33,7 @@ def find_tests(project, wanted):
     return found
 
 
-def run_test(project, script, limit, game_args):
+def run_test(project, script, limit, game_args, user_data="fresh"):
     source = script.read_text(encoding="utf-8", errors="replace")
     asked = OPTIONS.search(source)
     command = [find_godot(project), "--headless", "--path", str(project), "--fixed-fps", "60", "--script",
@@ -42,9 +42,12 @@ def run_test(project, script, limit, game_args):
     began = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="modot-test-") as folder:
         log = Path(folder) / "log"
+        env = game_environment()
+        if user_data != "keep":  # tests side by side never share saved files, nor find an earlier run's
+            own_user_data(env, project, Path(folder) / "user", None if user_data == "fresh" else user_data)
         with open(log, "w") as out:
             process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
-                                       env=game_environment())
+                                       env=env)
         failed_at, stuck = None, False
         while process.poll() is None:
             time.sleep(0.05)
@@ -73,10 +76,10 @@ def run_test(project, script, limit, game_args):
     return result
 
 
-def run_tests(project, wanted, limit, jobs, game_args=()):
+def run_tests(project, wanted, limit, jobs, game_args=(), user_data="fresh"):
     scripts = find_tests(project, wanted)
     with ThreadPoolExecutor(jobs) as pool:
-        results = list(pool.map(lambda s: run_test(project, s, limit, game_args), scripts))
+        results = list(pool.map(lambda s: run_test(project, s, limit, game_args, user_data), scripts))
     names = [s.relative_to(project).with_suffix("").as_posix() for s in scripts]
     return {"ok": all(r["ok"] for r in results), "passed": sum(r["ok"] for r in results), "of": len(results),
             "tests": dict(zip(names, results))}

@@ -691,6 +691,53 @@ class Playing(unittest.TestCase):
         with self.assertRaises(ModotError):
             Session.for_project(self.game, "../up")
 
+    def test_each_run_has_a_user_folder_of_its_own(self):
+        """Runs side by side write the same user:// file and never see each other's, nor what an earlier run left."""
+        home = self.game.parent / "home"  # stands in for this computer's own data folder, which no test touches
+        home.mkdir()
+        godot = find_godot(self.game)  # found first: modot may keep Godot in the data folder that moves
+        with mock.patch.dict(os.environ, {"XDG_DATA_HOME": str(home), "APPDATA": str(home), "HOME": str(home),
+                                          "MODOT_GODOT": godot}):
+            one, two = (Session.for_project(self.game, name) for name in ("one", "two"))
+            for session in (one, two):
+                self.addCleanup(session.stop)
+                session.start(code=True)
+            ask = lambda session, code: session.ask({"cmd": "eval", "code": code, "ticks": 60}, timeout=60)["value"]
+            write = 'FileAccess.open("user://shared.txt", FileAccess.WRITE).store_string("%s")'
+            read = 'FileAccess.get_file_as_string("user://shared.txt")'
+            ask(one, write % "one")
+            self.assertEqual(ask(two, read), "")
+            ask(two, write % "two")
+            self.assertEqual(ask(one, read), "one")
+            one.start(code=True)  # a new start begins empty too
+            self.assertEqual(ask(one, read), "")
+            # Tests of the game, two at once, each writing the file the other looks for.
+            tests = self.game / "tests"
+            tests.mkdir()
+            for name in ("a", "b"):
+                (tests / f"{name}.gd").write_text(
+                    "extends SceneTree\n\nfunc _initialize() -> void:\n"
+                    '\tif FileAccess.file_exists("user://shared.txt"):\n\t\tprint("found another run\'s file")\n\t\tquit(1)\n'
+                    '\t\treturn\n'
+                    f'\tFileAccess.open("user://shared.txt", FileAccess.WRITE).store_string("{name}")\n'
+                    "\tawait create_timer(1.0).timeout\n"
+                    f'\tquit(0 if FileAccess.get_file_as_string("user://shared.txt") == "{name}" else 1)\n')
+            for _ in range(2):
+                result = run_tests(self.game, [], 30, 2)
+                self.assertTrue(result["ok"], result)
+            # A run that keeps the project's own folder, and one that starts from a given one.
+            one.start(code=True, user_data="keep")
+            ask(one, write % "kept")
+            self.assertIn("kept", [p.read_text() for p in home.rglob("shared.txt")])
+            seed = self.game.parent / "saved"
+            seed.mkdir()
+            (seed / "shared.txt").write_text("from the seed")
+            two.start(code=True, user_data=str(seed))
+            self.assertEqual(ask(two, read), "from the seed")
+            ask(two, write % "changed")
+            self.assertEqual((seed / "shared.txt").read_text(), "from the seed")
+            self.assertTrue(run_tests(self.game, ["a"], 30, 1, user_data="keep")["tests"]["tests/a"]["output"])
+
     def test_runs_the_games_own_tests(self):
         tests = self.game / "tests"
         tests.mkdir()

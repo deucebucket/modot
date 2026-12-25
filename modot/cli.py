@@ -446,12 +446,11 @@ def perform(args, project, session):
         return trial.curve(project, bots, args.seeds, round(seconds(args.time) * TICKS),
                            round(seconds(args.slice) * TICKS), args.show, args.jobs, args.arg)
     if args.command == "debug":
-        refuse_broken(project, session.folder)
+        refuse_broken(project, session.folder, args.scene)
         return debug(args, project)
     if args.command == "start":
         session.stop()  # a refused start must not leave the old version answering
-        if not args.anyway:
-            refuse_broken(project, session.folder)
+        elsewhere = [] if args.anyway else refuse_broken(project, session.folder, args.scene)
         code = args.code or eval_asked()
         session.start(seed=args.seed, scene=args.scene, game_args=args.arg,
                       draw=drawing_mode(args.draw), renderer=args.renderer, potato=args.potato, code=code)
@@ -459,6 +458,9 @@ def perform(args, project, session):
         if session.info()["draw"] != "off":
             result["drawing"] = session.info()["screen"]
             result.update(unlike_player(session))
+        if elsewhere:
+            result["broken_elsewhere"] = elsewhere
+            result["note"] = "Started: these broken files are not loaded by the scene or the autoloads. Fix them later."
         errors = read_errors(session.log)
         return {**result, "errors": errors} if errors else result
     if args.command == "log":

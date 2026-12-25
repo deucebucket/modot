@@ -571,7 +571,26 @@ class Playing(unittest.TestCase):
         self.assertFalse(modot("stop")["stopped"])  # the old version is not left running
         main.write_text(good)
         (self.game / "extra.gd").write_text("extends Node\nfunc oops(:\n")
+        self.assertIn("res://extra.gd", modot("start")["broken_elsewhere"])  # the game never loads it
         self.assertIn("started", modot("start", "--anyway"))
+
+    def test_only_what_the_scene_loads_stops_a_start(self):
+        (self.game / "helper.gd").write_text("class_name Helper\nextends RefCounted\nfunc oops(:\n")
+        (self.game / "loaded.gd").write_text("extends RefCounted\n")
+        (self.game / "other.gd").write_text('extends Node2D\nconst LOADED = preload("res://loaded.gd")\n')
+        (self.game / "other.tscn").write_text('[gd_scene load_steps=2 format=3]\n[ext_resource type="Script" path="res://other.gd" id="1"]\n'
+                                              '[node name="Other" type="Node2D"]\nscript = ExtResource("1")\n')
+        folder = self.game.parent / "checks"
+        self.assertEqual(ready.refuse_broken(self.game, folder, "res://other.tscn"), ["res://helper.gd"])
+        (self.game / "loaded.gd").write_text("extends RefCounted\nfunc use() -> void:\n\tHelper.new()\n")  # by class_name
+        with self.assertRaises(ModotError) as caught:
+            ready.refuse_broken(self.game, folder, "res://other.tscn")
+        self.assertIn("res://helper.gd", caught.exception.extra["broken"])
+        (self.game / "loaded.gd").write_text("extends RefCounted\n")
+        (self.game / "other.gd").write_text('extends Node2D\nfunc _ready() -> void:\n\tload("res://helper.gd")\n')  # by path
+        with self.assertRaises(ModotError):
+            ready.refuse_broken(self.game, folder, "res://other.tscn")
+        self.assertEqual(ready.refuse_broken(self.game, folder, "main.tscn"), ["res://helper.gd"])
 
     def test_two_sessions_at_once(self):
         one, two = (Session.for_project(self.game, name) for name in ("one", "two"))

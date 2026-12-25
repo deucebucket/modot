@@ -198,14 +198,82 @@ def _fingerprint(project):
     return seen.hexdigest()
 
 
-def refuse_broken(project, folder):
-    """Checks every script and scene, unless nothing changed since they were last fine."""
+RES_STRING = re.compile(r"""["']((?:res|uid)://[^"'\n]+)["']""")
+WORD = re.compile(r"\b[A-Z_][A-Za-z0-9_]*\b")
+CLASS_NAME = re.compile(r"^\s*class_name\s+(\w+)", re.M)
+UID_OF = re.compile(r'^\[gd_(?:scene|resource)\b[^\]]*\buid="(uid://\w+)"', re.M)
+
+
+def _setting(text, section, key):
+    part = re.search(rf"^\[{section}\]$(.*?)(?=^\[|\Z)", text, re.M | re.S)
+    found = part and re.search(rf'^{re.escape(key)}="([^"]*)"', part[1], re.M)
+    return found[1] if found else None
+
+
+def reached(project, scene=None):
+    """The res:// files a game started with `scene` (else its main scene) can load: that scene, the autoloads, and
+    whatever they name, as a path, a uid or a script's class_name, over and over. None when that can't be told
+    from the text, as with binary scenes: then every file counts."""
+    every = {"res://" + f.relative_to(project).as_posix(): f for f in files(project)}
+    uids, classes = {}, {}
+    for path, file in every.items():
+        if file.suffix == ".uid":
+            uids[file.read_text(encoding="utf-8", errors="replace").strip()] = path.removesuffix(".uid")
+        elif file.suffix in (".tscn", ".tres"):
+            head = UID_OF.search(file.read_text(encoding="utf-8", errors="replace")[:400])
+            if head:
+                uids[head[1]] = path
+        elif file.suffix == ".gd":
+            named = CLASS_NAME.search(file.read_text(encoding="utf-8", errors="replace"))
+            if named:
+                classes[named[1]] = path
+    settings = (project / "project.godot").read_text(encoding="utf-8", errors="replace")
+    start = scene or _setting(settings, "application", "run/main_scene")
+    if not start:
+        return None
+    if not start.startswith(("res://", "uid://")):
+        start = "res://" + start.lstrip("/")
+    part = re.search(r"^\[autoload\]$(.*?)(?=^\[|\Z)", settings, re.M | re.S)
+    waiting = [start, *(re.findall(r'^\w+="\*?([^"]+)"', part[1], re.M) if part else [])]
+    seen = set()
+    while waiting:
+        name = waiting.pop()
+        path = uids.get(name) if name.startswith("uid://") else name
+        if path is None:
+            if name == start:
+                return None  # a uid that no file here claims
+            continue  # scenes give the path beside each uid, and art keeps its uid in its .import
+        if path in seen or path not in every:
+            continue  # a missing file is Godot's to name when it is loaded
+        seen.add(path)
+        file = every[path]
+        if file.suffix not in (".tscn", ".tres", ".gd", ".gdshader", ".json", ".cfg"):
+            if file.suffix in (".scn", ".res"):
+                return None
+            continue  # art and sound name no scripts
+        text = file.read_text(encoding="utf-8", errors="replace")
+        waiting += RES_STRING.findall(text)
+        if file.suffix == ".gd":
+            waiting += [classes[w] for w in set(WORD.findall(text)) if w in classes]
+    return seen
+
+
+def refuse_broken(project, folder, scene=None):
+    """Checks every script and scene, unless nothing changed since they were last fine. Refuses to start when a
+    broken one is among what the game can load; returns the others, which are only worth a warning."""
     note, now = folder / "checked", _fingerprint(project)
     if note.is_file() and note.read_text() == now:
-        return
+        return []
     result = check(project)
-    if result["broken"]:
+    if not result["broken"]:
+        folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+        note.write_text(now)
+        return []
+    used = reached(project, scene)
+    stopping = [path for path in result["broken"] if used is None or path in used]
+    if stopping:
         raise ModotError("Not started: these files are broken. Fix them, or use `start --anyway`.",
-                         broken=result["broken"], errors=result.get("errors", []))
-    folder.mkdir(parents=True, exist_ok=True, mode=0o700)
-    note.write_text(now)
+                         broken=stopping, errors=result.get("errors", []),
+                         **({"broken_elsewhere": [p for p in result["broken"] if p not in stopping]}
+                            if len(stopping) < len(result["broken"]) else {}))
+    return result["broken"]

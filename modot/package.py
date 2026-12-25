@@ -1,5 +1,6 @@
 """`modot build`: turns a project into games people can run, without the editor or export presets."""
 
+import hashlib
 import http.client
 import json
 import os
@@ -9,6 +10,7 @@ import shutil
 import struct
 import subprocess
 import tempfile
+import urllib.error
 import urllib.request
 import zipfile
 from fnmatch import fnmatch
@@ -53,9 +55,35 @@ def this_system():
     return "linux-arm" if os.uname().machine in ("aarch64", "arm64") else "linux"
 
 
-def template(system, three_d=False):
-    """The program that will run the game: shipped with standalone modot, or downloaded once. Games that use
-    3D get a larger one that has it."""
+UNCHECKED = ("This release has no SHA256SUMS.txt, so the download could not be checked. "
+             "It was used because of --allow-unchecked.")
+
+
+def _sum_of(name):
+    """The SHA-256 the release lists for one of its files, or None when the release lists none at all."""
+    try:
+        with urllib.request.urlopen(f"{RELEASE}/SHA256SUMS.txt", timeout=60) as reply:
+            text = reply.read().decode("utf-8", errors="replace")
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            return None
+        raise
+    except urllib.error.URLError as error:
+        if isinstance(error.reason, FileNotFoundError):  # a release served from a folder, as in the tests
+            return None
+        raise
+    for line in text.splitlines():
+        digest, _, file = line.strip().partition("  ")
+        if file.lstrip("*") == name:
+            return digest.lower()
+    raise ModotError(f"The release's SHA256SUMS.txt doesn't list {name}, so it can't be checked. Not used.",
+                     url=f"{RELEASE}/SHA256SUMS.txt")
+
+
+def template(system, three_d=False, unchecked=False, notes=None):
+    """The program that will run the game: shipped with standalone modot, or downloaded once and checked against
+    the release's SHA256SUMS.txt. Games that use 3D get a larger one that has it. Without a SHA256SUMS.txt, as in
+    old releases, the download is used only when `unchecked`, and `notes` gets a warning."""
     name = f"modot-template{'3d' if three_d else ''}-{SYSTEMS[system]}.zip"
     for folder in filter(None, (engine_folder(), data_folder() / "templates" / __version__)):
         if (folder / name).is_file():
@@ -64,8 +92,21 @@ def template(system, three_d=False):
     target.parent.mkdir(parents=True, exist_ok=True)
     partial = target.with_suffix(f".{os.getpid()}.part")
     try:
+        wanted = _sum_of(name)
+        if wanted is None and not unchecked:
+            raise ModotError(f"The release has no SHA256SUMS.txt, so {name} can't be checked. Not downloaded. "
+                             "Use `build --allow-unchecked` to use it anyway.", url=f"{RELEASE}/{name}")
+        made = hashlib.sha256()
         with urllib.request.urlopen(f"{RELEASE}/{name}", timeout=60) as reply, open(partial, "wb") as out:
-            shutil.copyfileobj(reply, out)
+            while chunk := reply.read(1 << 20):
+                made.update(chunk)
+                out.write(chunk)
+        if wanted is None:
+            if notes is not None:
+                notes.append(UNCHECKED)
+        elif made.hexdigest() != wanted:
+            raise ModotError(f"{name} doesn't match the release's SHA256SUMS.txt: changed or damaged on the way. "
+                             "Not used.", file=name, url=f"{RELEASE}/{name}", expected=wanted, got=made.hexdigest())
         with zipfile.ZipFile(partial) as archive:  # a download that broke off must not be kept
             if archive.testzip():
                 raise zipfile.BadZipFile("the download is damaged")
@@ -183,7 +224,7 @@ def _zip(folder, archive, program):
                 shutil.copyfileobj(source, target)
 
 
-def assemble(system, name, version, pack, out, three_d=False):
+def assemble(system, name, version, pack, out, three_d=False, unchecked=False, notes=None):
     """Puts the program and the pack together the way each system expects."""
     folder = out / f"{name}-{system}"
     if folder.exists():
@@ -192,7 +233,7 @@ def assemble(system, name, version, pack, out, three_d=False):
         shutil.rmtree(folder)
     folder.mkdir(parents=True)
     (folder / MADE_HERE).touch()
-    _unzip(template(system, three_d), folder)
+    _unzip(template(system, three_d, unchecked, notes), folder)
     if system == "macos":
         contents = folder / f"{name}.app/Contents"
         (contents / "MacOS").mkdir(parents=True)
@@ -235,7 +276,7 @@ def try_out(program, *options):
         return code, read_errors(log)
 
 
-def build(project, systems, out):
+def build(project, systems, out, unchecked=False):
     unknown = [s for s in systems if s not in SYSTEMS]
     if unknown:
         raise ModotError(f"Can't build for {', '.join(unknown)}.", options=list(SYSTEMS))
@@ -253,7 +294,7 @@ def build(project, systems, out):
         out.mkdir(parents=True, exist_ok=True)
         (out / ".gdignore").touch()
     out.mkdir(parents=True, exist_ok=True)
-    result = {"built": {}}
+    result, notes = {"built": {}}, []
     with tempfile.TemporaryDirectory(prefix="modot-pack-") as temp:
         pack = Path(temp) / "game.pck"
         renderer = make_pack(project, pack)
@@ -261,7 +302,7 @@ def build(project, systems, out):
             result["note"] = (f"This game is set to the {renderer} renderer. The built game uses gl_compatibility, "
                               "which can look different. Set the project to it as well, so you see what players see.")
         for system in systems:
-            program, archive = assemble(system, name, version, pack, out, three_d)
+            program, archive = assemble(system, name, version, pack, out, three_d, unchecked, notes)
             entry = result["built"][system] = {
                 "program": str(program), "zip": str(archive), "megabytes": round(archive.stat().st_size / 1e6, 1)}
             if system == this_system():
@@ -277,4 +318,6 @@ def build(project, systems, out):
                     result["ok"] = False
             else:
                 entry["starts"] = "not tried: this computer can't run it"
+    if notes:
+        result["warnings"] = list(dict.fromkeys(notes))
     return result

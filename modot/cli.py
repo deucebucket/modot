@@ -435,7 +435,8 @@ def perform(args, project, session):
         broken = check(project)
         if broken["broken"]:
             raise ModotError("Not built: these files are broken.", broken=broken["broken"], errors=broken.get("errors", []))
-        return build(project, args.systems or [this_system() or "macos"], Path(args.out).resolve() if args.out else None)
+        return build(project, args.systems or [this_system() or "macos"], Path(args.out).resolve() if args.out else None,
+                     args.allow_unchecked)
     if args.command == "test":
         return run_tests(project, args.tests, seconds(args.limit), args.jobs, args.arg)
     if args.command == "try":
@@ -649,6 +650,8 @@ def build_parser():
     package = commands.add_parser("build", help="package the finished game for people to play")
     package.add_argument("--for", dest="systems", type=lambda s: s.split(","), help=f"any of {','.join(SYSTEMS)} (default: this one)")
     package.add_argument("--out", help="folder for the results (default: builds/ in the project)")
+    package.add_argument("--allow-unchecked", action="store_true",
+                         help="use a downloaded template even when its release has no SHA256SUMS.txt to check it against")
 
     for command in (start, attempt, many, own, stop_at):
         command.add_argument("--arg", action="append", default=[], help="extra game argument, e.g. --arg=--meta=2")

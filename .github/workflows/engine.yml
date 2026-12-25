@@ -1,35 +1,39 @@
 name: Standalone
 
 # Builds the trimmed Godot and standalone modot. A pushed tag also makes a release.
-# A pull request that changes the engine builds Linux x86_64 only while it is worked on, and every system once
-# when it gets the label `ready`. A tag, and a run started by hand, build every system. The tests of every pull
-# request take their engines from the last good run started by hand on main.
+# A pull request that changes the engine builds Linux x86_64 only while it is worked on (never as a draft), and
+# every system once when it gets the label `ready`. A tag, and a run started by hand, build every system.
+# A part whose sources (build.sh, cut.sh, the patch, its lists of options) are as in the last release is taken
+# from that release, checked against its SHA256SUMS.txt, and not compiled: so a change to packing compiles nothing.
+# The tests of every pull request take their engines from the last release the same way.
 on:
   push:
-    tags: ["v*"]
+    tags: ["v*"]  # a release, and nothing else
   pull_request:
-    types: [opened, synchronize, reopened, labeled]
+    types: [opened, synchronize, reopened, labeled, ready_for_review]
     paths: [engine/**, "!engine/**.md", .github/workflows/engine.yml]  # what builds the engine, not its notes
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# A newer push stops the older run of the same pull request. Other labels than `ready` change nothing.
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != 'ready' && format('-{0}', github.run_id) || '' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+# Each job has its own group (below): a newer push stops the older packing and tests of the same pull request, but
+# waits for a compile that is under way, which then fills the cache for it. Other labels than `ready` change nothing.
 
 env:
-  # The tests of pull requests use the engines of runs started by hand on main, so those are kept; others for 2 days.
-  KEEP_DAYS: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && 90 || 2 }}
+  # Runs started by hand on main supply the tests' engines when the engine has changed since the last release, so
+  # theirs are kept. Others are only passed from job to job within the run.
+  KEEP_DAYS: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && 90 || 1 }}
 
 jobs:
   engine:
     name: ${{ matrix.what }} ${{ matrix.system.name }}
-    if: github.event.action != 'labeled' || github.event.label.name == 'ready'
+    if: (github.event.action != 'labeled' || github.event.label.name == 'ready') && github.event.pull_request.draft != true
     runs-on: ${{ matrix.system.os }}
-    timeout-minutes: 350
+    timeout-minutes: 350  # a compile from nothing on Windows takes hours; taken from the release, minutes
+    concurrency:
+      group: engine-${{ github.ref }}-${{ matrix.what }}-${{ matrix.system.name }}
+      cancel-in-progress: false
     strategy:
       fail-fast: false
       matrix:
@@ -54,8 +58,15 @@ jobs:
         with:
           path: out
           key: engine-${{ matrix.what }}-${{ matrix.system.name }}-${{ matrix.system.os }}-${{ hashFiles('engine/common.txt', 'engine/no-editor.patch', 'engine/cut.sh', 'engine/build.sh', format('engine/{0}.txt', matrix.what)) }}
-      - name: Get what Godot needs to build
+      # Anything doubtful (a changed source, no release, a missing file, a wrong checksum) means: compile. It says why.
+      - name: Take it from the last release, if nothing it is built from changed
+        id: released
         if: steps.built.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python engine/released.py ${{ matrix.what }} ${{ matrix.system.name }} out
+      - name: Get what Godot needs to build
+        if: steps.built.outputs.cache-hit != 'true' && steps.released.outputs.taken != 'true'
         run: |
           if [ "$RUNNER_OS" = Linux ]; then
             sudo apt-get update -q
@@ -63,7 +74,7 @@ jobs:
           fi
           python -m pip install -q scons==4.11.1 zstandard==0.25.0
       - name: Build
-        if: steps.built.outputs.cache-hit != 'true'
+        if: steps.built.outputs.cache-hit != 'true' && steps.released.outputs.taken != 'true'
         run: engine/build.sh ${{ matrix.what }} ${{ matrix.system.build }}
       - name: Pack
         run: |
@@ -89,6 +100,9 @@ jobs:
     needs: engine
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    concurrency:
+      group: standalone-${{ github.ref }}-${{ matrix.name }}${{ github.event.action == 'labeled' && github.event.label.name != 'ready' && format('-{0}', github.run_id) || '' }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     strategy:
       fail-fast: false
       matrix:
@@ -134,10 +148,15 @@ jobs:
           shutil.copy("skills/modot/SKILL.md", "dist/modot/SKILL.md")
           PY
           du -sh dist/modot dist/modot/*
-      - name: Install Xvfb and ffmpeg
+      - name: Install Xvfb
         if: runner.os == 'Linux'
         timeout-minutes: 10
-        run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends xvfb ffmpeg
+        run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends xvfb
+      - name: Install ffmpeg (only the film test's video needs it; a slow mirror doesn't stop the run)
+        if: runner.os == 'Linux'
+        timeout-minutes: 4
+        continue-on-error: true
+        run: sudo apt-get install -yq --no-install-recommends ffmpeg
       - name: modot's own tests, on the trimmed Godot
         env:
           MODOT_TEST_DRAW: ${{ matrix.draw }}
@@ -168,7 +187,7 @@ jobs:
             modot-standalone-${{ matrix.name }}.zip
             modot-standalone-${{ matrix.name }}.tar.gz
           compression-level: 0
-          retention-days: ${{ env.KEEP_DAYS }}
+          retention-days: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && 90 || 3 }}
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')

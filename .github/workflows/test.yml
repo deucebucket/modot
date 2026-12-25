@@ -87,7 +87,8 @@ jobs:
 
   # Standalone modot runs these scripts on the trimmed Godot, whose 2D player lacks 3D and much else, and refuses a
   # whole script that names a class it doesn't have. So every pull request is tested on it too, with the engines of
-  # the last good Standalone run on main.
+  # the last release when the engine hasn't changed since (checked against its SHA256SUMS.txt), else those of the
+  # last good Standalone run on main.
   trimmed:
     name: Linux, trimmed Godot
     if: github.event.action != 'labeled' || github.event.label.name == 'ready'
@@ -104,12 +105,27 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Get the trimmed Godot of the last good Standalone run on main
+      - name: Get the trimmed Godot of the last release, or else of the last good Standalone run on main
         env:
           GH_TOKEN: ${{ github.token }}
-        # Only a run started by hand on main of this repository may supply the engines that this job runs. A fork's
-        # pull request can have a branch called main too, and its artifacts must never be taken.
+        # Only a release, or a run started by hand on main of this repository, may supply the engines that this job
+        # runs. A fork's pull request can have a branch called main too, and its artifacts must never be taken.
         run: |
+          mkdir -p engine-bin parts
+          taken=yes
+          for part in player player3d importer template template3d; do
+            python engine/released.py "$part" linux-x86_64 "released/$part" | tee said
+            grep -q "^Not compiled" said || taken=no
+          done
+          if [ "$taken" = yes ]; then
+            for part in player player3d importer; do cp "released/$part/modot-$part" engine-bin/; done
+            for part in template template3d; do
+              (cd "released/$part" && python -m zipfile -c "../../parts/modot-$part-linux-x86_64.zip" *)
+            done
+            chmod +x engine-bin/modot-*
+            ls -l engine-bin parts
+            exit 0
+          fi
           run=$(gh run list -R "$GITHUB_REPOSITORY" --workflow engine.yml --branch main --event workflow_dispatch \
                 --status success --limit 1 --json databaseId --jq '.[0].databaseId')
           [ -n "$run" ] || { echo "No good Standalone run on main yet"; exit 1; }

@@ -78,10 +78,20 @@ To use the results, put `modot-player` and `modot-importer` in one folder and se
 | `common.txt`, `player.txt`, `importer.txt`, `template.txt` | Build options |
 | `cut.sh`, `no-editor.patch` | What is removed from the source first |
 | `build.sh` | Builds one program |
+| `released.py` | Takes one program from the last release instead, when nothing it is built from changed |
 | `launch.py`, `try_standalone.py` | Where the standalone program starts, and its test |
 
 [The workflow](../.github/workflows/engine.yml) builds all of it on every system for a `v*` tag, and makes a release.
-Started by hand on main, it makes the engines that every pull request's tests use. A pull request that changes the
-engine builds Linux x86_64 only, and every system once it has the label `ready`. A change to these notes alone builds nothing.
+A pull request that changes the engine builds Linux x86_64 only, and every system once it has the label `ready`;
+a draft builds nothing, and neither does a change to these notes alone. A program whose sources (`build.sh`,
+`cut.sh`, the patch and its lists of options) are as at the last release's tag is not compiled: `released.py`
+takes it from that release, after checking it against the release's `SHA256SUMS.txt`. Anything doubtful (a changed
+source, a missing file, a wrong checksum, no network) means it is compiled, and the log says why:
+
+```sh
+python engine/released.py player linux-x86_64 out   # "Not compiled: taken from v0.5.0's …" or "Compiling, because …"
+```
+
+The tests of pull requests take their engines the same way, or else from the last good run started by hand on main.
 
 Godot is MIT licensed. Its license and those of its parts come with every download and every built game.

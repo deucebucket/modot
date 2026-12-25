@@ -43,10 +43,15 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
-      - name: Install Xvfb and ffmpeg
+      - name: Install Xvfb
         if: runner.os == 'Linux'
         timeout-minutes: 10
-        run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends xvfb ffmpeg
+        run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends xvfb
+      - name: Install ffmpeg (only the film test's video needs it; a slow mirror doesn't stop the run)
+        if: runner.os == 'Linux'
+        timeout-minutes: 4
+        continue-on-error: true
+        run: sudo apt-get install -yq --no-install-recommends ffmpeg
       - name: Install Godot where modot looks for it
         run: |
           curl -fsSLo godot.zip "https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_${{ matrix.build }}.zip"
@@ -130,9 +135,13 @@ jobs:
           done
           chmod +x engine-bin/modot-*
           ls -l engine-bin parts
-      - name: Install Xvfb and ffmpeg
+      - name: Install Xvfb
         timeout-minutes: 10
-        run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends xvfb ffmpeg
+        run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends xvfb
+      - name: Install ffmpeg (only the film test's video needs it; a slow mirror doesn't stop the run)
+        timeout-minutes: 4
+        continue-on-error: true
+        run: sudo apt-get install -yq --no-install-recommends ffmpeg
       - name: Install modot
         run: python -m pip install .
       - name: modot's own tests, on the trimmed Godot

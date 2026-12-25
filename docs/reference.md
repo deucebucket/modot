@@ -24,7 +24,7 @@ Times are written `500ms`, `2s` or `3m`. The game advances 60 ticks per second o
 
 ## start
 
-`modot start [--seed N] [--scene res://x.tscn] [--draw MODE] [--renderer WHICH] [--potato] [--anyway] [--allow-eval] [--arg ARG]`
+`modot start [--seed N] [--scene res://x.tscn] [--draw MODE] [--renderer WHICH] [--potato] [--anyway] [--allow-eval] [--end-with-parent] [--max-time 5m] [--arg ARG]`
 
 Starts the game, or restarts it, frozen on its first tick. `--seed` reaches the game as `--seed=N`.
 Repeat `--arg` for other game arguments. They reach the game's `OS.get_cmdline_user_args()` as given.
@@ -46,6 +46,13 @@ commands start. When they are on, the answer says so: `"eval": "code execution i
 
 The other commands start the game themselves if it isn't running. **Use `start` again after
 editing scripts, scenes or data**, because a running game keeps the old version.
+
+The game outlives the command that started it, on purpose, and runs until `modot stop`, or 15 minutes without a
+command. It ends itself within a few seconds when its project folder or its session folder is deleted.
+`--end-with-parent` also ends it when the program that ran `modot start` ends, such as a test run or a script;
+`MODOT_END_WITH=<process number>` does the same for every game started, by any command. `--max-time 5m`, or
+`MODOT_MAX_TIME` in seconds, ends it after that long. modot's own tests use both, so a test run that is broken off
+leaves no game behind.
 
 ## play
 

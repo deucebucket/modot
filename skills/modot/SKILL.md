@@ -37,6 +37,7 @@ exit code is still 0. `error` (singular, exit code 1) means the command itself f
 | `profile "hold key:w 5s"` | Play and measure: frame times, draw calls, memory, node counts, leaks |
 | `feel` / `feel <node>` | The game's state / one node's script variables and children |
 | `look [node] [--marks] [--from x,y,z] [--at node]` | Screenshot of this moment, plus `seen`: every known thing with its pixel `rect`, in the pixels clicks use. In 3D, `--from` moves the camera for this picture only |
+| `start --end-with-parent`, `start --max-time 5m` | From scripts and test runs: the game ends with them, or after that long, instead of running on |
 | `start --allow-eval`, then `eval '$Player.hp'`, `eval '$Player.hp = 1'` | Run GDScript in the running game: read, change or call anything. Off unless the game was started with `--allow-eval` or `MODOT_ALLOW_EVAL=1` is set. It is code execution with the user's rights: it can read and write files anywhere the user can |
 | `debug "<moves>" --allow-eval` | A new game that stops at the first script error: call stack and every variable. `--at player.gd:12` stops at a line |
 | `debug "<moves>" --allow-eval --slowest` | Which script functions take the time |

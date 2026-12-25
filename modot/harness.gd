@@ -6,6 +6,7 @@ extends SceneTree
 ## Protocol: one JSON object per line over localhost TCP, each carrying the session token.
 
 const IDLE_LIMIT_MS := 15 * 60 * 1000
+const WATCH_EVERY_MS := 2000  # how often the game looks whether it is still wanted
 const MY_DEVICE := 77  # the device number of modot's own keyboard and mouse
 
 var _server := TCPServer.new()
@@ -18,6 +19,7 @@ const STRANGER_BYTES_MAX := 1 << 24
 var _args := {}
 var _announced := false
 var _last_command_ms := 0
+var _watched_ms := 0
 
 var _running := false
 var _ticks_done := 0
@@ -91,6 +93,10 @@ func _physics_process(_delta: float) -> bool:
 	if _args.has("check"):
 		_check_scripts()
 		return true
+	var unwanted := _unwanted()
+	if unwanted != "":
+		print("modot: the game ends itself: " + unwanted)
+		return true
 	if _running:
 		_advance()
 		return false
@@ -109,6 +115,35 @@ func _physics_process(_delta: float) -> bool:
 	if not _running:
 		OS.delay_msec(2)  # idle: keep the CPU free
 	return Time.get_ticks_msec() - _last_command_ms > IDLE_LIMIT_MS
+
+
+## Why the game should end by itself, or "". A game outlives the command that started it, on purpose, so a game
+## whose session or project is gone, or whose starter asked for it, must not be left running with nobody to stop it.
+func _unwanted() -> String:
+	var now := Time.get_ticks_msec()
+	if _args.has("max-time") and now > float(_args["max-time"]) * 1000.0:
+		return "its --max-time of %s s is over" % _args["max-time"]
+	if now - _watched_ms < WATCH_EVERY_MS:
+		return ""
+	_watched_ms = now
+	if _args.has("ready") and not DirAccess.dir_exists_absolute(_args["ready"].get_base_dir()):
+		return "its session folder is gone"
+	if not FileAccess.file_exists(ProjectSettings.globalize_path("res://project.godot")):
+		return "its project is gone"
+	if _args.has("end-with") and not _alive(int(_args["end-with"])):
+		return "the program it was to end with has ended"
+	return ""
+
+
+## OS.is_process_running only knows the game's own children, so this asks the system.
+func _alive(pid: int) -> bool:
+	if DirAccess.dir_exists_absolute("/proc/self"):
+		return DirAccess.dir_exists_absolute("/proc/%d" % pid)
+	if OS.get_name() == "Windows":
+		var out := []
+		OS.execute("tasklist", ["/FI", "PID eq %d" % pid, "/NH", "/FO", "CSV"], out)
+		return ("\"%d\"" % pid) in "".join(out)
+	return OS.execute("kill", ["-0", str(pid)]) == 0
 
 
 func _listen() -> void:

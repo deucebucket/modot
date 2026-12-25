@@ -1795,6 +1795,15 @@ class Building(unittest.TestCase):
         self.assertIn("scene b", played.stdout)
         self.assertNotIn("scene a", played.stdout)
 
+    def test_modot_inside_a_project_gets_no_uid_files(self):
+        """modot installed in a folder of the project, as a virtual environment there would put it: Godot must not
+        take its scripts for the game's own and write .uid files beside them."""
+        installed = self.game / "venv/lib/modot"
+        shutil.copytree(Path(package.__file__).parent, installed, ignore=shutil.ignore_patterns("__pycache__", "*.uid"))
+        ready._run_importer(self.game, [])  # Godot's own import, which looks at the whole project as the editor does
+        self.assertEqual(sorted(p.name for p in installed.glob("*.uid")), [])
+        self.assertNotIn("res://venv/lib/modot/harness.gd", check(self.game)["broken"])
+
     def test_unknown_systems_are_named(self):
         with self.assertRaises(ModotError) as caught:
             package.build(self.game, ["amiga"], self.temp / "out")

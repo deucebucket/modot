@@ -42,7 +42,9 @@ Run the tests on your own computer before you push. GitHub's time is limited and
   change to the engine's build (engine/, but not its notes) builds Linux x86_64 only. Docs and pictures alone
   start nothing; Python and GDScript changes never build the engine.
 - When it is ready to merge, add the label `ready`. Then every system is tested once, and an engine change
-  is built for every system. A push after that runs every system again, so push the last fix first.
+  is built for every system. A push after that runs every system again, so push the last fix first. Only a
+  push that changes text alone (Markdown, docs/), on code a passed run tested, runs nothing heavy
+  (tools/ci_changes.py says why in the run's summary).
 - A newer push stops the older run. Don't rerun a failed run to see it turn green: read the log
   (`gh run view --log-failed`) and fix the cause.
 - To see how a run went, look once when it should be done, rather than polling.

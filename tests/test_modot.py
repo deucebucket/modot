@@ -1217,6 +1217,137 @@ class EngineFromRelease(unittest.TestCase):
                 self.assertFalse(self.out.exists())
 
 
+class TextOnlyPushes(unittest.TestCase):
+    """A push to a pull request that only adds text to code an earlier run passed starts nothing heavy in CI;
+    every doubt runs everything."""
+
+    def setUp(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("ci_changes", Path(__file__).parent.parent / "tools/ci_changes.py")
+        self.ci = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.ci)
+        self.asked = []
+        # The made-up history: run 1 tested commit "a" on Linux and passed; this push is "c".
+        self.runs = [self.made_up_run(1, "a")]
+        self.jobs = {1: self.linux()}
+        self.files("README.md")
+
+    @staticmethod
+    def made_up_run(number, sha, conclusion="success", status="completed"):
+        return {"id": number, "head_sha": sha * 40, "status": status, "conclusion": conclusion}
+
+    @staticmethod
+    def linux(conclusion="success"):
+        return [{"name": "changes", "conclusion": "success"}, {"name": "Linux", "conclusion": conclusion},
+                {"name": "Linux, trimmed Godot", "conclusion": conclusion}]
+
+    def api(self, path):
+        self.asked.append(path)
+        if "/actions/workflows/" in path:
+            return {"workflow_runs": self.runs}
+        if path.endswith("/jobs?per_page=100"):
+            return {"jobs": self.jobs[int(path.split("/runs/")[1].split("/")[0])]}
+        if "/compare/" in path:
+            if isinstance(self.compare, Exception):
+                raise self.compare
+            return self.compare
+        raise AssertionError(path)
+
+    def decide(self, workflow="test", event_name="pull_request", action="synchronize", labels=()):
+        event = {"action": action, "repository": {"full_name": "someone/game"},
+                 "pull_request": {"head": {"sha": "c" * 40, "ref": "a-branch"},
+                                  "labels": [{"name": name} for name in labels]}}
+        return self.ci.decide(event_name, event, self.api, workflow, run_id=99)
+
+    def files(self, *names, **renamed):
+        self.compare = {"status": "ahead", "behind_by": 0,
+                        "files": [{"filename": name} for name in names] +
+                                 [{"filename": new, "previous_filename": old} for new, old in renamed.items()]}
+
+    def test_only_text_since_a_passed_run_skips_the_heavy_jobs(self):
+        self.files("README.md", "engine/README.md", "docs/reference.md")
+        heavy, why = self.decide()
+        self.assertFalse(heavy, why)
+        self.assertIn("only text changed since aaaaaaa, which run 1 tested and passed", why)
+        self.assertTrue(self.asked[-1].endswith("compare/" + "a" * 40 + "..." + "c" * 40), self.asked[-1])
+        self.files("engine/measure.py", "CHANGELOG.md")
+        self.assertFalse(self.decide("engine")[0])
+
+    def test_code_runs_everything(self):
+        self.files("README.md", "modot/cli.py")
+        heavy, why = self.decide()
+        self.assertTrue(heavy)
+        self.assertIn("modot/cli.py", why)
+        for names in (["engine/player3d.txt"], ["install.sh"], [], ["README.md"] * 300):
+            self.files(*names)
+            self.assertTrue(self.decide()[0], names)
+        self.files("engine/measure.py")
+        self.assertTrue(self.decide("test")[0])  # only the engine workflow leaves it out
+
+    def test_a_file_moved_out_of_the_code_is_a_change_to_the_code(self):
+        self.files(**{"docs/old_cli.md": "modot/cli.py"})
+        heavy, why = self.decide()
+        self.assertTrue(heavy)
+        self.assertIn("modot/cli.py", why)
+
+    def test_a_force_push_runs_everything(self):
+        for status, behind in (("diverged", 2), ("behind", 1), ("identical", 0), ("ahead", 1), ("strange", 0)):
+            self.compare = {"status": status, "behind_by": behind, "files": [{"filename": "README.md"}]}
+            heavy, why = self.decide()
+            self.assertTrue(heavy, status)
+            self.assertIn("a force push", why)
+
+    def test_the_passed_run_is_checked_not_assumed(self):
+        self.runs = [self.made_up_run(1, "a", "failure")]
+        self.assertTrue(self.decide()[0])
+        self.runs = [self.made_up_run(1, "a", status="in_progress", conclusion=None)]
+        self.assertTrue(self.decide()[0])  # nothing finished to compare with
+        self.runs = []
+        self.assertTrue(self.decide()[0])
+        # a text-only run of its own, and a cancelled one, are passed over, back to the run that tested the code
+        self.runs = [self.made_up_run(3, "b"), self.made_up_run(2, "z", "cancelled"), self.made_up_run(1, "a")]
+        self.jobs = {3: [{"name": "changes", "conclusion": "success"}, {"name": "Linux", "conclusion": "skipped"}],
+                     1: self.linux()}
+        heavy, why = self.decide()
+        self.assertFalse(heavy, why)
+        self.assertIn("which run 1 tested", why)
+        # this run, and a newer one, are not what this push is compared with
+        self.runs = [self.made_up_run(120, "d"), self.made_up_run(99, "c")] + self.runs
+        self.assertIn("which run 1 tested", self.decide()[1])
+        # once the pull request is ready, a run on Linux alone isn't enough
+        self.assertTrue(self.decide(labels=["ready"])[0])
+        self.jobs[1] += [{"name": "Windows", "conclusion": "success"}, {"name": "macOS", "conclusion": "success"}]
+        self.assertFalse(self.decide(labels=["ready"])[0])
+        # nor is a run with a failed job in it
+        self.jobs[1][1]["conclusion"] = "failure"
+        self.assertTrue(self.decide()[0])
+        # nor runs that are all text-only ones, as far back as it looks
+        self.runs = [self.made_up_run(n, "b") for n in range(100, 100 + self.ci.LOOK_BACK + 5)] + [self.made_up_run(1, "a")]
+        self.jobs = {n: self.jobs[3] for n in range(100, 100 + self.ci.LOOK_BACK + 5)}
+        heavy, why = self.decide()
+        self.assertTrue(heavy)
+        self.assertIn("no passed run", why)
+
+    def test_every_doubt_runs_everything(self):
+        self.compare = OSError("HTTP 502")
+        heavy, why = self.decide()
+        self.assertTrue(heavy)
+        self.assertIn("couldn't tell", why)
+        self.compare = {"status": "ahead", "behind_by": 0}  # no files listed
+        self.assertTrue(self.decide()[0])
+        self.files("README.md")
+        self.runs = [{"id": 1}]  # fields missing
+        self.assertTrue(self.decide()[0])
+
+    def test_every_other_event_runs_everything(self):
+        for event_name, action in (("pull_request", "opened"), ("pull_request", "labeled"), ("pull_request", "reopened"),
+                                   ("pull_request", "ready_for_review"), ("workflow_dispatch", None), ("push", None)):
+            heavy, why = self.decide(event_name=event_name, action=action)
+            self.assertTrue(heavy, (event_name, action))
+            self.assertIn("everything runs", why)
+        self.assertEqual(self.asked, [])
+
+
 class Docs(unittest.TestCase):
     def test_says_what_standalone_modot_lacks(self):
         """It plays 3D games too, with its 3D player. XR and the editor are left out of both."""

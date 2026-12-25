@@ -1753,10 +1753,19 @@ class Building(unittest.TestCase):
             'binary_format/architecture="x86_64"\n')
         return game
 
+    def full_godot(self):
+        """Only the editor exports: standalone modot's players can't."""
+        try:
+            return exporting._editor()
+        except ModotError:
+            self.skipTest("no full Godot here: standalone modot can't export")
+
     def test_export_says_what_is_missing(self):
         game = self.tiny_export_project()
         empty = self.temp / "home"
-        with mock.patch.dict(os.environ, {"XDG_DATA_HOME": str(empty), "APPDATA": str(empty), "HOME": str(empty)}):
+        godot = self.full_godot()  # found before the home folder moves, which is where modot may keep it
+        with mock.patch.dict(os.environ, {"XDG_DATA_HOME": str(empty), "APPDATA": str(empty), "HOME": str(empty),
+                                          "MODOT_GODOT": godot}):
             with self.assertRaises(ModotError) as caught:
                 exporting.export(game, "Laptop")
         self.assertIn("linux_release.x86_64", str(caught.exception))
@@ -1772,7 +1781,7 @@ class Building(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "a whole Godot stands in for the Linux template only")
     def test_export_a_release_build_that_starts_another_scene(self):
-        game = self.tiny_export_project(template=find_godot())  # a whole Godot can stand in for the template
+        game = self.tiny_export_project(template=self.full_godot())  # a whole Godot can stand in for the template
         import_new(game)
         out = self.temp / "out" / "tiny.x86_64"
         result = exporting.export(game, out=str(out), scene="b.tscn")

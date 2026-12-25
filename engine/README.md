@@ -6,7 +6,7 @@ are Godot's own build options, one small patch, and data left out. It comes as f
 | Program | Job | Cut |
 | --- | --- | --- |
 | `modot-player` | Plays, tests and draws a 2D game for an agent | The whole editor, 3D, Vulkan, and unused modules |
-| `modot-player3d` | The same for games that use 3D. modot picks it by itself | Like the player, but keeps 3D, its physics and navigation, CSG, GridMap and glTF |
+| `modot-player3d` | The same for games that use 3D. modot picks it by itself | Like the player, but keeps 3D, its physics and navigation, CSG, GridMap, glTF, and the Forward+ and Mobile renderers |
 | `modot-importer` | Turns new art, sound, fonts and 3D models into Godot's formats, and packs finished games | Vulkan, unused modules, translations and help. Refuses to open an editor or project manager |
 | template | Runs the games `modot build` makes, for the people who play them | Like the player, and can't be pointed at other projects |
 | template3d | The same for games that use 3D | Like `modot-player3d`, and can't be pointed at other projects |
@@ -15,22 +15,23 @@ are Godot's own build options, one small patch, and data left out. It comes as f
 | --- | --- | --- |
 | Official Godot 4.8 editor | 139 MB | |
 | `modot-player` | 52 MB | 20 MB |
-| `modot-player3d` | 64 MB | 24 MB |
+| `modot-player3d` | 72 MB | 28 MB |
 | `modot-importer` | 75 MB | 30 MB |
 | template | 48 MB | 18 MB |
-| template3d | 59 MB | 23 MB |
+| template3d | 66 MB | 26 MB |
 
 On every system, on disk and as a download (a zip, as the workflow packs it), in MB:
 
 | Program | Linux x86_64 | Linux ARM | Windows x86_64 | macOS ARM |
 | --- | --- | --- | --- | --- |
 | `modot-player` | 51.8 / 19.9 | 48.9 / 19.1 | 53.8 / 20.9 | 49.9 / 17.3 |
-| `modot-player3d` | 63.7 / 24.4 | 59.6 / 23.4 | 64.8 / 25.2 | 60.2 / 21.0 |
+| `modot-player3d` | 71.5 / 28.1 | 66.8 / 27.0 | 71.4 / 28.2 | 66.4 / 23.6 |
 | `modot-importer` | 74.6 / 30.1 | 73.6 / 29.0 | 88.6 / 36.5 | 60.1 / 26.0 |
 | template | 47.9 / 18.4 | 45.0 / 17.8 | 49.7 / 19.3 | 43.2 / 15.5 |
-| template3d | 58.6 / 22.7 | 54.9 / 21.7 | 59.9 / 23.3 | 51.8 / 18.7 |
+| template3d | 66.2 / 26.3 | 61.9 / 25.2 | 66.2 / 26.2 | 57.6 / 21.2 |
 
-3D costs the player about 12 MB on disk and 4 to 5 MB of download, and the template 9 to 11 MB and 3 to 4 MB. glTF and FBX cost the importer about 3 MB.
+3D costs the player about 18 to 20 MB on disk and 6 to 8 MB of download, and the template 15 to 18 MB and 6 to 8 MB.
+Of that, Forward+ and Mobile (Vulkan, glslang) are 6 to 8 MB on disk and 3 to 4 MB of download. glTF and FBX cost the importer about 3 MB.
 
 The player and template are built for speed. Built for size instead, the player was 36 MB but took 12% or more
 longer per tick. Next to the official Godot 4.8 on Linux x86_64 (the editor program, which is what plays games when
@@ -60,15 +61,20 @@ which draws through Direct3D or Metal when the graphics driver has no usable Ope
 common image, sound and font format, text in any script, TLS, ENet, WebSocket, and controllers in finished games.
 
 With 3D, in `modot-player3d` and template3d: 3D nodes, meshes, lights, shadows, fog and `WorldEnvironment`, Godot
-Physics and Jolt, 3D navigation, CSG, GridMap, and glTF loaded while the game runs. The importer brings in glTF,
+Physics and Jolt, 3D navigation, CSG, GridMap, and glTF loaded while the game runs. They draw with the game's own
+renderer: Forward+ and Mobile through Vulkan, with SSAO, SSIL, SDFGI, VoxelGI, volumetric fog and
+`RenderingDevice` for a game's own compute and drawing; Compatibility through OpenGL. Where the graphics driver has
+no Vulkan, Godot falls back to OpenGL by itself. The importer brings in glTF,
 FBX, and Blender files where Blender is installed.
 
 ## What doesn't
 
 - 3D in `modot-player` and the template. modot picks the 3D programs by itself for games that use it
-- the Forward+ and Mobile renderers. Everything is drawn with Compatibility (OpenGL), 3D too, so SDFGI, VoxelGI,
-  volumetric fog and other effects of those renderers are missing. With Vulkan, the 3D player on Linux x86_64 was
-  71.5 MB on disk and 28.1 MB as a download: 7.8 and 3.7 MB more. That is measured, and left for later
+- the Forward+ and Mobile renderers in the 2D player and template, which draw with Compatibility (OpenGL) only.
+  2D games rarely need more, and Vulkan would cost them about 10 MB
+- Direct3D 12 on Windows: Vulkan does the same job there
+- Metal on macOS. There Forward+ and Mobile need MoltenVK or another Vulkan loader installed; without one, Godot
+  draws with OpenGL, and modot's answers name it. Metal waits for a time when every part is compiled anyway
 - lightmap baking and occlusion culling
 - C#, XR, WebRTC and UPnP
 - Wayland and screen readers. On a Wayland desktop, games run through XWayland

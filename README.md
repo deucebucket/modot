@@ -180,7 +180,8 @@ short functions to the game: see [Fitting a game](docs/fitting-a-game.md).
 ## Limits
 
 - Standalone modot draws 2D games with OpenGL (Godot's Compatibility renderer) only, so a 2D game set to Forward+
-  or Mobile looks different, and its answers say so. 3D games get their own renderer. For every renderer, use the
+  or Mobile looks different, and its answers say so. 3D games get their own renderer; on macOS, Forward+ and Mobile
+  need MoltenVK or another Vulkan loader, otherwise OpenGL, named in the answer. For every renderer, use the
   add-on, or point `MODOT_GODOT` at a full Godot.
 - modot never opens an editor. An agent writes the game's files; modot runs, shows, tests,
   balances and packages them.

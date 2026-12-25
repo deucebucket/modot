@@ -6,7 +6,7 @@ are Godot's own build options, one small patch, and data left out. It comes as f
 | Program | Job | Cut |
 | --- | --- | --- |
 | `modot-player` | Plays, tests and draws a 2D game for an agent | The whole editor, 3D, Vulkan, and unused modules |
-| `modot-player3d` | The same for games that use 3D. modot picks it by itself | Like the player, but keeps 3D, its physics and navigation, CSG, GridMap and glTF |
+| `modot-player3d` | The same for games that use 3D. modot picks it by itself | Like the player, but keeps 3D, its physics and navigation, CSG, GridMap, glTF, and the Forward+ and Mobile renderers |
 | `modot-importer` | Turns new art, sound, fonts and 3D models into Godot's formats, and packs finished games | Vulkan, unused modules, translations and help. Refuses to open an editor or project manager |
 | template | Runs the games `modot build` makes, for the people who play them | Like the player, and can't be pointed at other projects |
 | template3d | The same for games that use 3D | Like `modot-player3d`, and can't be pointed at other projects |
@@ -60,15 +60,18 @@ which draws through Direct3D or Metal when the graphics driver has no usable Ope
 common image, sound and font format, text in any script, TLS, ENet, WebSocket, and controllers in finished games.
 
 With 3D, in `modot-player3d` and template3d: 3D nodes, meshes, lights, shadows, fog and `WorldEnvironment`, Godot
-Physics and Jolt, 3D navigation, CSG, GridMap, and glTF loaded while the game runs. The importer brings in glTF,
+Physics and Jolt, 3D navigation, CSG, GridMap, and glTF loaded while the game runs. They draw with the game's own
+renderer: Forward+ and Mobile through Vulkan (Metal on macOS), with SSAO, SSIL, SDFGI, VoxelGI, volumetric fog and
+`RenderingDevice` for a game's own compute and drawing; Compatibility through OpenGL. Where the graphics driver has
+no Vulkan, Godot falls back to OpenGL by itself. The importer brings in glTF,
 FBX, and Blender files where Blender is installed.
 
 ## What doesn't
 
 - 3D in `modot-player` and the template. modot picks the 3D programs by itself for games that use it
-- the Forward+ and Mobile renderers. Everything is drawn with Compatibility (OpenGL), 3D too, so SDFGI, VoxelGI,
-  volumetric fog and other effects of those renderers are missing. With Vulkan, the 3D player on Linux x86_64 was
-  71.5 MB on disk and 28.1 MB as a download: 7.8 and 3.7 MB more. That is measured, and left for later
+- the Forward+ and Mobile renderers in the 2D player and template, which draw with Compatibility (OpenGL) only.
+  2D games rarely need more, and Vulkan would cost them about 10 MB
+- Direct3D 12 on Windows: Vulkan does the same job there
 - lightmap baking and occlusion culling
 - C#, XR, WebRTC and UPnP
 - Wayland and screen readers. On a Wayland desktop, games run through XWayland

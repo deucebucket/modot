@@ -15,22 +15,23 @@ are Godot's own build options, one small patch, and data left out. It comes as f
 | --- | --- | --- |
 | Official Godot 4.8 editor | 139 MB | |
 | `modot-player` | 52 MB | 20 MB |
-| `modot-player3d` | 64 MB | 24 MB |
+| `modot-player3d` | 72 MB | 28 MB |
 | `modot-importer` | 75 MB | 30 MB |
 | template | 48 MB | 18 MB |
-| template3d | 59 MB | 23 MB |
+| template3d | 66 MB | 26 MB |
 
 On every system, on disk and as a download (a zip, as the workflow packs it), in MB:
 
 | Program | Linux x86_64 | Linux ARM | Windows x86_64 | macOS ARM |
 | --- | --- | --- | --- | --- |
 | `modot-player` | 51.8 / 19.9 | 48.9 / 19.1 | 53.8 / 20.9 | 49.9 / 17.3 |
-| `modot-player3d` | 63.7 / 24.4 | 59.6 / 23.4 | 64.8 / 25.2 | 60.2 / 21.0 |
+| `modot-player3d` | 71.5 / 28.1 | 66.8 / 27.0 | 71.4 / 28.2 | 66.4 / 23.6 |
 | `modot-importer` | 74.6 / 30.1 | 73.6 / 29.0 | 88.6 / 36.5 | 60.1 / 26.0 |
 | template | 47.9 / 18.4 | 45.0 / 17.8 | 49.7 / 19.3 | 43.2 / 15.5 |
-| template3d | 58.6 / 22.7 | 54.9 / 21.7 | 59.9 / 23.3 | 51.8 / 18.7 |
+| template3d | 66.2 / 26.3 | 61.9 / 25.2 | 66.2 / 26.2 | 57.6 / 21.2 |
 
-3D costs the player about 12 MB on disk and 4 to 5 MB of download, and the template 9 to 11 MB and 3 to 4 MB. glTF and FBX cost the importer about 3 MB.
+3D costs the player about 18 to 20 MB on disk and 6 to 8 MB of download, and the template 15 to 18 MB and 6 to 8 MB.
+Of that, Forward+ and Mobile (Vulkan, glslang) are 6 to 8 MB on disk and 3 to 4 MB of download. glTF and FBX cost the importer about 3 MB.
 
 The player and template are built for speed. Built for size instead, the player was 36 MB but took 12% or more
 longer per tick. Next to the official Godot 4.8 on Linux x86_64 (the editor program, which is what plays games when

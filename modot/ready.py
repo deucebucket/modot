@@ -5,9 +5,11 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 import time
+import zipfile
 from pathlib import Path
 
 from .platform import SCULTA_LINK, ModotError, files, find_importer, find_sculta
@@ -35,8 +37,8 @@ def made_by_sculta(source):
 
 
 def _sculta_stale(source):
-    made = made_by_sculta(source)
-    return not made.is_file() or made.stat().st_mtime < source.stat().st_mtime
+    made = made_by_sculta(source)  # a link there is never taken as made: it is replaced
+    return made.is_symlink() or not made.is_file() or made.stat().st_mtime < source.stat().st_mtime
 
 
 def convert_models(project, everything=False):
@@ -47,7 +49,7 @@ def convert_models(project, everything=False):
     result = {"converted": [], "failed": [], "needs_sculta": []}
     if not stale:
         return result
-    program = find_sculta()
+    program = find_sculta(project)
     if program is None:
         result["needs_sculta"] = _names(project, stale)
         return result
@@ -55,26 +57,110 @@ def convert_models(project, everything=False):
                              stdin=subprocess.DEVNULL).stdout.strip()
     result["sculta"] = version.removeprefix("sculta ").strip() or "unknown"
     for source in stale:
-        made = made_by_sculta(source)
-        part = made.with_name("." + made.name)  # hidden from Godot until it is whole
+        name = source.relative_to(project).as_posix()
+        error = _refers_outside(source, project) if source.suffix != SCULTA_SCRIPT else None
+        if not error:
+            error = _convert(program, project, source)
+        if error:
+            result["failed"].append({"file": name, "error": error})
+        else:
+            result["converted"].append({"file": name, "into": made_by_sculta(source).relative_to(project).as_posix()})
+    return result
+
+
+def _convert(program, project, source):
+    """Has sculta make the .glb in a new hidden folder of its own, then moves it into place. Returns an error or None."""
+    made = made_by_sculta(source)
+    folder = Path(tempfile.mkdtemp(prefix=".modot-", dir=source.parent))  # Godot passes over hidden folders
+    try:
+        part = folder / made.name
         if source.suffix == SCULTA_SCRIPT:  # a script reads files of its own project only
             command = [program, "eval", "--scene", "--json", "--fs-root", str(project), "--out", str(part), str(source)]
         else:
             command = [program, "convert", "--json", str(source), str(part)]
         try:
             done = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                                  timeout=300, stdin=subprocess.DEVNULL, cwd=source.parent)
-            error = None if done.returncode == 0 and part.is_file() else _sculta_error(done)
+                                  timeout=300, stdin=subprocess.DEVNULL, cwd=folder)
         except subprocess.TimeoutExpired:
-            error = "sculta spent 5 minutes on it and was stopped"
-        name = source.relative_to(project).as_posix()
-        if error:
-            part.unlink(missing_ok=True)
-            result["failed"].append({"file": name, "error": error})
-        else:
-            os.replace(part, made)
-            result["converted"].append({"file": name, "into": made.relative_to(project).as_posix()})
-    return result
+            return "sculta spent 5 minutes on it and was stopped"
+        if done.returncode != 0:
+            return _sculta_error(done)
+        try:
+            kind = os.lstat(part).st_mode
+        except OSError:
+            kind = 0
+        if not stat.S_ISREG(kind):
+            return "sculta said it was done, but made no plain .glb file"
+        os.replace(part, made)  # a link already there is replaced, not followed
+        return None
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+# sculta's convert can't be kept to the project as its scripts can (--fs-root), so a model that names any other file
+# is checked before it is converted: only plain paths that stay in the project (or in the .usdz) pass.
+OUTSIDE = ("refers to {what}, and sculta can't be kept to the project when it converts a model, so modot doesn't "
+           "convert it. Keep what it uses in the project, named by a path without '..', or export it as .glb.")
+USDA_ASSET = re.compile(r"@@@(.*?)@@@|@([^@\n]*)@")
+VRML_URL = re.compile(r"\burl\s*(\[[^\]]*\]|\"[^\"]*\")")
+X3D_URL = re.compile(r"\burl\s*=\s*(\"[^\"]*\"|'[^']*')")
+QUOTED = re.compile(r'"([^"]*)"')
+
+
+def _plain(reference):
+    """A path that names a file without leaving where it starts: no scheme, drive, root or '..'."""
+    parts = re.split(r"[/\\]", reference)
+    return bool(reference) and not re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:", reference) \
+        and not reference.startswith(("/", "\\")) and ".." not in parts
+
+
+def _refers_outside(source, project):
+    """Why this model may not be converted, or None. Looks at every file name in it that sculta could open."""
+    suffix = source.suffix.lower()
+    if suffix not in (".usda", ".usdz", ".wrl", ".x3d", ".3mf", ".amf"):
+        return None  # .stl, .ply, .off and .vox hold nothing but the model
+    if zipfile.is_zipfile(source):  # .usdz and .3mf always, .amf sometimes
+        with zipfile.ZipFile(source) as archive:
+            members = {name.lstrip("/") for name in archive.namelist()}
+            for member in sorted(members):
+                lower = member.lower()
+                if lower.endswith(".usdc"):
+                    return OUTSIDE.format(what=f"what a binary USD layer ({member}) names, which can't be read here")
+                if not lower.endswith((".usda", ".rels", ".model", ".xml", ".amf", ".x3d", ".wrl")):
+                    continue
+                text = archive.read(member).decode("utf-8", errors="replace")
+                if "<!ENTITY" in text:
+                    return OUTSIDE.format(what=f"an XML entity ({member}), which can name any file")
+                if lower.endswith(".rels") and re.search(r"TargetMode\s*=\s*[\"']External", text):
+                    return OUTSIDE.format(what=f"something outside the archive ({member})")
+                for reference in _references(text, lower):
+                    inner = (Path(member).parent / reference).as_posix()
+                    if not _plain(reference) or inner not in members:
+                        return OUTSIDE.format(what=f"{reference}, outside the archive ({member})")
+        return None
+    text = source.read_bytes().decode("utf-8", errors="replace")
+    if "<!ENTITY" in text:
+        return OUTSIDE.format(what="an XML entity, which can name any file")
+    root = project.resolve()
+    for reference in _references(text, suffix):
+        if not _plain(reference) or not (source.parent / reference).resolve().is_relative_to(root):
+            return OUTSIDE.format(what=f"{reference}, outside the project")
+    return None
+
+
+def _references(text, name):
+    """The file names a model's text gives, by the kind of file it is."""
+    if name.endswith((".usda", ".usd")):
+        return [a if a is not None and a != "" else b for a, b in USDA_ASSET.findall(text)]
+    if name.endswith(".wrl"):
+        return [q for field in VRML_URL.findall(text) for q in QUOTED.findall(field)]
+    if name.endswith(".x3d"):
+        found = []
+        for value in X3D_URL.findall(text):
+            inner = value[1:-1]
+            found += QUOTED.findall(inner) or inner.split()
+        return found
+    return []
 
 
 def _sculta_error(done):

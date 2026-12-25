@@ -220,20 +220,44 @@ def find_godot(project=None):
 SCULTA_LINK = "https://github.com/wrong-nebula/sculta"
 
 
-def find_sculta():
+def find_sculta(project=None):
     """sculta, which turns models Godot can't import, and models written as scripts, into .glb files: MODOT_SCULTA,
-    then PATH, then modot's own folder. None when it isn't installed. It is a separate program under the GPL-3.0,
-    which modot runs and never ships."""
+    then PATH, then modot's own folder, as a full path. None when it isn't installed. It is a separate program
+    under the GPL-3.0, which modot runs and never ships. A program in the current folder or in the project is never
+    taken: it would be one the project brought along."""
     chosen = os.environ.get("MODOT_SCULTA")
     if chosen:
+        if not os.path.isabs(chosen):
+            raise ModotError(f"MODOT_SCULTA must be a full path to the program, not {chosen}.")
         if not runnable(chosen):
             raise ModotError(f"MODOT_SCULTA is set to {chosen}, which is not a program that can be run.")
         return chosen
     exe = ".exe" if WINDOWS else ""
-    for candidate in (shutil.which("sculta"), str(data_folder() / "sculta" / ("sculta" + exe))):
-        if runnable(candidate):
-            return candidate
+    here = Path.cwd().resolve()
+    inside = [project.resolve()] if project else []
+    for candidate in _which_all("sculta") + [str(data_folder() / "sculta" / ("sculta" + exe))]:
+        if not candidate or not runnable(candidate):
+            continue
+        real = Path(os.path.abspath(candidate)).resolve()
+        if real.parent == here or any(real.is_relative_to(folder) for folder in inside):
+            continue
+        return os.path.abspath(candidate)
     return None
+
+
+def _which_all(name):
+    """Every match on PATH, in order, without Windows' habit of looking in the current folder first."""
+    before = os.environ.get("NoDefaultCurrentDirectoryInExePath")
+    if WINDOWS:
+        os.environ["NoDefaultCurrentDirectoryInExePath"] = "1"
+    try:
+        found = [shutil.which(name, path=folder) for folder in os.environ.get("PATH", "").split(os.pathsep) if folder]
+    finally:
+        if WINDOWS and before is None:
+            del os.environ["NoDefaultCurrentDirectoryInExePath"]
+        elif WINDOWS:
+            os.environ["NoDefaultCurrentDirectoryInExePath"] = before
+    return [match for match in found if match]
 
 
 def find_xvfb():

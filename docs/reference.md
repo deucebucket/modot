@@ -367,11 +367,16 @@ exporting the model as `.glb` needs no Blender.
 **Models Godot can't import, and models written as scripts** (`.stl`, `.3mf`, `.ply`, `.off`, `.usda`, `.usdz`,
 `.amf`, `.x3d`, `.wrl`, `.vox`, and `.sculta` scripts) become `.glb` files through
 [sculta](https://github.com/wrong-nebula/sculta) when it is installed. sculta is a separate program under the
-GPL-3.0: modot runs it and never ships it. modot finds it through `MODOT_SCULTA`, then `PATH`, then modot's own
-folder (`~/.local/share/modot/sculta/` on Linux). Each `.glb` is written beside its source, with `.glb` after the whole
+GPL-3.0: modot runs it and never ships it. modot finds it through `MODOT_SCULTA` (a full path), then `PATH`, then
+modot's own folder (`~/.local/share/modot/sculta/` on Linux). A sculta in the current folder or in the project is
+never taken. Each `.glb` is written beside its source, with `.glb` after the whole
 name (`models/crate.sculta` → `models/crate.sculta.glb`), whenever it is missing or older than its source, and is then
 imported like any other model. The same source gives the same `.glb`, byte for byte. A script can load files from its
-own project only.
+own project only. sculta can't be kept to the project when it converts a model, so a model that names another
+file (USD layers and textures, VRML and X3D `url`s, XML entities, a 3MF's outside links) is converted only when
+every such name is a plain path that stays in the project, or in its `.usdz`. Otherwise it is in `failed` with
+the reason, and sculta isn't run on it. A `.usdz` with a binary USD layer is refused too, since what that layer
+names can't be read.
 
 ```json
 {"ok": true, "imported": 2, "failed": [], "unknown": [], "converted": [{"file": "models/crate.sculta", "into": "models/crate.sculta.glb"}], "sculta": "0.5.1", "seconds": 1.2}

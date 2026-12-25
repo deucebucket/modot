@@ -2682,6 +2682,123 @@ class ModelsThroughSculta(unittest.TestCase):
         self.assertNotEqual((self.game / "models/crate.sculta.glb").read_bytes(), before)
 
 
+class ScultaKeptToTheProject(unittest.TestCase):
+    """sculta is a program from outside the project, run only as one: never one the project brought along, never
+    writing through a link, never converting a model that names files outside the project."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.game = self.root / "game"
+        (self.game / "models").mkdir(parents=True)
+        (self.game / "project.godot").write_text("")
+
+    def fake_program(self, folder):
+        folder.mkdir(parents=True, exist_ok=True)
+        program = folder / ("sculta.exe" if sys.platform == "win32" else "sculta")
+        program.write_text("#!/bin/sh\necho sculta 9.9.9\n")
+        program.chmod(0o755)
+        return program
+
+    def test_sculta_is_never_taken_from_here_or_the_project(self):
+        from modot import platform as where
+        nowhere = self.root / "empty"
+        with mock.patch.object(where, "data_folder", return_value=nowhere), \
+                mock.patch.dict(os.environ, {"MODOT_SCULTA": ""}):
+            with mock.patch.dict(os.environ, {"MODOT_SCULTA": "tools/sculta"}):
+                with self.assertRaises(ModotError) as caught:
+                    where.find_sculta(self.game)
+                self.assertIn("full path", str(caught.exception))
+            self.fake_program(self.game / "tools")
+            with mock.patch.dict(os.environ, {"PATH": str(self.game / "tools")}):
+                self.assertIsNone(where.find_sculta(self.game))  # brought along by the project
+            here = self.root / "here"
+            self.fake_program(here)
+            before = os.getcwd()
+            os.chdir(here)
+            self.addCleanup(os.chdir, before)
+            with mock.patch.dict(os.environ, {"PATH": os.curdir}):
+                self.assertIsNone(where.find_sculta(self.game))  # in the current folder, by PATH or by Windows
+            installed = self.fake_program(self.root / "installed")
+            with mock.patch.dict(os.environ, {"PATH": os.pathsep.join([os.curdir, str(installed.parent)])}):
+                found = where.find_sculta(self.game)
+            self.assertTrue(os.path.isabs(found), found)
+            self.assertEqual(Path(found).resolve(), installed.resolve())
+
+    def refused(self, name, content):
+        source = self.game / "models" / name
+        if isinstance(content, dict):
+            with zipfile.ZipFile(source, "w") as archive:
+                for member, text in content.items():
+                    archive.writestr(member, text)
+        else:
+            source.write_text(content)
+        return ready._refers_outside(source, self.game)
+
+    def test_models_that_name_files_outside_are_refused(self):
+        (self.root / "secret.usda").write_text("#usda 1.0\n")
+        for reference in ("../../secret.usda", "/etc/hostname", "C:/secret.usda", "C:\\secret.usda",
+                          "https://example.com/a.usda", "file:///etc/hostname", "models/../../secret.usda"):
+            said = self.refused("ref.usda", f'#usda 1.0\n(\n    subLayers = [@{reference}@]\n)\n')
+            self.assertIn("outside the project", said or "", reference)
+        self.assertIn("outside the project", self.refused("ref.usda", "#usda 1.0\ndef X (references = @@@/a.usda@@@) {}\n"))
+        self.assertIsNone(self.refused("ok.usda", '#usda 1.0\ndef X (references = @parts/wheel.usda@) {}\n'))
+        self.assertIn("../a.wrl", self.refused("in.wrl", '#VRML V2.0 utf8\nInline { url [ "b.wrl" "../a.wrl" ] }\n'))
+        self.assertIsNone(self.refused("ok.wrl", '#VRML V2.0 utf8\nInline { url "b.wrl" }\n'))
+        self.assertIn("/a.x3d", self.refused("in.x3d", "<X3D><Scene><Inline url='\"b.x3d\" \"/a.x3d\"'/></Scene></X3D>"))
+        self.assertIsNone(self.refused("ok.x3d", "<X3D><Scene><Inline url='\"b.x3d\"'/></Scene></X3D>"))
+        self.assertIn("XML entity", self.refused("e.amf", '<!DOCTYPE a [<!ENTITY x SYSTEM "file:///etc/hostname">]><amf>&x;</amf>'))
+        self.assertIn("binary USD", self.refused("b.usdz", {"b.usdc": "PXR-USDC"}))
+        self.assertIsNone(self.refused("ok.usdz", {"a.usda": "#usda 1.0\ndef X (references = @parts/w.usda@) {}\n",
+                                                   "parts/w.usda": "#usda 1.0\n"}))
+        self.assertIn("outside the archive", self.refused("out.usdz", {"a.usda": "#usda 1.0\n(subLayers = [@w.usda@])\n"}))
+        self.assertIn("outside the archive", self.refused("out.3mf", {"_rels/.rels": '<Relationships><Relationship '
+                                                          'Target="file:///etc/hostname" TargetMode="External"/></Relationships>'}))
+        self.assertIsNone(self.refused("plain.stl", TETRA_STL))
+        if sys.platform != "win32":  # a link in the project that leads out of it
+            (self.game / "models/away").symlink_to(self.root)
+            self.assertIn("outside the project", self.refused("link.usda", "#usda 1.0\n(subLayers = [@away/secret.usda@])\n"))
+
+    def test_a_refused_model_is_in_failed_and_sculta_is_not_run_on_it(self):
+        (self.game / "models/ref.usda").write_text("#usda 1.0\n(\n    subLayers = [@../../secret.usda@]\n)\n")
+        asked = self.root / "asked"
+        program = self.fake_program(self.root / "installed")
+        program.write_text(f"#!/bin/sh\necho \"$@\" >> '{asked.as_posix()}'\necho sculta 9.9.9\n")
+        with mock.patch("modot.ready.find_sculta", return_value=str(program)):
+            if sys.platform == "win32":  # the made-up program is a shell script; only --version is asked of it
+                with mock.patch("modot.ready.subprocess.run", return_value=subprocess.CompletedProcess([], 0, "sculta 9.9.9\n", "")):
+                    result = ready.convert_models(self.game)
+            else:
+                result = ready.convert_models(self.game)
+        self.assertEqual([item["file"] for item in result["failed"]], ["models/ref.usda"])
+        self.assertIn("sculta can't be kept to the project", result["failed"][0]["error"])
+        if sys.platform != "win32":
+            self.assertEqual(asked.read_text().split(), ["--version"])
+
+    @unittest.skipIf(sys.platform == "win32", "making links needs more rights on Windows")
+    def test_the_glb_is_made_in_a_folder_of_its_own_and_never_through_a_link(self):
+        from modot.platform import find_sculta
+        if not find_sculta():
+            self.skipTest("sculta isn't installed (https://github.com/wrong-nebula/sculta); set MODOT_SCULTA or put it on PATH")
+        (self.game / "models/crate.sculta").write_text(CRATE_SCRIPT)
+        kept = {name: self.root / name for name in ("first", "second")}
+        for name, path in kept.items():
+            path.write_text("someone's file")
+        (self.game / "models/.crate.sculta.glb").symlink_to(kept["first"])  # where it was written before
+        (self.game / "models/crate.sculta.glb").symlink_to(kept["second"])
+        os.utime(self.game / "models/crate.sculta.glb", (0, 0), follow_symlinks=False)
+        result = ready.convert_models(self.game)
+        self.assertEqual(result["failed"], [])
+        self.assertEqual([item["file"] for item in result["converted"]], ["models/crate.sculta"])
+        for path in kept.values():
+            self.assertEqual(path.read_text(), "someone's file")
+        made = self.game / "models/crate.sculta.glb"
+        self.assertFalse(made.is_symlink())
+        self.assertEqual(made.read_bytes()[:4], b"glTF")
+        self.assertFalse(list((self.game / "models").glob(".modot-*")))
+
+
 class Versions(unittest.TestCase):
     def say_version(self):
         out = io.StringIO()

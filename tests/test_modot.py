@@ -2813,7 +2813,10 @@ class ScultaKeptToTheProject(unittest.TestCase):
     def test_under_bwrap_nothing_outside_the_project_is_read_or_written(self):
         if not ready.bwrap(self.game):
             if os.environ.get("MODOT_TEST_BWRAP"):
-                self.fail("MODOT_TEST_BWRAP is set, but bwrap can't confine a program here")
+                found = shutil.which("bwrap")
+                said = found and subprocess.run(ready.sandboxed(found, "/usr/bin/true", self.root, self.root, ["true"]),
+                                                capture_output=True, text=True, timeout=30).stderr.strip()
+                self.fail(f"MODOT_TEST_BWRAP is set, but bwrap can't confine a program here: {said or 'no bwrap'}")
             self.skipTest("bwrap isn't installed, or can't confine a program here")
         secret = self.root / "secret.txt"
         secret.write_text("not for the model")

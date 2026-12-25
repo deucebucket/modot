@@ -1839,9 +1839,18 @@ class Building(unittest.TestCase):
         game = self.temp / "game3d"
         shutil.copytree(GAME.with_name("game3d"), game)
         import_new(game)
-        built = package.build(game, [package.this_system()], self.temp / "out")["built"][package.this_system()]
+        result = package.build(game, [package.this_system()], self.temp / "out")
+        built = result["built"][package.this_system()]
         self.assertIs(built["starts"], True, built)
         self.assertEqual(self.asked, [True])
+        # The game keeps Forward+ where the template has it, and is set to OpenGL, with a note, where it hasn't.
+        from modot.platform import card_renderers
+        if card_renderers(self.template3d):
+            self.assertEqual(result["renderer"], "forward_plus")
+            self.assertNotIn("note", result)
+        else:
+            self.assertEqual(result["renderer"], "gl_compatibility")
+            self.assertIn("forward_plus", result["note"])
         package.build(self.game, [package.this_system()], self.temp / "out")
         self.assertEqual(self.asked, [True, False])
 
@@ -2332,6 +2341,74 @@ class LookIn3D(unittest.TestCase):
         session.start(draw=DRAW)
         with self.assertRaisesRegex(ModotError, "3D camera"):
             session.ask({"cmd": "look", "path": str(self.temp / "flat.png"), "from": [0, 1, 2]})
+
+
+class CardRenderers(unittest.TestCase):
+    """Forward+ and Mobile where the Godot that runs the game has them; OpenGL, and said so, where it hasn't."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.temp = Path(temp.name)
+
+    def program(self, name, body):
+        path = self.temp / name
+        path.write_bytes(body)
+        return path
+
+    def zipped(self, name, inside, body):
+        path = self.temp / name
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.writestr(inside, body)
+        return path
+
+    def test_a_program_says_whether_it_has_them(self):
+        from modot.platform import CARD_RENDERERS_MARK, card_renderers
+        block = 1 << 22
+        self.assertFalse(card_renderers(self.program("opengl", b"\x7fELF" + b"x" * 1000)))
+        self.assertTrue(card_renderers(self.program("card", b"\x7fELF" + CARD_RENDERERS_MARK + b"x" * 10)))
+        # the name across the border of two reads
+        self.assertTrue(card_renderers(self.program("across", b"x" * (block - 4) + CARD_RENDERERS_MARK + b"x")))
+        self.assertTrue(card_renderers(self.zipped("t3d.zip", "game.exe", b"MZ" + CARD_RENDERERS_MARK)))
+        self.assertFalse(card_renderers(self.zipped("t2d.zip", "game", b"\x7fELF" + b"x" * 100)))
+        self.assertFalse(card_renderers(self.zipped("odd.zip", "readme.txt", CARD_RENDERERS_MARK)))
+
+    def test_only_a_trimmed_godot_without_them_is_held_to_opengl(self):
+        from modot.platform import CARD_RENDERERS_MARK, drawing_options, opengl_only
+        old = self.program("modot-player3d", b"\x7fELF" + b"x" * 100)
+        new = self.program("modot-player3d-new", b"\x7fELF" + CARD_RENDERERS_MARK)
+        opengl = ["--rendering-method", "gl_compatibility", "--rendering-driver", "opengl3"]
+        with mock.patch.dict(os.environ, MODOT_ENGINE=str(self.temp), MODOT_GODOT=""):
+            self.assertTrue(opengl_only(old))
+            self.assertFalse(opengl_only(new))
+            self.assertEqual(drawing_options("hidden", "auto", old)[-4:], opengl)
+            self.assertNotIn("gl_compatibility", drawing_options("hidden", "auto", new))
+            self.assertEqual(drawing_options("hidden", "compatibility", new)[-4:], opengl)
+            self.assertEqual(drawing_options("off", "auto", old), ["--headless"])
+        with mock.patch.dict(os.environ, MODOT_ENGINE="", MODOT_GODOT=str(old)):
+            self.assertFalse(opengl_only(old))  # a full Godot has every renderer
+
+    @unittest.skipIf(DRAW == "off", "nothing to draw on")
+    def test_a_3d_game_is_drawn_with_its_own_renderer_or_says_which(self):
+        from modot.platform import RENDERERS, card_renderers
+        ThreeD.needs_3d_player(self)
+        game = self.temp / "game3d"
+        shutil.copytree(GAME.with_name("game3d"), game)
+        session = Session(game, self.temp / "session")
+        self.addCleanup(session.stop)
+        info = session.start(draw=DRAW)
+        used = info["screen"]["renderer"]
+        if used == "forward_plus":  # as the game asks for (Godot's default)
+            self.assertNotIn("unlike_player", info)
+        else:
+            said = info.get("unlike_player") or info.get("potato")
+            self.assertIn(RENDERERS[used], said, info)
+        trimmed = os.environ.get("MODOT_ENGINE") and not os.environ.get("MODOT_GODOT")
+        if trimmed and not card_renderers(find_godot(game)):
+            self.assertEqual(used, "gl_compatibility")
+            self.assertIn("has OpenGL only", info.get("unlike_player") or info["potato"])
+        elif os.environ.get("MODOT_TEST_GPU"):
+            self.assertEqual(used, "forward_plus", info)
 
 
 class Renderers(unittest.TestCase):

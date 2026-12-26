@@ -442,6 +442,12 @@ Packages the finished game for people to play. Without `--for`, it builds for th
 Results go to `builds/` in the project, or to `--out`, replacing only folders modot made: for each system, a folder and a `.zip` of it.
 You don't need export presets or Godot's export templates.
 
+A build takes a while, and says what it is doing: short progress lines go to **stderr** (downloading which file and
+how big, packing, assembling each system, trying the game), while stdout stays the one JSON answer. The first build
+for a system downloads its player, 15 to 23 MB for a 2D or a 3D game (for example 18.4 MB and 22.7 MB on Linux x86_64,
+19.3 MB and 23.3 MB on Windows), then takes roughly two minutes; later builds take about two minutes, without the download.
+Don't stop it while the lines keep coming.
+
 | Key | Meaning |
 | --- | --- |
 | `program` | What the player runs |

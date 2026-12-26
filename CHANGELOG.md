@@ -8,7 +8,9 @@ What is planned is in the [milestones](https://github.com/deucebucket/modot/mile
 - **`look --marks` on busy levels:** nodes made in code without a name (`@Sprite2D@534`) get no box, and the
   answer counts them in `unmarked`. `--marks Player,Ghost*,enemies,Area2D` boxes only those names, groups or
   classes. A node to zoom in on now goes before `--marks`: `look Player --marks`.
-
+- **UI layout without the editor:** the `edit` step `layout Box center` (or `full rect`, `top wide` and the rest of
+  the editor's anchor menu) places a Control, and `set .anchors_preset = 15` does the same or says why not, never
+  saving a layout of nothing. making.md has a recipe for menus, containers and wrapping text.
 - **Models from scripts, and models Godot can't import**, through [sculta](https://github.com/wrong-nebula/sculta)
   when it is installed (a separate program, never shipped): `.sculta` scripts and `.stl`, `.3mf`, `.ply`, `.off`,
   USD, `.amf`, X3D/VRML and `.vox` files become `.glb` files beside them before importing. Without sculta they are

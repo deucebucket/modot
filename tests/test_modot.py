@@ -1578,6 +1578,48 @@ class Making(unittest.TestCase):
             make.settings(self.game, ["set display/window/size/viewport_widht = 640"])
         self.assertIn("display/window/size/viewport_width", caught.exception.extra["alike"])
 
+    def test_layout_as_the_editors_anchor_menu(self):
+        """`layout` places a Control as the editor's anchor menu does, and `set .anchors_preset` does the same. What
+        can't be laid out is refused, not saved as nothing (#121)."""
+        make.settings(self.game, ["set display/window/size/viewport_width = 640", "set display/window/size/viewport_height = 360"])
+        made = make.edit(self.game, "ui.tscn", [
+            "new Control Menu", "layout . full rect", "add ColorRect Bg", "set Bg.anchors_preset = 15",
+            "add VBoxContainer Box", "set Box.custom_minimum_size = Vector2(200, 100)", "layout Box center",
+            "add Label Top", "set Top.text = Score", "layout Top top wide", "add Label Inside in Box"], False)
+        self.assertNotIn("results", made)  # nothing "became" something else
+        before = (self.game / "ui.tscn").read_text()
+        for step, words in (("layout Box/Inside center", "container"), ("set Box/Inside.anchors_preset = 8", "container"),
+                            ("set Bg.anchors_preset = 16", "0 (top left) to 15 (full rect)"), ("layout Bg middle", "no layout"),
+                            ("layout Top.text center", "No node")):
+            with self.assertRaises(ModotError, msg=step) as caught:
+                make.edit(self.game, "ui.tscn", [step], False)
+            self.assertIn(words, str(caught.exception), step)
+        self.assertEqual((self.game / "ui.tscn").read_text(), before)
+        session = Session(self.game, self.game.parent / "session")
+        self.addCleanup(session.stop)
+        session.start(scene="res://ui.tscn", code=True)
+        rect = lambda node: json.loads(session.ask({"cmd": "eval", "ticks": 2, "code": (
+            f'var n = tree.current_scene.get_node("{node}")\n[n.position.x, n.position.y, n.size.x, n.size.y]')})["value"])
+        self.assertEqual(rect("."), [0, 0, 640, 360])
+        self.assertEqual(rect("Bg"), [0, 0, 640, 360])
+        self.assertEqual(rect("Box"), [220, 130, 200, 100])
+        self.assertEqual(rect("Top")[:3], [0, 0, 640])
+
+    def test_a_setting_that_is_set_is_written(self):
+        """Godot leaves a setting out of project.godot when it equals the default of the Godot that saves it. The
+        trimmed Godot's renderer default is gl_compatibility, the standard one's forward_plus, so a game set to
+        gl_compatibility by standalone modot was forward_plus everywhere else (#120)."""
+        self.assertEqual(project_renderer(Path(self.kept.name) / "fresh"), "gl_compatibility")  # as modot new made it
+        make.settings(self.game, ["set rendering/renderer/rendering_method = gl_compatibility",
+                                  "set display/window/size/viewport_width = 1152"])  # Godot's own default
+        make.settings(self.game, ['set application/config/name = "Other"'])  # a later save keeps them too
+        text = (self.game / "project.godot").read_text()
+        self.assertIn('renderer/rendering_method="gl_compatibility"', text)
+        self.assertIn("window/size/viewport_width=1152", text)
+        self.assertEqual(project_renderer(self.game), "gl_compatibility")
+        make.settings(self.game, ["set display/window/size/viewport_width = 640", "reset display/window/size/viewport_width"])
+        self.assertNotIn("viewport_width", (self.game / "project.godot").read_text())
+
     def test_what_godot_counts_at_exit_fails_nothing(self):
         """A resource the game holds in a cycle is still in use when Godot quits, and Godot says so in an ERROR line.
         The game ran all the same: edit, check and a built game's start don't fail on that line alone (#118)."""

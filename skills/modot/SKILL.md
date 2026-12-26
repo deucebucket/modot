@@ -38,7 +38,7 @@ exit code is still 0. `error` (singular, exit code 1) means the command itself f
 | `play --bot --for 1m` | Let `res://modot/bot.gd` play |
 | `profile "hold key:w 5s"` | Play and measure: frame times, draw calls, memory, node counts, leaks |
 | `feel` / `feel <node>` | The game's state / one node's script variables and children |
-| `look [node] [--marks] [--from x,y,z] [--at node]` | Screenshot of this moment, plus `seen`: every known thing with its pixel `rect`, in the pixels clicks use. In 3D, `--from` moves the camera for this picture only |
+| `look [node] [--marks [names]] [--from x,y,z] [--at node]` | Screenshot of this moment, plus `seen`: every known thing with its pixel `rect`, in the pixels clicks use. `--marks Player,enemies` boxes only those names, groups or classes. In 3D, `--from` moves the camera for this picture only |
 | `start --user-data saves/`, `start --keep-user-data` | Each start and each test has a fresh, empty user://. These start from a copy of a folder, or use the project's real one |
 | `start --end-with-parent`, `start --max-time 5m` | From scripts and test runs: the game ends with them, or after that long, instead of running on |
 | `start --allow-eval`, then `eval '$Player.hp'`, `eval '$Player.hp = 1'` | Run GDScript in the running game: read, change or call anything. Off unless the game was started with `--allow-eval` or `MODOT_ALLOW_EVAL=1` is set. It is code execution with the user's rights: it can read and write files anywhere the user can |

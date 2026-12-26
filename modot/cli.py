@@ -649,7 +649,9 @@ def build_parser():
 
     look = commands.add_parser("look", help="take a picture of this moment, and list what is where")
     look.add_argument("node", nargs="?", default="", help="zoom in on one thing")
-    look.add_argument("--marks", action="store_true", help="draw a named box around everything")
+    look.add_argument("--marks", nargs="?", const=True, default=False, metavar="NAMES",
+                      help="draw a named box around everything with a name, or only around these names, groups "
+                           "or classes, e.g. --marks Player,enemies,Area2D")
     look.add_argument("--beside", help="a picture to put next to the shot, with light numbers for both")
     look.add_argument("--out", help="where to save the .png")
     look.add_argument("--from", dest="place", help="x,y,z: see a 3D game from this place, for this picture only")

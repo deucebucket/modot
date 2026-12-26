@@ -20,6 +20,7 @@ var _base: SceneState  # the scene this one inherits
 var _doubled := []  # connections that must not be saved
 var _buses_changed := false
 var _touched := []  # [object, property] that were set
+var _settings_kept := {}  # project settings that project.godot holds, or that a step set: all of them are saved
 
 var _path := ""
 var _root: Node  # when a scene is open
@@ -519,6 +520,12 @@ func _step_set(step: Dictionary) -> void:
 	var value: Variant = _value(step["value"], info if spot["rest"].is_empty() else {}, owner)
 	if _problem:
 		return
+	if owner is Control and info["name"] == "anchors_preset" and spot["rest"].is_empty():
+		if not value is int:
+			_fail("%s wants a number from 0 (top left) to 15 (full rect), not %s." % [step["target"], _describe(value)])
+			return
+		_lay_out(owner, value, str(owner.name))
+		return
 	if spot["rest"].is_empty():
 		if not _fits(value, info):
 			_fail("%s wants %s, not %s." % [step["target"], _type_name(info), _describe(value)])
@@ -546,6 +553,34 @@ func _step_set(step: Dictionary) -> void:
 			return
 		owner.set_indexed(path, value)
 		_touched.append([owner, info["name"]])
+
+
+func _step_layout(step: Dictionary) -> void:
+	var node := _kept_node(step["node"])
+	if node != null:
+		_lay_out(node, step["preset"], step["node"])
+
+
+## What the editor's anchor menu does: anchors to the preset, offsets that keep the node at its smallest size,
+## and the way it grows. The menu first puts the node in anchor mode, outside which Godot ignores a preset.
+func _lay_out(node: Node, preset: int, name: String) -> void:
+	if not node is Control:
+		_fail("%s is a %s. A layout is for a Control, a node of the UI." % [name, node.get_class()])
+		return
+	if node.get_parent() is Container:
+		_fail("%s is inside the container %s, which places it. Set its size_flags_horizontal and size_flags_vertical, and its custom_minimum_size, instead." % [name, node.get_parent().name])
+		return
+	if preset < Control.PRESET_TOP_LEFT or preset > Control.PRESET_FULL_RECT:
+		_fail("anchors_preset goes from 0 (top left) to 15 (full rect), not %d." % preset)
+		return
+	node.set("layout_mode", 1)  # anchors
+	node.set("anchors_preset", preset)
+	if node.get("anchors_preset") != preset:
+		_fail("Godot did not lay out %s as asked: anchors_preset is %s." % [name, node.get("anchors_preset")])
+		return
+	for property in ["anchors_preset", "anchor_left", "anchor_top", "anchor_right", "anchor_bottom",
+			"offset_left", "offset_top", "offset_right", "offset_bottom", "grow_horizontal", "grow_vertical"]:
+		_touched.append([node, property])
 
 
 func _step_call(step: Dictionary) -> void:
@@ -1140,6 +1175,8 @@ func _project(request: Dictionary) -> Dictionary:
 	var steps: Array = request["steps"]
 	if steps.is_empty():
 		return {"changed_from_default": _changed_settings()}
+	for name: String in _changed_settings():
+		_settings_kept[name] = true
 	for step: Dictionary in steps:
 		call("_project_" + step["do"], step)
 		if _problem:
@@ -1150,6 +1187,13 @@ func _project(request: Dictionary) -> Dictionary:
 		_save_buses()
 		if _problem:
 			return {}
+	# Godot leaves a setting out of the file when it equals the default of the Godot that saves it, and defaults
+	# differ between Godots: the trimmed one's renderer is gl_compatibility, the standard one's forward_plus. So
+	# every setting the file had, and every one a step set, is written whatever this Godot's default is: only
+	# `reset` takes one out. This Godot ends after saving, so nothing else sees the defaults changed.
+	for name: String in _settings_kept:
+		if ProjectSettings.has_setting(name):
+			ProjectSettings.set_initial_value(name, null)
 	var error := ProjectSettings.save()
 	if error != OK:
 		_fail("Could not save project.godot: %s" % error_string(error))
@@ -1191,6 +1235,7 @@ func _project_set(step: Dictionary) -> void:
 			elif info["type"] == TYPE_FLOAT:
 				value = float(value)
 			ProjectSettings.set_setting(name, value)
+			_settings_kept[name] = true
 			return
 	if name.get_slice("/", 0) in ["layer_names", "game", "global_group"]:  # free to add to
 		ProjectSettings.set_setting(name, _value(step["value"], {}, null))
@@ -1203,6 +1248,7 @@ func _project_reset(step: Dictionary) -> void:
 		_unknown_setting(step["name"])
 		return
 	ProjectSettings.set_setting(step["name"], ProjectSettings.property_get_revert(step["name"]))
+	_settings_kept.erase(step["name"])
 
 
 func _unknown_setting(name: String) -> void:

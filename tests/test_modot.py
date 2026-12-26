@@ -1541,6 +1541,7 @@ class Making(unittest.TestCase):
         self.assertEqual(project_renderer(Path(self.kept.name) / "fresh"), "gl_compatibility")  # as modot new made it
         make.settings(self.game, ["set rendering/renderer/rendering_method = gl_compatibility",
                                   "set display/window/size/viewport_width = 1152"])  # Godot's own default
+        make.settings(self.game, ['set application/config/name = "Other"'])  # a later save keeps them too
         text = (self.game / "project.godot").read_text()
         self.assertIn('renderer/rendering_method="gl_compatibility"', text)
         self.assertIn("window/size/viewport_width=1152", text)

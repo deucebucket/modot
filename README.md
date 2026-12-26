@@ -46,7 +46,7 @@ There are two versions with the same commands. Pick one.
 
 ### Standalone
 
-One line installs it, and the same line again updates it to the latest release. Linux and macOS:
+One line installs it, and the same line again updates it to the latest release. On a bare Linux (a container, a new server), first `apt install curl ca-certificates`. Linux and macOS:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/deucebucket/modot/main/install.sh | sh
@@ -142,7 +142,7 @@ still makes its sheet of stills.
 ### Check it
 
 This should print a version, which of the two versions of modot it is, and which Godot it plays games with:
-for example `modot 0.6.0, standalone, with its own Godot 4.8.stable.custom_build.6b1d9928d`. If the command isn't found, open a new terminal and check that your `PATH` includes
+for example `modot 0.5.0, standalone, with its own Godot 4.8.stable.custom_build.6b1d9928d` (the version is the latest release's). If the command isn't found, open a new terminal and check that your `PATH` includes
 the folder modot is in. `pipx ensurepath` and `uv tool update-shell` do that for those two.
 
 ```sh

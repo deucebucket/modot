@@ -244,7 +244,7 @@ renderer) drawn by the processor, which works everywhere but is slow and looks d
 `project` always keeps the game's own; `compatibility` always uses OpenGL. Standalone modot plays 3D
 games with its second, larger Godot, picked by itself when a scene, script or model of the game uses 3D. That one
 has Forward+ and Mobile too, through Vulkan (on macOS only where MoltenVK or another Vulkan loader is installed); its small one for 2D games has OpenGL only, and so
-did the 3D one before 0.6. When the renderer used isn't the game's, the answer says which it is and why. `drawing` in the answer of `start` names the `adapter`, and `software: true` means the
+did the 3D one before the release after 0.5. When the renderer used isn't the game's, the answer says which it is and why. `drawing` in the answer of `start` names the `adapter`, and `software: true` means the
 processor draws.
 
 **When a picture isn't what the player sees,** `look` and `film` say so in their own answer:
@@ -457,7 +457,7 @@ You don't need export presets or Godot's export templates.
   again if it changed.
 - 3D games keep their own renderer (Forward+ or Mobile, through Vulkan) when every system's
   player has it; on a computer without Vulkan, the finished game falls back to OpenGL by itself. 2D games, and 3D
-  games built with players from before 0.6, use Godot's Compatibility renderer (OpenGL), and a `note` says so if
+  games built with players from before the release after 0.5, use Godot's Compatibility renderer (OpenGL), and a `note` says so if
   the game is set to another. `renderer` in the answer names the one the built game uses.
 - `modot/`, `tests/` and `test/` are left out. JSON, text, CSV and config files are included. If the project
   has an `export_presets.cfg`, the first preset's own include and exclude filters are used as well.
@@ -518,6 +518,9 @@ Closes the game, or the one named by `--session`. It also closes itself after 15
 A game that doesn't answer, even one stuck in an endless loop, is ended by the system, and killed if need be: only
 that game's own process, never others by name, and only once it is sure the number is still that game's.
 `stopped` is false when no game was running.
+
+A game that has ended but is still listed as `<defunct>` counts as ended. That happens in a container whose first process
+doesn't reap its children, so start containers with `podman run --init` or `docker run --init`.
 
 ## Troubleshooting
 

@@ -8,6 +8,20 @@ modot new mygame && cd mygame       # a project that already runs, with a player
 modot start && modot play "hold right 1s"
 ```
 
+### Removing the starter files
+
+`modot new` leaves a demo: `main.tscn` (with its player), `main.gd`, `player.gd` and `modot/bot.gd`. To start from your own scene:
+
+```sh
+modot edit menu.tscn "new Control Menu"
+modot project "set application/run/main_scene = res://menu.tscn"
+rm main.tscn main.gd player.gd modot/bot.gd
+modot unused                                      # lists files nothing uses
+modot check                                       # fails if anything still points at a deleted file
+```
+
+Delete the demo's files last, once nothing of yours uses them. `modot uses <file>` lists what points at one.
+
 ## Scenes and resources
 
 `modot edit <file.tscn or .tres> "<step>" "<step>" ...`
@@ -32,7 +46,7 @@ modot edit main.tscn "add res://enemy.tscn Foe" "set Foe.position = Vector2(400,
 
 | Step | Does |
 | --- | --- |
-| `new Node2D Player` | Starts a file. Must come first. `--replace` allows overwriting one |
+| `new Node2D Player` | Starts a file. Must come first. `--replace` allows overwriting one: put it right after the file name, before the steps, e.g. `modot edit ui.tres --replace "new Theme"` |
 | `add Sprite2D Body in Arm` | Adds a node, or a scene by its `res://` path. Without `in`, it goes in the first node |
 | `set Body.position = Vector2(10, 20)` | Sets a property. `set .x = ...` means the first node, or the open resource |
 | `call Map.set_cell(Vector2i(0, 0), 0, Vector2i(1, 0))` | Calls a method. What it returns is in `results` |

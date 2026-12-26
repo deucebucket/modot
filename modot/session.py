@@ -13,7 +13,7 @@ from pathlib import Path
 
 from .platform import (NO_DRAWING, RENDERERS, ModotError, detached, drawing_options, find_godot, game_environment,
                        potato_asked, private_folder, session_folder, start_display, gone, command_line, began,
-                       own_user_data, opengl_only, MAC)
+                       own_user_data, opengl_only, missing_libraries, missing_said, MAC)
 
 HARNESS = Path(__file__).with_name("harness.gd")
 
@@ -30,6 +30,11 @@ def find_project(start):
 DOTNET_LOADER = "modules/mono/mono_gd/"
 DOTNET_NOTE = ("This is the .NET build of Godot, and it could not load .NET. GDScript is fine; C# scripts won't "
                "load. Install .NET, or use the standard build of Godot.")
+
+
+# What Godot prints as it quits when something was still held, such as a resource in a static variable. It is an
+# ERROR line, yet the game ran and ended: it must not make `check` or `build` fail.
+EXIT_NOTICE = re.compile(r"^\s*ERROR: \d+ resources still in use at exit")
 
 
 def _log_lines(log, offset=0):
@@ -60,6 +65,8 @@ def read_errors(log, offset=0):
             continue
         if "Could not load global script cache" in line:
             continue  # the trimmed Godot says this about every game without a class_name, and nothing is wrong
+        if EXIT_NOTICE.search(line):
+            continue  # Godot's count of what was not freed when it quit: the game had already run
         if without_dotnet and any(DOTNET_LOADER in later for later in lines[i + 1:i + 3]):
             continue
         where = ""
@@ -217,6 +224,10 @@ class Session:
                     for started in filter(None, (process, display)):
                         started.kill()
                         started.wait()
+                    needed = missing_libraries(self.log)
+                    if needed:  # on Linux, what Xvfb doesn't bring
+                        raise ModotError(f"The game did not start: {missing_said(needed)}", errors=read_errors(self.log),
+                                         log=str(self.log), **needed)
                     raise ModotError("The game did not start.", errors=read_errors(self.log), log=str(self.log))
                 time.sleep(0.02)
         finally:

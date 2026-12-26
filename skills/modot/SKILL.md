@@ -84,7 +84,7 @@ Steps are saved all together or not at all. All of them: https://raw.githubuserc
 2. Use `rect`, `cut_off` and `off_screen` for exact placement. Zoom in with `modot look <node>`.
 3. For movement and animation, use a short `film` and read its `sheet`.
 4. If it says the game can't draw, run `modot start --draw window` and play to that point again. With
-   the same `--seed` and moves you get the same moment. On a machine with no screen, install Xvfb.
+   the same `--seed` and moves you get the same moment. On a machine with no screen, install Xvfb (and on a bare Linux what `install` in the answer names).
 5. `drawn_by` names the renderer. If the game uses another one, don't judge lighting or effects from it.
 6. modot draws on the graphics card with the game's own renderer when there is one; standalone modot
    too for 3D games, but always with OpenGL for 2D ones. If an answer has `not_as_players_see` or `potato`, the picture is

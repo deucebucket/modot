@@ -92,6 +92,7 @@ func _initialize() -> void:
 func _physics_process(_delta: float) -> bool:
 	if _args.has("check"):
 		_check_scripts()
+		_hush()
 		return true
 	var unwanted := _unwanted()
 	if unwanted != "":
@@ -1155,6 +1156,27 @@ func _do(action: String, args: Array) -> Dictionary:
 
 
 # --- check ---
+
+## A sound still playing when Godot quits keeps its file in use, and Godot counts it in an ERROR line at exit. A game's
+## autoload may start music, so its sounds are stopped first, and the audio thread gets the moment it needs to let
+## them go: one mix fades a sound out, the next frees it. Half a second at most.
+func _hush() -> void:
+	var players := []  # paused ones too, which the harness's are: they don't count as playing, yet hold their sound
+	for type: String in ["AudioStreamPlayer", "AudioStreamPlayer2D", "AudioStreamPlayer3D"]:
+		for player: Node in root.find_children("*", type, true, false):
+			if player.stream != null:
+				players.append(player)
+	if players.is_empty():
+		return
+	for player: Node in players:
+		player.stop()
+	var began := Time.get_ticks_usec()
+	for _mix in 2:
+		var asked := Time.get_ticks_usec()
+		while Time.get_ticks_usec() - began < 500000 \
+				and Time.get_ticks_usec() - int(AudioServer.get_time_since_last_mix() * 1000000.0) <= asked:
+			OS.delay_msec(2)
+
 
 func _check_scripts() -> void:
 	var bad := []

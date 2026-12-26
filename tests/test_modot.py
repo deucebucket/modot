@@ -28,7 +28,7 @@ from modot.debugging import Debugger, breakpoints
 from modot.doc import doc
 from modot.platform import ModotError, drawing_mode, find_godot, game_environment, gone, start_display
 from modot.ready import files, import_new, import_now, refuse_broken
-from modot.platform import find_xvfb
+from modot.platform import find_xvfb, missing_libraries
 from modot.session import Session, check, find_project, dotnet_missing, project_renderer, read_errors
 from modot.tests_of_game import run_tests
 
@@ -179,6 +179,39 @@ class Moves(unittest.TestCase):
         self.assertEqual(shorten({"seen": [boss, *crowd]})["seen"], [boss, {
             "name": "runner", "type": "mark", "count": 4, "rects": [[0, 0, 5, 5], [10, 0, 5, 5], [20, 0, 5, 5], [30, 0, 5, 5]]}])
         self.assertEqual(shorten({"seen": [boss, *crowd], "crop": [490, 0, 50, 50]})["seen"], [boss])
+
+    @unittest.skipIf(sys.platform in ("win32", "darwin"), "Linux's libraries")
+    def test_a_missing_library_is_named_with_its_package(self):
+        """On a bare Linux, Xvfb alone doesn't bring all Godot opens to draw. The answer names the package (#119)."""
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "log"
+            log.write_text("ERROR: Can't load XCursor dynamically.\n   at: DisplayServerX11 (platform/linuxbsd/x11/display_server_x11.cpp:6690)\n"
+                           "libfontconfig.so.1: cannot open shared object file: No such file or directory\n"  # Godot does without
+                           "ERROR: Can't load Xinput2 dynamically.\n"
+                           "ERROR: Unable to create DisplayServer, all display drivers failed.\n")
+            display = Path(folder) / "display.log"
+            display.write_text("Xvfb: error while loading shared libraries: libGL.so.1: cannot open shared object file: No such file or directory\n")
+            with mock.patch("shutil.which", lambda name: "/usr/bin/apt" if name == "apt" else None):
+                self.assertEqual(missing_libraries(log, display), {"missing": ["libXcursor.so.1", "libXi.so.6", "libGL.so.1"],
+                                                                   "install": "apt install libxcursor1 libxi6 libgl1"})
+            with mock.patch("shutil.which", lambda name: None):  # no package manager modot knows: all three ways
+                self.assertEqual(missing_libraries(log)["install"], "apt install libxcursor1 libxi6 (Debian, Ubuntu); "
+                                 "dnf install libXcursor libXi (Fedora); pacman -S libxcursor libxi (Arch)")
+            log.write_text("ERROR: Unable to create DisplayServer, all display drivers failed.\n")
+            self.assertEqual(missing_libraries(log, Path(folder) / "none"), {})
+            # A game that can't open a library says so when it doesn't start.
+            godot = Path(folder) / "godot"
+            godot.write_text("#!/bin/sh\necho \"ERROR: Can't load XCursor dynamically.\"\nexit 1\n")
+            godot.chmod(0o755)
+            game = Path(folder) / "game"
+            shutil.copytree(GAME, game)
+            with mock.patch.dict(os.environ, {"MODOT_GODOT": str(godot)}), \
+                    mock.patch("shutil.which", lambda name: "/usr/bin/dnf" if name == "dnf" else None):
+                session = Session(game, Path(folder) / "session")
+                with self.assertRaises(ModotError) as caught:
+                    session.start()
+            self.assertIn("libXcursor.so.1 is missing. Install it: dnf install libXcursor", str(caught.exception))
+            self.assertEqual(caught.exception.extra["missing"], ["libXcursor.so.1"])
 
     def test_dotnet_loader_noise_is_not_a_game_error(self):
         """The .NET build of Godot without .NET installed complains at every start, about itself."""

@@ -13,7 +13,7 @@ from pathlib import Path
 
 from .platform import (NO_DRAWING, RENDERERS, ModotError, detached, drawing_options, find_godot, game_environment,
                        potato_asked, private_folder, session_folder, start_display, gone, command_line, began,
-                       own_user_data, opengl_only, MAC)
+                       own_user_data, opengl_only, missing_libraries, missing_said, MAC)
 
 HARNESS = Path(__file__).with_name("harness.gd")
 
@@ -224,6 +224,10 @@ class Session:
                     for started in filter(None, (process, display)):
                         started.kill()
                         started.wait()
+                    needed = missing_libraries(self.log)
+                    if needed:  # on Linux, what Xvfb doesn't bring
+                        raise ModotError(f"The game did not start: {missing_said(needed)}", errors=read_errors(self.log),
+                                         log=str(self.log), **needed)
                     raise ModotError("The game did not start.", errors=read_errors(self.log), log=str(self.log))
                 time.sleep(0.02)
         finally:

@@ -354,6 +354,57 @@ def eval_asked():
     return os.environ.get("MODOT_ALLOW_EVAL", "").lower() in ("1", "true", "yes", "on")
 
 
+# Libraries Godot opens on Linux to draw, by file: the package that has it on Debian and Ubuntu, on Fedora, and on
+# Arch. Xvfb brings most of them. On Ubuntu 24.04, xvfb, libxcursor1 and libxi6 are all that modot start needs.
+LIBRARIES = {
+    "libXcursor.so.1": ("libxcursor1", "libXcursor", "libxcursor"),
+    "libXi.so.6": ("libxi6", "libXi", "libxi"),
+    "libXext.so.6": ("libxext6", "libXext", "libxext"),
+    "libXrandr.so.2": ("libxrandr2", "libXrandr", "libxrandr"),
+    "libXrender.so.1": ("libxrender1", "libXrender", "libxrender"),
+    "libXinerama.so.1": ("libxinerama1", "libXinerama", "libxinerama"),
+    "libX11.so.6": ("libx11-6", "libX11", "libx11"),
+    "libxkbcommon.so.0": ("libxkbcommon0", "libxkbcommon", "libxkbcommon"),
+    "libGL.so.1": ("libgl1", "libglvnd-glx", "libglvnd"),
+    "libEGL.so.1": ("libegl1 libgl1-mesa-dri", "libglvnd-egl mesa-dri-drivers", "libglvnd mesa"),
+}
+# What Godot says when it can't open one: "Can't load XCursor dynamically."
+GODOT_LIBRARY_NAMES = {"Xlib": "libX11.so.6", "XCursor": "libXcursor.so.1", "Xext": "libXext.so.6",
+                       "Xinerama": "libXinerama.so.1", "Xrandr": "libXrandr.so.2", "Xrender": "libXrender.so.1",
+                       "Xinput2": "libXi.so.6", "XKBcommon": "libxkbcommon.so.0", "EGL": "libEGL.so.1"}
+INSTALLERS = (("apt", "apt install", "Debian, Ubuntu"), ("dnf", "dnf install", "Fedora"),
+              ("pacman", "pacman -S", "Arch"))
+
+
+def missing_libraries(*logs):
+    """The system libraries the logs of a game or of Xvfb say could not be opened, and how to install them:
+    {"missing": [...], "install": "apt install ..."}, or {} when nothing is missing or modot doesn't know the file."""
+    text = ""
+    for log in logs:
+        try:
+            text += Path(log).read_text(encoding="utf-8", errors="replace") + "\n"
+        except OSError:
+            pass
+    found = [file or GODOT_LIBRARY_NAMES.get(name) for file, name in
+             re.findall(r"(lib[\w+-]+\.so(?:\.\d+)*): cannot open shared object file|Can't load (\w+) dynamic", text)]
+    missing = [name for name in dict.fromkeys(found) if name in LIBRARIES]
+    if not missing or WINDOWS or MAC:
+        return {}
+    here = [i for i, (program, _, _) in enumerate(INSTALLERS) if shutil.which(program)]
+    ways = [f"{INSTALLERS[i][1]} {' '.join(LIBRARIES[m][i] for m in missing)}"
+            for i in (here[:1] or range(len(INSTALLERS)))]
+    if not here:
+        ways = [f"{way} ({INSTALLERS[i][2]})" for i, way in enumerate(ways)]
+    return {"missing": missing, "install": "; ".join(ways)}
+
+
+def missing_said(needed):
+    """missing_libraries' answer in words, for an error."""
+    many = len(needed["missing"]) > 1
+    return (f"{', '.join(needed['missing'])} {'are' if many else 'is'} missing. "
+            f"Install {'them' if many else 'it'}: {needed['install']}")
+
+
 def start_display(log):
     """Starts an invisible display and returns (process, name). It closes itself after the game."""
     read_end, write_end = os.pipe()
@@ -369,6 +420,9 @@ def start_display(log):
     if not number:
         process.kill()
         process.wait()
+        needed = missing_libraries(log)
+        if needed:
+            raise ModotError(f"The invisible display did not start: {missing_said(needed)}", log=str(log), **needed)
         raise ModotError(f"The invisible display did not start. Its log is {log}")
     return process, f":{number}"
 

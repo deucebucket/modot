@@ -6,6 +6,7 @@
 - Two versions, same commands. Standalone: one line installs or updates it (`curl -fsSL https://raw.githubusercontent.com/deucebucket/modot/main/install.sh | sh`, or `irm https://raw.githubusercontent.com/deucebucket/modot/main/install.ps1 | iex` in PowerShell), with a trimmed Godot inside, for 2D games (drawn with OpenGL) and 3D (with the game's own renderer); needs no Godot or Python. Add-on: `pipx install git+https://github.com/deucebucket/modot`, plus a Godot 4 binary on PATH or in `MODOT_GODOT`.
 - Basic loop, inside a Godot project: `modot check`, `modot start --seed 1`, `modot play "hold right 2s"`, `modot feel`. `play` also takes keys, mouse moves, clicks, typed text and a finger: `hold key:w 1s, key ctrl+s, turn 200 0, click Start, type "hi", swipe 100 300 to 300 300`. Pixels in clicks are the pixels of `look`'s picture.
 - `modot do <name>` calls the game's `modot_<name>()`: on the node in the `modot` group, or else the running scene's root.
+- To hear the game: `sounds` in the answers of `play`, `do` and `eval` lists each sound that played (stream, bus, volume_db, looped); `silent` or `loud` there is a bug. `check` lists `quiet_sounds` in scenes. Nothing is played aloud.
 - `modot log` shows the last lines the game printed; `errors` in answers already carries its errors.
 - `look --quiet` and `film --quiet` answer with the files only, plus warnings.
 - `modot doc CharacterBody2D.move_and_slide` or `modot doc rounded corners` looks up Godot 4.8's own class reference, offline. Don't guess names.

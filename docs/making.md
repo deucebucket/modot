@@ -88,7 +88,7 @@ modot edit ui.tres "new Theme" 'call .set_color("font_color", "Label", Color(1, 
 
 | Step | Does |
 | --- | --- |
-| `set display/window/size/viewport_width = 640` | Any setting. Unknown names are refused. Your own can go under `game/` |
+| `set display/window/size/viewport_width = 640` | Any setting. Unknown names are refused. Your own can go under `game/`. What is set is written to project.godot, even when it is the default |
 | `get ...`, `reset ...` | Reads one, or puts back its default |
 | `action jump key:Space pad:a mouse:left stick:left_y-` | Makes or replaces an input action. `deadzone 0.3` can follow. Keys take modifiers: `key:Ctrl+S`, `key:Shift+Alt+F`, `key:Meta+S` (also written Cmd, Command, Super or Windows) |
 | `unaction jump` | Removes it |

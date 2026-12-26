@@ -41,6 +41,7 @@ modot edit main.tscn "add res://enemy.tscn Foe" "set Foe.position = Vector2(400,
 | `frames run from res://art/run.png 8x1 at 12` | In a SpriteFrames: an animation from a picture with 8 columns and 1 row, at 12 frames a second. `only 0-3` uses some of them, `once` doesn't loop |
 | `tiles res://art/walls.png 16x16 solid` | In a TileSet: every tile of a picture that isn't empty. `solid` gives them collision boxes |
 | `paint Map 0,10 to 40,10 with 1,0` | On a TileMapLayer: fills cells with the tile in column 1, row 0. `with nothing` erases, `source 1` uses the second picture |
+| `layout Menu full rect` | What the editor's anchor menu does for a Control: `full rect`, `center`, `top wide`, `bottom wide`, `left wide`, `right wide`, `hcenter wide`, `vcenter wide`, `top left`, `top right`, `bottom left`, `bottom right`, `center left`, `center top`, `center right`, `center bottom`. `set .anchors_preset = 15` does the same |
 | `editable Foe` | Lets this scene change the inside of another scene in it, as "Editable Children" does |
 | `group Body enemies`, `ungroup Body enemies`, `unique Body` | Groups, and `%Body` names |
 
@@ -82,13 +83,38 @@ modot edit fade.tres "new Animation" "set .length = 1.0" "set .loop_mode = Anima
 modot edit ui.tres "new Theme" 'call .set_color("font_color", "Label", Color(1, 0.8, 0))'
 ```
 
+### UI layout
+
+A Control is placed by anchors, as the editor's anchor menu sets them; `layout` is that menu. A container places
+the nodes inside it, so give those size flags and a smallest size instead of a layout. Text that can run long
+gets `autowrap_mode` and a width, or it widens its container off the screen (`look` says `cut_off`).
+
+```sh
+# A menu over the whole screen: a background, and a column in the middle
+modot edit menu.tscn "new Control Menu" "layout . full rect" \
+  "add ColorRect Bg" "layout Bg full rect" "set Bg.color = #202030" \
+  "add VBoxContainer Box" "set Box.custom_minimum_size = Vector2(400, 0)" "layout Box center" \
+  "add Label Title in Box" "set Box/Title.text = Gem Hunter" "set Box/Title.horizontal_alignment = Center" \
+  "add Label Help in Box" "set Box/Help.text = Collect every gem, then find the door." \
+  "set Box/Help.autowrap_mode = Word" "set Box/Help.custom_minimum_size = Vector2(400, 0)" \
+  "add Button Play in Box" "set Box/Play.text = Play" "set Box/Play.size_flags_horizontal = Control.SIZE_SHRINK_CENTER"
+
+# A bar along the top for the score
+modot edit hud.tscn "new Control Hud" "layout . full rect" "add Label Score" "layout Score top wide" \
+  "set Score.horizontal_alignment = Right"
+```
+
+`center` keeps a node at its smallest size (`custom_minimum_size`, or what its contents need), so set that first.
+A layout's size and place count in the window the game is shown in (`display/window/size/viewport_width` and
+`viewport_height`), and follow it when that changes. `set Box.size` alone is not kept: anchors decide the size.
+
 ## Project settings, controls and autoloads
 
 `modot project` shows what differs from Godot's defaults. With steps, it changes `project.godot`:
 
 | Step | Does |
 | --- | --- |
-| `set display/window/size/viewport_width = 640` | Any setting. Unknown names are refused. Your own can go under `game/` |
+| `set display/window/size/viewport_width = 640` | Any setting. Unknown names are refused. Your own can go under `game/`. What is set stays in project.godot, even when it is the default; only `reset` takes it out |
 | `get ...`, `reset ...` | Reads one, or puts back its default |
 | `action jump key:Space pad:a mouse:left stick:left_y-` | Makes or replaces an input action. `deadzone 0.3` can follow. Keys take modifiers: `key:Ctrl+S`, `key:Shift+Alt+F`, `key:Meta+S` (also written Cmd, Command, Super or Windows) |
 | `unaction jump` | Removes it |

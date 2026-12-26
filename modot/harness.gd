@@ -1161,14 +1161,14 @@ func _do(action: String, args: Array) -> Dictionary:
 ## autoload may start music, so its sounds are stopped first, and the audio thread gets the moment it needs to let
 ## them go: one mix fades a sound out, the next frees it. Half a second at most.
 func _hush() -> void:
-	var playing := []
+	var players := []  # paused ones too, which the harness's are: they don't count as playing, yet hold their sound
 	for type: String in ["AudioStreamPlayer", "AudioStreamPlayer2D", "AudioStreamPlayer3D"]:
 		for player: Node in root.find_children("*", type, true, false):
-			if player.playing:
-				playing.append(player)
-	if playing.is_empty():
+			if player.stream != null:
+				players.append(player)
+	if players.is_empty():
 		return
-	for player: Node in playing:
+	for player: Node in players:
 		player.stop()
 	var began := Time.get_ticks_usec()
 	for _mix in 2:

@@ -5,6 +5,11 @@ What is planned is in the [milestones](https://github.com/deucebucket/modot/mile
 
 ## Unreleased
 
+- **Hearing the game:** `play`, `film`, `profile`, `do` and `eval` list in `sounds` each sound that played: its
+  stream, bus, volume and whether it loops, and `silent` (muted bus, -60 dB or less) or `loud` (above 0 dB
+  after its buses). `check` lists `quiet_sounds`: players in scenes nobody would hear or whose bus doesn't exist,
+  and muted buses.
+
 - **Models from scripts, and models Godot can't import**, through [sculta](https://github.com/wrong-nebula/sculta)
   when it is installed (a separate program, never shipped): `.sculta` scripts and `.stl`, `.3mf`, `.ply`, `.off`,
   USD, `.amf`, X3D/VRML and `.vox` files become `.glb` files beside them before importing. Without sculta they are

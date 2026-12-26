@@ -18,6 +18,14 @@ other one must pass `gh attestation verify` when gh is present.
 from then on, the latest release and the one before it are both attested, and nothing older is needed. Removing a
 line means that version can no longer be installed with the installers, only by hand.
 
+## Moving to a new Godot version
+
+CI downloads the official Godot zips and checks each against a pinned SHA-512. The version and the pins are in one
+place, `tools/download_godot.py`. When the version moves, change `VERSION` there and every digest in `PINS`, taking
+them from `SHA512-SUMS.txt` of the new release
+(`https://github.com/godotengine/godot/releases/download/<version>/SHA512-SUMS.txt`), in the same pull request as
+the bump. A wrong pin fails the job with a message saying so.
+
 ## After merging a change to the engine
 
 A pull request can only read the compile cache of its own branch and of main, and engine.yml doesn't run on main on

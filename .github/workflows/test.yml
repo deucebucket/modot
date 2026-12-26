@@ -5,10 +5,10 @@ name: Tests
 on:
   push:
     branches: [main]
-    paths: [modot/**, tests/**, install.sh, install.ps1, tools/ci_changes.py, tools/test_classes.py, tools/install_sculta.py, pyproject.toml, .github/workflows/test.yml]
+    paths: [modot/**, tests/**, install.sh, install.ps1, tools/ci_changes.py, tools/test_classes.py, tools/install_sculta.py, tools/download_godot.py, pyproject.toml, .github/workflows/test.yml]
   pull_request:
     types: [opened, synchronize, reopened, labeled]
-    paths: [modot/**, tests/**, install.sh, install.ps1, tools/ci_changes.py, tools/test_classes.py, tools/install_sculta.py, pyproject.toml, .github/workflows/test.yml]
+    paths: [modot/**, tests/**, install.sh, install.ps1, tools/ci_changes.py, tools/test_classes.py, tools/install_sculta.py, tools/download_godot.py, pyproject.toml, .github/workflows/test.yml]
   workflow_dispatch:
 
 permissions:
@@ -79,7 +79,7 @@ jobs:
         run: sudo apt-get install -yq --no-install-recommends ffmpeg
       - name: Install Godot where modot looks for it
         run: |
-          curl -fsSLo godot.zip "https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_${{ matrix.build }}.zip"
+          python tools/download_godot.py "${{ matrix.build }}" godot.zip  # fails unless the SHA-512 matches the pin in that file
           case "$RUNNER_OS" in
             Linux) folder="$HOME/.local/share/modot/godot" ;;
             macOS) folder="/Applications" ;;

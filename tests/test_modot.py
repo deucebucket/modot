@@ -2326,6 +2326,36 @@ class Pictures(unittest.TestCase):
         for outside in ((x - 3, y + h // 2), (x + w + 3, y + h // 2), (x + w // 2, y - 3)):
             self.assertNotEqual(pixel(*outside), (255, 0, 0))
 
+    def test_marks_leave_out_unnamed_nodes_and_take_a_filter(self):
+        """A level of tiles made in code was covered in boxes named like @ColorRect@534."""
+        (self.game / "tiles.gd").write_text("extends Node2D\n\nfunc _ready() -> void:\n\tfor i in 20:\n"
+                                            "\t\tvar tile := ColorRect.new()\n\t\ttile.position = Vector2(20 + i * 24, 100)\n"
+                                            "\t\ttile.size = Vector2(16, 16)\n\t\ttile.color = Color.BLUE\n\t\tadd_child(tile)\n")
+        (self.game / "tiles.tscn").write_text('[gd_scene format=3]\n\n[ext_resource type="Script" path="res://tiles.gd" id="1"]\n\n'
+                                              '[node name="Tiles" type="Node2D"]\nscript = ExtResource("1")\n\n'
+                                              '[node name="Player" type="ColorRect" parent="." groups=["heroes"]]\n'
+                                              'offset_left = 200.0\noffset_top = 200.0\noffset_right = 216.0\noffset_bottom = 216.0\n')
+        self.session.start(draw=DRAW, scene="res://tiles.tscn")
+        plain = self.look()
+        self.assertNotIn("marked", plain)
+        tile = next(item for item in plain["seen"] if item["name"].startswith("@ColorRect@"))
+        x, y, w, h = tile["rect"]
+        beside_tile = read_png(plain["image"])[2](x - 2, y + h // 2)
+
+        everything = self.look(marks=True)
+        self.assertEqual(everything["marked"], 1)  # the player, not the tiles
+        self.assertEqual(everything["unmarked"]["count"], 20)
+        self.assertIn("--marks ColorRect", everything["unmarked"]["why"])
+        self.assertEqual(read_png(everything["image"])[2](x - 2, y + h // 2), beside_tile)  # no box drawn there
+        for names, count in (("Player", 1), ("Pla*", 1), ("heroes", 1), ("ColorRect", 21), ("heroes, ColorRect", 21)):
+            result = self.look(marks=names)
+            self.assertEqual(result["marked"], count, names)
+            self.assertNotIn("unmarked", result)
+        self.assertNotEqual(read_png(self.look(marks="ColorRect")["image"])[2](x - 2, y + h // 2), beside_tile)
+        nothing = self.look(marks="Nope")
+        self.assertEqual(nothing["marked"], 0)
+        self.assertIn("matched nothing", nothing["note"])
+
     def test_the_mouse_moves_only_as_told(self):
         """Moving the pointer of the display itself would add movements of the system's own, at times nobody chose."""
         self.session.start(draw=DRAW)

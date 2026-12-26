@@ -5,6 +5,10 @@ What is planned is in the [milestones](https://github.com/deucebucket/modot/mile
 
 ## Unreleased
 
+- **`look --marks` on busy levels:** nodes made in code without a name (`@Sprite2D@534`) get no box, and the
+  answer counts them in `unmarked`. `--marks Player,Ghost*,enemies,Area2D` boxes only those names, groups or
+  classes. A node to zoom in on now goes before `--marks`: `look Player --marks`.
+
 - **Models from scripts, and models Godot can't import**, through [sculta](https://github.com/wrong-nebula/sculta)
   when it is installed (a separate program, never shipped): `.sculta` scripts and `.stl`, `.3mf`, `.ply`, `.off`,
   USD, `.amf`, X3D/VRML and `.vox` files become `.glb` files beside them before importing. Without sculta they are

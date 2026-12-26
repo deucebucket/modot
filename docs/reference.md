@@ -161,7 +161,7 @@ or name: its position, script variables and children. Long lists are shown as a 
 
 ## look
 
-`modot look [node] [--marks] [--beside PICTURE] [--from X,Y,Z] [--at X,Y,Z|NODE] [--out FILE.png] [--quiet]`
+`modot look [node] [--marks [NAMES]] [--beside PICTURE] [--from X,Y,Z] [--at X,Y,Z|NODE] [--out FILE.png] [--quiet]`
 
 Saves a picture of this exact moment and returns its path as `image`. The game doesn't advance.
 `--quiet` answers with the files only (`image`, and `beside`'s picture), plus `note`, `errors` and
@@ -176,10 +176,13 @@ the warnings that a picture isn't what players see.
 | `crop`, `zoom` | With a node: the part shown, and how much it was enlarged |
 | `beside` | With `--beside`: `image`, the shot with that picture to its right, and light numbers for the `shot` and the `reference` |
 | `camera` | With `--from`: where the camera stood, `from`, and the point it looked at, `at` |
+| `marked`, `unmarked` | With `--marks`: how many boxes were drawn, and how many nodes made in code without a name were left out |
 | `not_as_players_see`, `potato` | Said when the picture isn't drawn the way players see the game. See [Pictures](#pictures) |
 
 Positions are pixels in the full picture, from the top left, the same pixels clicks use. Black bars around the game are not part of the picture, and a game drawn small and enlarged (stretch mode `viewport`) gives the small picture. `--marks` draws a named box around
-everything listed. Naming a node, by name or path, zooms in on it. `seen` covers sprites, UI,
+everything listed, except nodes made in code without a name (Godot calls them `@Sprite2D@534`), which on a level of
+tiles would cover the picture. `--marks Player,Ghost*,enemies,Area2D` boxes only what has one of those names (`*` for
+any letters), groups or classes, the unnamed ones too. A node to zoom in on goes before it: `look Player --marks`. Naming a node, by name or path, zooms in on it. `seen` covers sprites, UI,
 2D hitboxes, 3D things (meshes, sprites, labels, particles: the box around them as the camera sees it, `cut_off`
 when part is behind the camera) and the game's own [marks](fitting-a-game.md#marks). It reports where things are,
 not whether something covers them: check the picture for that.

@@ -1554,8 +1554,8 @@ class Making(unittest.TestCase):
         session = Session(self.game, self.game.parent / "session")
         self.addCleanup(session.stop)
         session.start(scene="res://ui.tscn", code=True)
-        rect = lambda node: session.ask({"cmd": "eval", "ticks": 2, "code": (
-            f'var n = tree.current_scene.get_node("{node}")\n[n.position.x, n.position.y, n.size.x, n.size.y]')})["value"]
+        rect = lambda node: json.loads(session.ask({"cmd": "eval", "ticks": 2, "code": (
+            f'var n = tree.current_scene.get_node("{node}")\n[n.position.x, n.position.y, n.size.x, n.size.y]')})["value"])
         self.assertEqual(rect("."), [0, 0, 640, 360])
         self.assertEqual(rect("Bg"), [0, 0, 640, 360])
         self.assertEqual(rect("Box"), [220, 130, 200, 100])

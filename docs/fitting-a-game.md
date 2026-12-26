@@ -43,8 +43,8 @@ func modot_marks() -> Array:
 
 ## Bots
 
-A bot is a script with one method, called every tick with the node from the `modot` group. It
-returns the input actions to hold:
+A bot is a script with one method, called every tick with the node from the `modot` group (never with
+`null`: with nothing to play, it waits). It returns the input actions to hold:
 
 ```gdscript
 # res://modot/bot.gd
@@ -61,6 +61,19 @@ the next. Several bots of different skill say much more than one. A useful set:
 - **sloppy** reacts slowly and chooses badly.
 - **bot** plays sensibly.
 - **bare** plays like `bot`, but gets nothing from upgrades. The gap shows what upgrades are worth.
+
+### Games that start on a menu
+
+A bot plays the node from the `modot` group. On a menu, a win or a lose screen there is usually none: the bot is
+then not called, holds nothing and waits, and the answer says for how many ticks in `bot_waited`. To let it play:
+
+- Start in the level itself. `modot start --scene res://level.tscn`, and `try` and `curve` take `--scene` too. This
+  is the way for `try` and `curve`, which start a fresh game for every seed.
+- Or press Start first, then hand over: `modot play "tap ui_accept, wait 0.5s"` (or `click Start`), then
+  `modot play --bot --for 1m`.
+
+When the level ends by changing to a win or lose scene, give the level a `modot_over()` that turns true just before,
+so the run ends there; otherwise the bot waits on that screen for the rest of the time.
 
 ## Seeds
 

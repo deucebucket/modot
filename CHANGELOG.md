@@ -5,6 +5,10 @@ What is planned is in the [milestones](https://github.com/deucebucket/modot/mile
 
 ## Unreleased
 
+- **Bots in games that start on a menu:** with nothing in the `modot` group, a bot is no longer called with
+  `null`; it holds nothing and waits, and `play`, `try` and `curve` say so in `bot_waited`. `try` and `curve` take
+  `--scene`, to start in the level. fitting-a-game.md has the ways to get a bot past a menu.
+
 - **Models from scripts, and models Godot can't import**, through [sculta](https://github.com/wrong-nebula/sculta)
   when it is installed (a separate program, never shipped): `.sculta` scripts and `.stl`, `.3mf`, `.ply`, `.off`,
   USD, `.amf`, X3D/VRML and `.vox` files become `.glb` files beside them before importing. Without sculta they are

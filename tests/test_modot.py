@@ -542,6 +542,24 @@ class Playing(unittest.TestCase):
         self.assertIn("act(state)", str(caught["res://no_act_bot.gd"].exception))
         self.assertEqual(self.session.ask({"cmd": "play", "ticks": 2})["ticks"], 2)  # the game still plays
 
+    def test_a_bot_on_a_menu_waits_quietly(self):
+        """On a menu nothing is in the modot group. The bot used to get null and fail on every tick."""
+        (self.game / "menu.tscn").write_text('[gd_scene format=3]\n\n[node name="Menu" type="Control"]\n')
+        (self.game / "modot/reader.gd").write_text("extends RefCounted\n\nfunc act(game: Node) -> Dictionary:\n"
+                                                    "\treturn {\"ui_right\": \"x\" in game.get_meta(\"keys\")}\n")
+        self.session.start(scene="res://menu.tscn")
+        result = self.session.ask({"cmd": "play", "ticks": 60, "bot": "res://modot/reader.gd"})
+        self.assertNotIn("errors", result)
+        self.assertEqual(result["bot_waited"], 60)
+        self.assertIn("--scene", result["bot_note"])
+        self.assertNotIn("bot_waited", self.session.ask({"cmd": "play", "ticks": 5}))  # without a bot, nothing to say
+        report = trial.curve(self.game, ["res://modot/bot.gd"], [1], 120, 60, ["x"], 1, scene="res://menu.tscn")
+        self.assertNotIn("errors", report)
+        self.assertEqual(report["bot_waited"], {"runs": 1, "most_ticks": 120})
+        played = trial.curve(self.game, ["res://modot/bot.gd"], [1], 120, 60, ["x"], 1, scene="res://main.tscn")
+        self.assertNotIn("bot_waited", played)
+        self.assertEqual(played["bots"]["bot"]["x"], [120, 240])
+
     def test_actions_of_a_scene_started_by_name(self):
         (self.game / "other.gd").write_text("extends Node2D\nvar shots := 0\n\nfunc modot_shot(n: int) -> int:\n\tshots += n\n\treturn shots\n")
         (self.game / "other.tscn").write_text('[gd_scene load_steps=2 format=3]\n[ext_resource type="Script" path="res://other.gd" id="1"]\n'

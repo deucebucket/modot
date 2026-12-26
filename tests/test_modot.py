@@ -1545,6 +1545,24 @@ class Making(unittest.TestCase):
             make.settings(self.game, ["set display/window/size/viewport_widht = 640"])
         self.assertIn("display/window/size/viewport_width", caught.exception.extra["alike"])
 
+    def test_what_godot_counts_at_exit_fails_nothing(self):
+        """A resource the game holds in a cycle is still in use when Godot quits, and Godot says so in an ERROR line.
+        The game ran all the same: edit, check and a built game's start don't fail on that line alone (#118)."""
+        make.edit(self.game, "held.tres", ["new Gradient"], False)
+        (self.game / "keep.gd").write_text('extends Node\n\nvar held: Resource\n\n\nfunc _ready() -> void:\n'
+                                           '\theld = load("res://held.tres")\n\theld.set_meta("me", held)  # never freed\n')
+        make.settings(self.game, ["autoload Keep res://keep.gd"])
+        self.assertNotIn("errors", self.edit("set Player.position = Vector2(10, 10)"))
+        checked = check(self.game)
+        self.assertTrue(checked["ok"], checked)
+        self.assertNotIn("errors", checked)
+        self.assertEqual(package.try_out(find_godot(self.game), "--path", str(self.game)), (0, []))
+        (self.game / "keep.gd").write_text((self.game / "keep.gd").read_text() + '\tpush_error("a real one")\n')
+        self.assertFalse(check(self.game)["ok"])  # a real error still counts
+        errors = package.try_out(find_godot(self.game), "--path", str(self.game))[1]
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("a real one", errors[0])
+
     def test_moving_files_keeps_the_game_whole(self):
         (self.game / "dot.png").write_bytes(tiny_png())
         import_new(self.game)

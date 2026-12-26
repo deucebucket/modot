@@ -542,6 +542,18 @@ class Playing(unittest.TestCase):
         self.assertIn("act(state)", str(caught["res://no_act_bot.gd"].exception))
         self.assertEqual(self.session.ask({"cmd": "play", "ticks": 2})["ticks"], 2)  # the game still plays
 
+    def test_eval_says_how_to_reach_the_tree(self):
+        """get_tree() in eval failed without a word on what to use, and a scene change left a confusing error."""
+        for name in ("menu", "win"):
+            (self.game / f"{name}.tscn").write_text(f'[gd_scene format=3]\n\n[node name="{name.title()}" type="Control"]\n')
+        self.session.start(scene="res://menu.tscn", code=True)
+        with self.assertRaises(ModotError) as caught:
+            self.session.ask({"cmd": "eval", "code": 'get_tree().change_scene_to_file("res://win.tscn")'})
+        self.assertIn("tree.change_scene_to_file", caught.exception.extra["hint"])
+        changed = self.session.ask({"cmd": "eval", "code": 'tree.change_scene_to_file("res://win.tscn")'})
+        self.assertNotIn("errors", changed)
+        self.assertEqual(changed["state"]["scene"], "res://win.tscn")
+
     def test_actions_of_a_scene_started_by_name(self):
         (self.game / "other.gd").write_text("extends Node2D\nvar shots := 0\n\nfunc modot_shot(n: int) -> int:\n\tshots += n\n\treturn shots\n")
         (self.game / "other.tscn").write_text('[gd_scene load_steps=2 format=3]\n[ext_resource type="Script" path="res://other.gd" id="1"]\n'

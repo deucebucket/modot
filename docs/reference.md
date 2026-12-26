@@ -108,6 +108,22 @@ Returns `ticks`, `seconds`, `over` (the run ended, which also stops `play` early
 per tick on this machine, without drawing) and `changed`, which maps each changed value to
 `[before, after]`.
 
+### Sounds
+
+`play`, `film`, `profile`, `do` and `eval` list in `sounds` each sound that played while they ran:
+
+| Key | Meaning |
+| --- | --- |
+| `stream` | The sound's file, or its class when it was made in code |
+| `node`, `bus`, `volume_db` | The player (the first one, when several played the same sound), its bus and its own volume |
+| `looped` | The stream loops, as music should and a one-shot shouldn't |
+| `tick`, `already`, `times` | The tick of `play` it was first heard at (a sound shorter than a tick: the tick it ended at), or `already` when it was playing before the command began, and how often it started |
+| `silent` | Why nobody hears it: a volume of -60 dB or less, alone or after its buses, or a muted bus |
+| `loud` | Above 0 dB after its buses, where it can clip |
+
+The sound itself isn't played aloud or recorded, and the distance of a 2D or 3D player to the listener isn't counted.
+A player whose bus doesn't exist plays on Master and shows `Master`: `check` finds those in scenes, as `no_bus`.
+
 ## eval
 
 `modot eval '<GDScript>' [--limit TIME]`
@@ -344,6 +360,10 @@ play: `bot_waited` then says in how many runs they waited, and for how many tick
 Loads every script and scene, except in `addons/`, and lists the `broken` ones. It finds code that
 doesn't compile and missing files, not mistakes that only happen during play.
 
+`quiet_sounds` lists sound players in scenes that nobody would hear (`silent`: a volume of -60 dB or less) or that
+name a bus that doesn't exist (`no_bus`), and buses that are muted or at -60 dB or less. Sounds a script makes are
+checked while playing, in [`sounds`](#sounds).
+
 The .NET build of Godot complains at every start when .NET is not installed. Those lines are about
 Godot, not the game, so they are left out of `errors`, and `note` says so. GDScript works; C# doesn't.
 
@@ -446,6 +466,12 @@ See [Making a game from the command line](making.md).
 Packages the finished game for people to play. Without `--for`, it builds for this computer's system.
 Results go to `builds/` in the project, or to `--out`, replacing only folders modot made: for each system, a folder and a `.zip` of it.
 You don't need export presets or Godot's export templates.
+
+A build takes a while, and says what it is doing: short progress lines go to **stderr** (downloading which file and
+how big, packing, assembling each system, trying the game), while stdout stays the one JSON answer. The first build
+for a system downloads its player, 15 to 23 MB for a 2D or a 3D game (for example 18.4 MB and 22.7 MB on Linux x86_64,
+19.3 MB and 23.3 MB on Windows), then takes roughly two minutes; later builds take about two minutes, without the download.
+Don't stop it while the lines keep coming.
 
 | Key | Meaning |
 | --- | --- |

@@ -1578,6 +1578,21 @@ class Making(unittest.TestCase):
             make.settings(self.game, ["set display/window/size/viewport_widht = 640"])
         self.assertIn("display/window/size/viewport_width", caught.exception.extra["alike"])
 
+    def test_a_setting_that_is_set_is_written(self):
+        """Godot leaves a setting out of project.godot when it equals the default of the Godot that saves it. The
+        trimmed Godot's renderer default is gl_compatibility, the standard one's forward_plus, so a game set to
+        gl_compatibility by standalone modot was forward_plus everywhere else (#120)."""
+        self.assertEqual(project_renderer(Path(self.kept.name) / "fresh"), "gl_compatibility")  # as modot new made it
+        make.settings(self.game, ["set rendering/renderer/rendering_method = gl_compatibility",
+                                  "set display/window/size/viewport_width = 1152"])  # Godot's own default
+        make.settings(self.game, ['set application/config/name = "Other"'])  # a later save keeps them too
+        text = (self.game / "project.godot").read_text()
+        self.assertIn('renderer/rendering_method="gl_compatibility"', text)
+        self.assertIn("window/size/viewport_width=1152", text)
+        self.assertEqual(project_renderer(self.game), "gl_compatibility")
+        make.settings(self.game, ["set display/window/size/viewport_width = 640", "reset display/window/size/viewport_width"])
+        self.assertNotIn("viewport_width", (self.game / "project.godot").read_text())
+
     def test_what_godot_counts_at_exit_fails_nothing(self):
         """A resource the game holds in a cycle is still in use when Godot quits, and Godot says so in an ERROR line.
         The game ran all the same: edit, check and a built game's start don't fail on that line alone (#118)."""

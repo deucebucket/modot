@@ -28,7 +28,7 @@ from modot.debugging import Debugger, breakpoints
 from modot.doc import doc
 from modot.platform import ModotError, drawing_mode, find_godot, game_environment, gone, start_display
 from modot.ready import files, import_new, import_now, refuse_broken
-from modot.platform import find_xvfb
+from modot.platform import find_xvfb, missing_libraries
 from modot.session import Session, check, find_project, dotnet_missing, project_renderer, read_errors
 from modot.tests_of_game import run_tests
 
@@ -180,6 +180,39 @@ class Moves(unittest.TestCase):
             "name": "runner", "type": "mark", "count": 4, "rects": [[0, 0, 5, 5], [10, 0, 5, 5], [20, 0, 5, 5], [30, 0, 5, 5]]}])
         self.assertEqual(shorten({"seen": [boss, *crowd], "crop": [490, 0, 50, 50]})["seen"], [boss])
 
+    @unittest.skipIf(sys.platform in ("win32", "darwin"), "Linux's libraries")
+    def test_a_missing_library_is_named_with_its_package(self):
+        """On a bare Linux, Xvfb alone doesn't bring all Godot opens to draw. The answer names the package (#119)."""
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "log"
+            log.write_text("ERROR: Can't load XCursor dynamically.\n   at: DisplayServerX11 (platform/linuxbsd/x11/display_server_x11.cpp:6690)\n"
+                           "libfontconfig.so.1: cannot open shared object file: No such file or directory\n"  # Godot does without
+                           "ERROR: Can't load Xinput2 dynamically.\n"
+                           "ERROR: Unable to create DisplayServer, all display drivers failed.\n")
+            display = Path(folder) / "display.log"
+            display.write_text("Xvfb: error while loading shared libraries: libGL.so.1: cannot open shared object file: No such file or directory\n")
+            with mock.patch("shutil.which", lambda name: "/usr/bin/apt" if name == "apt" else None):
+                self.assertEqual(missing_libraries(log, display), {"missing": ["libXcursor.so.1", "libXi.so.6", "libGL.so.1"],
+                                                                   "install": "apt install libxcursor1 libxi6 libgl1"})
+            with mock.patch("shutil.which", lambda name: None):  # no package manager modot knows: all three ways
+                self.assertEqual(missing_libraries(log)["install"], "apt install libxcursor1 libxi6 (Debian, Ubuntu); "
+                                 "dnf install libXcursor libXi (Fedora); pacman -S libxcursor libxi (Arch)")
+            log.write_text("ERROR: Unable to create DisplayServer, all display drivers failed.\n")
+            self.assertEqual(missing_libraries(log, Path(folder) / "none"), {})
+            # A game that can't open a library says so when it doesn't start.
+            godot = Path(folder) / "godot"
+            godot.write_text("#!/bin/sh\necho \"ERROR: Can't load XCursor dynamically.\"\nexit 1\n")
+            godot.chmod(0o755)
+            game = Path(folder) / "game"
+            shutil.copytree(GAME, game)
+            with mock.patch.dict(os.environ, {"MODOT_GODOT": str(godot)}), \
+                    mock.patch("shutil.which", lambda name: "/usr/bin/dnf" if name == "dnf" else None):
+                session = Session(game, Path(folder) / "session")
+                with self.assertRaises(ModotError) as caught:
+                    session.start()
+            self.assertIn("libXcursor.so.1 is missing. Install it: dnf install libXcursor", str(caught.exception))
+            self.assertEqual(caught.exception.extra["missing"], ["libXcursor.so.1"])
+
     def test_dotnet_loader_noise_is_not_a_game_error(self):
         """The .NET build of Godot without .NET installed complains at every start, about itself."""
         with tempfile.TemporaryDirectory() as folder:
@@ -199,6 +232,17 @@ class Moves(unittest.TestCase):
             log.write_text("ERROR: .NET: Failed to load project assembly.\n   at: load (modules/mono/mono_gd/gd_mono.cpp:9)\n")
             self.assertFalse(dotnet_missing(log))
             self.assertEqual(len(read_errors(log)), 1)  # with .NET there, its errors count
+
+    def test_the_exit_notice_is_not_an_error(self):
+        """Godot counts what was still held when it quit. The game had run: that alone makes nothing fail (#118)."""
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "log"
+            log.write_text("ERROR: 1 resources still in use at exit (run with --verbose for details).\n"
+                           "   at: clear (core/io/resource.cpp:810)\n")
+            self.assertEqual(read_errors(log), [])
+            log.write_text("ERROR: Something real.\n   at: f (res://main.gd:3)\n"
+                           "ERROR: 12 resources still in use at exit (run with --verbose for details).\n")
+            self.assertEqual(read_errors(log), ["ERROR: Something real.  [res://main.gd:3]"])
 
 
 class Playing(unittest.TestCase):
@@ -1548,6 +1592,24 @@ class Making(unittest.TestCase):
         self.assertEqual(project_renderer(self.game), "gl_compatibility")
         make.settings(self.game, ["set display/window/size/viewport_width = 640", "reset display/window/size/viewport_width"])
         self.assertNotIn("viewport_width", (self.game / "project.godot").read_text())
+
+    def test_what_godot_counts_at_exit_fails_nothing(self):
+        """A resource the game holds in a cycle is still in use when Godot quits, and Godot says so in an ERROR line.
+        The game ran all the same: edit, check and a built game's start don't fail on that line alone (#118)."""
+        make.edit(self.game, "held.tres", ["new Gradient"], False)
+        (self.game / "keep.gd").write_text('extends Node\n\nvar held: Resource\n\n\nfunc _ready() -> void:\n'
+                                           '\theld = load("res://held.tres")\n\theld.set_meta("me", held)  # never freed\n')
+        make.settings(self.game, ["autoload Keep res://keep.gd"])
+        self.assertNotIn("errors", self.edit("set Player.position = Vector2(10, 10)"))
+        checked = check(self.game)
+        self.assertTrue(checked["ok"], checked)
+        self.assertNotIn("errors", checked)
+        self.assertEqual(package.try_out(find_godot(self.game), "--path", str(self.game)), (0, []))
+        (self.game / "keep.gd").write_text((self.game / "keep.gd").read_text() + '\tpush_error("a real one")\n')
+        self.assertFalse(check(self.game)["ok"])  # a real error still counts
+        errors = package.try_out(find_godot(self.game), "--path", str(self.game))[1]
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("a real one", errors[0])
 
     def test_moving_files_keeps_the_game_whole(self):
         (self.game / "dot.png").write_bytes(tiny_png())

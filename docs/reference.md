@@ -125,8 +125,15 @@ modot eval - < check.gd
 
 The code is the body of a function. `$Player`, `$"Name with spaces"` and `%Unique` start from the scene's first
 node, as in a script on it. `game` is the node in the `modot` group, `scene` the current scene, `root` the window
-and `tree` the SceneTree. Tabs or spaces both work. A last line without a value, such as a loop or a call that
-returns nothing, gives `null`. `-` reads the code from standard input.
+and `tree` the SceneTree. The code is not in a node, so `get_tree()` and `get_node()` don't exist there: use `tree`,
+`root`, `scene` and `$Name`, and `hint` says so when they are tried. Tabs or spaces both work. A last line without a
+value, such as a loop or a call that returns nothing, gives `null`. `-` reads the code from standard input.
+
+Godot's complaints about the code, whether it doesn't compile or fails while running, come back in `errors`. After
+`tree.change_scene_to_file(...)` the answer waits for the new scene, so `state` already shows it.
+
+To run a tool script of the project's own, such as one that draws art or writes sounds, load it and call it:
+`modot eval 'load("res://tools/gen.gd").new().run()'`. See [Art and sound from code](making.md#art-and-sound-from-code).
 
 Code may `await`. It waits in game time, at most `--limit` (default 10s), and is then stopped with an `error`.
 Code that never lets go of the game, such as `while true: pass`, can't be stopped from inside it: 5 seconds of real

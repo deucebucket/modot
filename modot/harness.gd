@@ -941,7 +941,10 @@ func _word(letter: String) -> bool:
 func _eval(request: Dictionary) -> void:
 	var snippet := _compile(request["code"])
 	if snippet == null:
-		_reply({"error": "can't read that as GDScript"})
+		var answer := {"error": "can't read that as GDScript"}
+		if RegEx.create_from_string("(?<![.\\w])(get_tree|get_node|get_viewport|get_parent|add_child)\\s*\\(").search(request["code"]):
+			answer["hint"] = EVAL_NOT_A_NODE
+		_reply(answer)
 		return
 	_busy = true
 	_evaluating = snippet
@@ -949,11 +952,20 @@ func _eval(request: Dictionary) -> void:
 	_eval_limit = int(request.get("ticks", 600))
 	var value: Variant = await snippet.run(self, current_scene, self)
 	# When the code waits too long, it is stopped, and this is never reached.
+	for _frame in 10:  # a scene change takes effect between frames: answer with the new scene, not with none
+		if current_scene != null or _evaluating == null:
+			break
+		await process_frame
 	_evaluating = null
 	_busy = false
 	_last_command_ms = Time.get_ticks_msec()
 	_reply({"value": _describe(value) if value is Node else _plain(value), "state": _feel("")})
 	snippet.free()
+
+
+const EVAL_NOT_A_NODE := ("eval's code is not in a node, so it has no get_tree(), get_node() or add_child() of its own. "
+	+ "Use tree for the SceneTree (tree.change_scene_to_file(...)), root for the window, scene for the current scene, "
+	+ "and $Name or node(\"Name\") for a node in it.")
 
 
 ## Freeing the code's object ends its waiting for good: Godot drops a function that waits on an object that is gone.
@@ -1083,6 +1095,8 @@ func _feel(path: String) -> Dictionary:
 	var node := _contract()
 	if node != null and node.has_method("modot_state"):
 		return node.modot_state()
+	if current_scene == null:
+		return {"scene": null, "tree": []}  # between two scenes
 	return {"scene": current_scene.scene_file_path, "tree": _tree(current_scene, 3)}
 
 

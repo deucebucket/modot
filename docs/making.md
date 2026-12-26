@@ -123,6 +123,63 @@ Godot can't import, such as `.stl` and `.3mf`, become `.glb` files the same way:
 keeps sculta to the project, and elsewhere with `modot import --trust-models`. See the
 [command reference](reference.md#import).
 
+### Art and sound from code
+
+Simple pictures and sounds can be made by a script of the game's own, run once inside the running game with
+[eval](reference.md#eval). Keep it out of the game's scenes, in `tools/`:
+
+```gdscript
+# res://tools/gen.gd: draws art/gem.png and writes sfx/gem.wav and sfx/music.wav
+extends RefCounted
+
+
+func run() -> String:
+	DirAccess.make_dir_recursive_absolute("res://art")
+	DirAccess.make_dir_recursive_absolute("res://sfx")
+	var gem := Image.create_empty(16, 16, false, Image.FORMAT_RGBA8)
+	for y in 16:
+		for x in 16:
+			if absi(x - 8) + absi(y - 8) < 7:  # a diamond, lighter at the top
+				gem.set_pixel(x, y, Color.from_hsv(0.5, 0.7, 1.0 - y / 32.0))
+	gem.save_png("res://art/gem.png")
+	tone(880.0, 0.15, true).save_to_wav("res://sfx/gem.wav")
+	tone(110.0, 2.0, false).save_to_wav("res://sfx/music.wav")
+	return "made art/gem.png, sfx/gem.wav, sfx/music.wav"
+
+
+## A sine tone, 16-bit mono. A one-shot fades out; a loop doesn't, so its end meets its start.
+func tone(hz: float, seconds: float, fades: bool) -> AudioStreamWAV:
+	var rate := 22050
+	var count := int(rate * seconds)
+	var data := PackedByteArray()
+	data.resize(count * 2)
+	for i in count:
+		var level := 1.0 - float(i) / count if fades else 1.0
+		data.encode_s16(i * 2, int(sin(TAU * hz * i / rate) * 12000.0 * level))
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = rate
+	wav.data = data
+	return wav
+```
+
+```sh
+modot start --allow-eval
+modot eval 'load("res://tools/gen.gd").new().run()'
+modot import                                         # brings the new files in
+modot import sfx/music.wav edit/loop_mode=2          # music loops: Forward, from loop_begin to loop_end (-1, the end)
+modot start                                          # starts again with them
+```
+
+- eval's code has `tree`, the SceneTree, and `scene`, the current scene, but no `get_tree()`; a script made with
+  `new()` isn't in the tree either. Pass `tree` to it when it needs one: `.run(tree)`. If it fails, Godot's
+  complaint is in `errors` in the answer.
+- `save_png` and `save_to_wav` write the source files. The game loads what Godot imported from them, so run
+  `modot import` before using them.
+- A WAV file has no loop of its own here: set it in the import, as above, or in code on the loaded stream
+  (`stream.loop_mode = AudioStreamWAV.LOOP_FORWARD`). A loop sounds clean when the wave ends where it began:
+  110 Hz over 2 seconds is 220 whole waves.
+
 Files are named from the top of the project, as `art/a.png` or `res://art/a.png`. Names with `..`, and names that
 lead out of the project through a link, are refused. An import note that names a file outside the project or outside
 `.godot/imported` is refused too, before anything is deleted.

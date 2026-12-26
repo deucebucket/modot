@@ -5,6 +5,10 @@ What is planned is in the [milestones](https://github.com/deucebucket/modot/mile
 
 ## Unreleased
 
+- **Art and sound from code:** making.md has a recipe: a tool script that draws a PNG and writes WAVs, run with
+  `eval`, and music set to loop through `modot import`. `eval` with `get_tree()` or `get_node()` says in `hint` to
+  use `tree`, `root` and `$Name`, and after a scene change it answers with the new scene, without a stray error.
+
 - **Models from scripts, and models Godot can't import**, through [sculta](https://github.com/wrong-nebula/sculta)
   when it is installed (a separate program, never shipped): `.sculta` scripts and `.stl`, `.3mf`, `.ply`, `.off`,
   USD, `.amf`, X3D/VRML and `.vox` files become `.glb` files beside them before importing. Without sculta they are

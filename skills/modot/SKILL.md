@@ -71,6 +71,7 @@ modot new mygame                                    # a project that already run
 modot edit main.tscn                                # show the scene
 modot edit main.tscn "add Sprite2D Body in Player" "set Player/Body.texture = res://a.png"
 modot edit shape.tres "new CircleShape2D" "set .radius = 12"
+modot edit menu.tscn "new Control Menu" "layout . full rect" "add VBoxContainer Box" "layout Box center"  # the anchor menu
 modot project "action jump key:Space pad:a" "set display/window/size/viewport_width = 640"
 modot move art/a.png art/hero.png                   # never mv: this fixes what points at it
 ```

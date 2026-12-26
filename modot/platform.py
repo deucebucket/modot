@@ -372,7 +372,8 @@ LIBRARIES = {
 GODOT_LIBRARY_NAMES = {"Xlib": "libX11.so.6", "XCursor": "libXcursor.so.1", "Xext": "libXext.so.6",
                        "Xinerama": "libXinerama.so.1", "Xrandr": "libXrandr.so.2", "Xrender": "libXrender.so.1",
                        "Xinput2": "libXi.so.6", "XKBcommon": "libxkbcommon.so.0", "EGL": "libEGL.so.1"}
-INSTALLERS = (("apt", "apt install", "Debian, Ubuntu"), ("dnf", "dnf install", "Fedora"), ("pacman", "pacman -S", "Arch"))
+INSTALLERS = (("apt", "apt install", "Debian, Ubuntu"), ("dnf", "dnf install", "Fedora"),
+              ("pacman", "pacman -S", "Arch"))
 
 
 def missing_libraries(*logs):
@@ -390,7 +391,8 @@ def missing_libraries(*logs):
     if not missing or WINDOWS or MAC:
         return {}
     here = [i for i, (program, _, _) in enumerate(INSTALLERS) if shutil.which(program)]
-    ways = [f"{INSTALLERS[i][1]} {' '.join(LIBRARIES[m][i] for m in missing)}" for i in (here[:1] or range(len(INSTALLERS)))]
+    ways = [f"{INSTALLERS[i][1]} {' '.join(LIBRARIES[m][i] for m in missing)}"
+            for i in (here[:1] or range(len(INSTALLERS)))]
     if not here:
         ways = [f"{way} ({INSTALLERS[i][2]})" for i, way in enumerate(ways)]
     return {"missing": missing, "install": "; ".join(ways)}
@@ -399,7 +401,8 @@ def missing_libraries(*logs):
 def missing_said(needed):
     """missing_libraries' answer in words, for an error."""
     many = len(needed["missing"]) > 1
-    return f"{', '.join(needed['missing'])} {'are' if many else 'is'} missing. Install {'them' if many else 'it'}: {needed['install']}"
+    return (f"{', '.join(needed['missing'])} {'are' if many else 'is'} missing. "
+            f"Install {'them' if many else 'it'}: {needed['install']}")
 
 
 def start_display(log):

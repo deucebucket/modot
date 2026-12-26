@@ -8,6 +8,10 @@ What is planned is in the [milestones](https://github.com/deucebucket/modot/mile
 - **A game that ended but is still listed as defunct counts as ended**, so `stop` and `start` no longer say they
   could not end it in a container whose first process doesn't reap children (use `--init` there). Docs: where
   `--replace` goes, how to remove the starter files `modot new` leaves, `curl` and `ca-certificates` on a bare Linux.
+- **Hearing the game:** `play`, `film`, `profile`, `do` and `eval` list in `sounds` each sound that played: its
+  stream, bus, volume and whether it loops, and `silent` (muted bus, -60 dB or less) or `loud` (above 0 dB
+  after its buses). `check` lists `quiet_sounds`: players in scenes nobody would hear or whose bus doesn't exist,
+  and muted buses.
 - **UI layout without the editor:** the `edit` step `layout Box center` (or `full rect`, `top wide` and the rest of
   the editor's anchor menu) places a Control, and `set .anchors_preset = 15` does the same or says why not, never
   saving a layout of nothing. making.md has a recipe for menus, containers and wrapping text.

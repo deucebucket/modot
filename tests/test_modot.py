@@ -200,6 +200,17 @@ class Moves(unittest.TestCase):
             self.assertFalse(dotnet_missing(log))
             self.assertEqual(len(read_errors(log)), 1)  # with .NET there, its errors count
 
+    def test_the_exit_notice_is_not_an_error(self):
+        """Godot counts what was still held when it quit. The game had run: that alone makes nothing fail (#118)."""
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "log"
+            log.write_text("ERROR: 1 resources still in use at exit (run with --verbose for details).\n"
+                           "   at: clear (core/io/resource.cpp:810)\n")
+            self.assertEqual(read_errors(log), [])
+            log.write_text("ERROR: Something real.\n   at: f (res://main.gd:3)\n"
+                           "ERROR: 12 resources still in use at exit (run with --verbose for details).\n")
+            self.assertEqual(read_errors(log), ["ERROR: Something real.  [res://main.gd:3]"])
+
 
 class Playing(unittest.TestCase):
     def setUp(self):
@@ -1533,6 +1544,24 @@ class Making(unittest.TestCase):
         with self.assertRaises(ModotError) as caught:
             make.settings(self.game, ["set display/window/size/viewport_widht = 640"])
         self.assertIn("display/window/size/viewport_width", caught.exception.extra["alike"])
+
+    def test_what_godot_counts_at_exit_fails_nothing(self):
+        """A resource the game holds in a cycle is still in use when Godot quits, and Godot says so in an ERROR line.
+        The game ran all the same: edit, check and a built game's start don't fail on that line alone (#118)."""
+        make.edit(self.game, "held.tres", ["new Gradient"], False)
+        (self.game / "keep.gd").write_text('extends Node\n\nvar held: Resource\n\n\nfunc _ready() -> void:\n'
+                                           '\theld = load("res://held.tres")\n\theld.set_meta("me", held)  # never freed\n')
+        make.settings(self.game, ["autoload Keep res://keep.gd"])
+        self.assertNotIn("errors", self.edit("set Player.position = Vector2(10, 10)"))
+        checked = check(self.game)
+        self.assertTrue(checked["ok"], checked)
+        self.assertNotIn("errors", checked)
+        self.assertEqual(package.try_out(find_godot(self.game), "--path", str(self.game)), (0, []))
+        (self.game / "keep.gd").write_text((self.game / "keep.gd").read_text() + '\tpush_error("a real one")\n')
+        self.assertFalse(check(self.game)["ok"])  # a real error still counts
+        errors = package.try_out(find_godot(self.game), "--path", str(self.game))[1]
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("a real one", errors[0])
 
     def test_moving_files_keeps_the_game_whole(self):
         (self.game / "dot.png").write_bytes(tiny_png())

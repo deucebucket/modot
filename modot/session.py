@@ -32,6 +32,11 @@ DOTNET_NOTE = ("This is the .NET build of Godot, and it could not load .NET. GDS
                "load. Install .NET, or use the standard build of Godot.")
 
 
+# What Godot prints as it quits when something was still held, such as a resource in a static variable. It is an
+# ERROR line, yet the game ran and ended: it must not make `check` or `build` fail.
+EXIT_NOTICE = re.compile(r"^\s*ERROR: \d+ resources still in use at exit")
+
+
 def _log_lines(log, offset=0):
     try:
         with open(log, encoding="utf-8", errors="replace") as handle:
@@ -60,6 +65,8 @@ def read_errors(log, offset=0):
             continue
         if "Could not load global script cache" in line:
             continue  # the trimmed Godot says this about every game without a class_name, and nothing is wrong
+        if EXIT_NOTICE.search(line):
+            continue  # Godot's count of what was not freed when it quit: the game had already run
         if without_dotnet and any(DOTNET_LOADER in later for later in lines[i + 1:i + 3]):
             continue
         where = ""

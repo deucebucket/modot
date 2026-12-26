@@ -133,7 +133,7 @@ python -m pip install git+https://github.com/deucebucket/modot    # inside a vir
 
 | System | What to do |
 | --- | --- |
-| Linux | Install Xvfb (`apt install xvfb`, `dnf install xorg-x11-server-Xvfb` or `pacman -S xorg-server-xvfb`). modot then draws invisibly, even on a server with no screen |
+| Linux | Install Xvfb and two libraries Godot opens to draw: `apt install xvfb libxcursor1 libxi6`, `dnf install xorg-x11-server-Xvfb libXcursor libXi` or `pacman -S xorg-server-xvfb libxcursor libxi`. modot then draws invisibly, even on a server with no screen. A desktop has the libraries already; on a bare system (a container, a server), a game that can't start names the package that is missing |
 | macOS, Windows | Nothing to install. Start games with `modot start --draw window`, which opens a real window. To make that the default, set the `MODOT_DRAW` environment variable to `window` |
 
 For `.mp4` files, also install [ffmpeg](https://ffmpeg.org/download.html). Without it, `film`

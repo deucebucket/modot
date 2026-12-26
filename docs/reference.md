@@ -286,6 +286,10 @@ cd "$(mktemp -d)" && curl -fsSLo xvfb.pkg.tar.zst https://archlinux.org/packages
 mkdir -p ~/.local/share/modot/xvfb && tar --zstd -xf xvfb.pkg.tar.zst -C ~/.local/share/modot/xvfb usr
 ```
 
+**Libraries.** Besides Xvfb, Godot opens libXcursor and libXi to draw (`apt install libxcursor1 libxi6` on Ubuntu
+24.04, where Xvfb brings the rest). A desktop has them. When a game or the display can't start because a library is
+missing, the answer says so in `missing`, with the command that installs it in `install`.
+
 If `modot start --draw hidden` then says the display did not start, its log names what is missing.
 `ldd ~/.local/share/modot/xvfb/usr/bin/Xvfb | grep "not found"` lists missing libraries; unpack
 their packages into the same folder and add its `usr/lib` or `usr/lib64` to `LD_LIBRARY_PATH`. A

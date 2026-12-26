@@ -18,7 +18,7 @@
 - Each `start` and each `modot test` has a fresh, empty user:// of its own; `--user-data DIR` starts from a copy of DIR, `--keep-user-data` uses the project's real one.
 - A game runs until `modot stop`. From a script or a test run, use `modot start --end-with-parent` (or `--max-time 5m`) so a run that is broken off leaves no game behind.
 - `modot new mygame` makes a running project. `modot edit x.tscn "add Sprite2D Body" "set Body.position = Vector2(1, 2)"` changes scenes and resources, checked by Godot. `layout Box center` (or `full rect`, `top wide` ...) places a Control as the editor's anchor menu does. Don't write .tscn files by hand.
-- `modot build --for windows,linux,macos` packages the finished game. The player it downloads must match the release's SHA256SUMS.txt.
+- `modot build --for windows,linux,macos` packages the finished game. It takes a couple of minutes and prints progress lines on stderr; stdout stays one JSON object. The player it downloads must match the release's SHA256SUMS.txt.
 - `modot export [preset] [--scene res://x.tscn]` makes a release build of the project's own export preset with Godot's export templates; `--scene` writes an override.cfg that starts another scene.
 - To see the game: `modot look --marks` for a screenshot with positions (in 3D, `--from x,y,z --at NODE` sees it from elsewhere), `modot film "hold right 2s"` for video and stills. On Linux this uses Xvfb; elsewhere, start with `modot start --draw window`. Pictures use the graphics card and the game's own renderer when there is one; `not_as_players_see` or `potato` in an answer means they don't look the way players see the game.
 

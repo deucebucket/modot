@@ -28,7 +28,7 @@
 - [README](https://raw.githubusercontent.com/deucebucket/modot/main/README.md): install, first run, agent setup, limits
 - [Command reference](https://raw.githubusercontent.com/deucebucket/modot/main/docs/reference.md): every option, output format, pictures, exit codes, troubleshooting
 - [Making a game](https://raw.githubusercontent.com/deucebucket/modot/main/docs/making.md): create projects, edit scenes and resources, settings, controls, moving files, import settings
-- [Fitting a game](https://raw.githubusercontent.com/deucebucket/modot/main/docs/fitting-a-game.md): add state, custom actions, bots and seeds to a game
+- [Fitting a game](https://raw.githubusercontent.com/deucebucket/modot/main/docs/fitting-a-game.md): add state, custom actions, bots (also in games that start on a menu) and seeds to a game
 
 ## Optional
 

@@ -88,6 +88,8 @@ Pixels in moves are pixels of the picture `look` takes, so a place `look` lists 
 
 Separate moves with commas; they run in order. Names are the game's input actions. `right` also
 finds `move_right`, the only action ending in `_right`, or `ui_right`; `used` then says which it was. `--bot` alone uses `res://modot/bot.gd`; a bot needs `--for`.
+When nothing is in the `modot` group, as on a menu, the bot holds nothing and waits: `bot_waited` counts those ticks
+and `bot_note` says how to start in the level ([Games that start on a menu](fitting-a-game.md#games-that-start-on-a-menu)).
 
 Keys and mouse buttons press the actions they are bound to, as they would for a player, and reach the
 game's own `_input` as real events. Pixels are those of `look`'s pictures. Mixing them is fine:
@@ -307,7 +309,7 @@ root. Arguments are read as JSON where possible, so `5` is a number. Returns `re
 
 ## try
 
-`modot try "<file>.json:<path><op><value>" ... [--seeds 1,2,3] [--for 3m] [--bot PATH] [--jobs 2] [--arg ARG]`
+`modot try "<file>.json:<path><op><value>" ... [--seeds 1,2,3] [--for 3m] [--bot PATH] [--scene res://level.tscn] [--jobs 2] [--arg ARG]`
 
 Copies the project to a temporary folder twice, changes one copy, plays both on each seed, and
 compares. Your files are not touched. Paths use dots; list entries go by their `id` or position.
@@ -323,7 +325,7 @@ change is probably noise. `endings` counts how runs ended, using `phase` from th
 
 ## curve
 
-`modot curve [--bots idle,bot] [--seeds 1,2,3] [--for 5m] [--slice 30s] [--show time,level] [--jobs 2] [--arg ARG]`
+`modot curve [--bots idle,bot] [--seeds 1,2,3] [--for 5m] [--slice 30s] [--show time,level] [--scene res://level.tscn] [--jobs 2] [--arg ARG]`
 
 Plays every bot on every seed. Bot names are files in `res://modot/`, without `.gd`. For each bot:
 `runs` is how each seed ended, and every metric is a list with its average at the end of each
@@ -331,6 +333,9 @@ slice. `still_playing` counts the runs that had not ended by then. A run counts 
 to the slice it ended in, so once runs drop out, only the strong ones are being averaged.
 
 `--jobs` is how many games run at once. The number of physical CPU cores is a good value.
+
+`try` and `curve` start every game in the main scene, or in `--scene`. If that is a menu, the bots have nothing to
+play: `bot_waited` then says in how many runs they waited, and for how many ticks at most. Give `--scene` the level.
 
 ## check
 

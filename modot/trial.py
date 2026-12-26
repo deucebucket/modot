@@ -70,9 +70,9 @@ def _index(items, key):
                      options=[i["id"] for i in items if isinstance(i, dict) and "id" in i])
 
 
-def _run(project, folder, seed, ticks, bot, game_args):
+def _run(project, folder, seed, ticks, bot, game_args, scene=None):
     session = Session(project, folder)
-    session.start(seed=seed, game_args=game_args)
+    session.start(seed=seed, game_args=game_args, scene=scene)
     try:
         return session.ask({"cmd": "play", "ticks": ticks, "bot": bot})
     finally:
@@ -84,7 +84,7 @@ def _numbers(state):
             if isinstance(v, (int, float)) and not isinstance(v, bool) and k != "seed"}
 
 
-def compare(project, changes, seeds, ticks, bot, jobs, game_args=()):
+def compare(project, changes, seeds, ticks, bot, jobs, game_args=(), scene=None):
     parsed = [parse_change(c) for c in changes]
     with tempfile.TemporaryDirectory(prefix="modot-try-") as temp:
         temp = Path(temp)
@@ -97,7 +97,7 @@ def compare(project, changes, seeds, ticks, bot, jobs, game_args=()):
 
         def job(item):
             side, seed = item
-            return _run(copies[side], temp / f"run-{side}-{seed}", seed, ticks, bot, game_args)
+            return _run(copies[side], temp / f"run-{side}-{seed}", seed, ticks, bot, game_args, scene)
 
         plan = [(side, seed) for seed in seeds for side in copies]
         with ThreadPoolExecutor(jobs) as pool:
@@ -127,27 +127,39 @@ def compare(project, changes, seeds, ticks, bot, jobs, game_args=()):
     errors = sorted({e for r in results.values() for e in r.get("errors", [])})
     if errors:
         report["errors"] = errors
+    _note_waiting(report, results.values())
     return report
 
 
-def _timeline(project, folder, seed, ticks, slice_ticks, bot, game_args):
+def _note_waiting(report, results):
+    """Says so when bots had no game to play for part of the runs, as on a menu."""
+    waited = [r.get("bot_waited", 0) for r in results]
+    if any(waited):
+        report["bot_waited"] = {"runs": sum(1 for w in waited if w), "most_ticks": max(waited)}
+        report["bot_note"] = next(r["bot_note"] for r in results if r.get("bot_note"))
+
+
+def _timeline(project, folder, seed, ticks, slice_ticks, bot, game_args, scene=None):
     session = Session(project, folder)
-    session.start(seed=seed, game_args=game_args)
-    points, errors, played = [], [], 0
+    session.start(seed=seed, game_args=game_args, scene=scene)
+    points, errors, played, waited, note = [], [], 0, 0, None
     try:
         while played < ticks:
             result = session.ask({"cmd": "play", "ticks": min(slice_ticks, ticks - played), "bot": bot})
             played += slice_ticks
             points.append(_numbers(result["state"]))
             errors += result.get("errors", [])
+            waited += result.get("bot_waited", 0)
+            note = note or result.get("bot_note")
             if result["over"]:
                 break
     finally:
         session.stop()
-    return {"state": result["state"], "over": result["over"], "points": points, "errors": errors}
+    return {"state": result["state"], "over": result["over"], "points": points, "errors": errors,
+            "bot_waited": waited, "bot_note": note}
 
 
-def curve(project, bots, seeds, ticks, slice_ticks, show, jobs, game_args=()):
+def curve(project, bots, seeds, ticks, slice_ticks, show, jobs, game_args=(), scene=None):
     """Plays every bot on every seed and reports each metric's average at each slice."""
     with tempfile.TemporaryDirectory(prefix="modot-curve-") as temp:
         plan = [(bot, seed) for bot in bots for seed in seeds]
@@ -155,7 +167,7 @@ def curve(project, bots, seeds, ticks, slice_ticks, show, jobs, game_args=()):
         def job(item):
             bot, seed = item
             folder = Path(temp) / f"run-{plan.index(item)}"
-            return _timeline(project, folder, seed, ticks, slice_ticks, bot, game_args)
+            return _timeline(project, folder, seed, ticks, slice_ticks, bot, game_args, scene)
 
         with ThreadPoolExecutor(jobs) as pool:
             results = dict(zip(plan, pool.map(job, plan)))
@@ -176,4 +188,5 @@ def curve(project, bots, seeds, ticks, slice_ticks, show, jobs, game_args=()):
     errors = sorted({e for r in results.values() for e in r["errors"]})
     if errors:
         report["errors"] = errors
+    _note_waiting(report, results.values())
     return report

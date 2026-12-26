@@ -26,6 +26,7 @@ var _ticks_done := 0
 var _ticks_wanted := 0
 var _events: Array = []
 var _bot: RefCounted
+var _bot_waited := 0  # ticks of this play when the bot had no game to play: a menu, a win or lose screen
 var _held := {}  # actions held, keys and mouse buttons as "key:w" and "mouse:left", and "finger"
 var _taken_over := false  # the game's keys and buttons answer only to modot's own device
 var _modifiers := 0  # Shift, Ctrl, Alt and Meta, as held now, in KEY_MASK_ bits
@@ -293,6 +294,7 @@ func _play(request: Dictionary) -> void:
 			_reply({"error": "can't read the condition '%s' as GDScript that gives a value at once, without await. Write it as for eval, e.g. '$Player.position.x > 500'" % request["until"]})
 			return
 	_ticks_done = 0
+	_bot_waited = 0
 	_ticks_wanted = int(request["ticks"])
 	_film = request.get("film", {})
 	if _film:
@@ -326,8 +328,14 @@ func _advance() -> void:
 	if _until_met or _ticks_done >= _ticks_wanted or _is_over():
 		_finish()
 		return
-	if _bot != null:
-		var wanted: Dictionary = _bot.act(_contract())
+	var game := _contract() if _bot != null else null
+	if _bot != null and game == null:  # nothing to play on this screen: the bot waits, holding nothing
+		_bot_waited += 1
+		for action: String in _held.keys():
+			if not action.contains(":") and action != "finger":
+				_hold(action, false)
+	elif _bot != null:
+		var wanted: Dictionary = _bot.act(game)
 		for action: String in _held.keys():
 			if not wanted.get(action, false):
 				_hold(action, false)
@@ -372,6 +380,9 @@ func _finish() -> void:
 	}
 	if _meant:
 		result["used"] = _meant
+	if _bot != null and _bot_waited:
+		result["bot_waited"] = _bot_waited
+		result["bot_note"] = BOT_WAITED
 	if _profile:
 		result["profile"] = _profile_end()
 		_profile = {}
@@ -382,6 +393,11 @@ func _finish() -> void:
 		result.erase("tick_ms")  # taking pictures would distort it
 		result["sheet_frames"] = _eye.film_sheet(_film["sheet"])
 	_reply(result)
+
+
+const BOT_WAITED := ("Nothing was in the modot group, and the scene's root has no modot_ methods, so the bot had no game "
+	+ "and waited for bot_waited ticks. On a menu: start in the level with --scene res://level.tscn, or press Start first "
+	+ "(play \"tap ui_accept\"), then play with the bot. See fitting-a-game.md#bots.")
 
 
 func _forget_until() -> void:

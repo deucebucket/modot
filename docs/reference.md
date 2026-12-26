@@ -106,6 +106,22 @@ Returns `ticks`, `seconds`, `over` (the run ended, which also stops `play` early
 per tick on this machine, without drawing) and `changed`, which maps each changed value to
 `[before, after]`.
 
+### Sounds
+
+`play`, `film`, `profile`, `do` and `eval` list in `sounds` each sound that played while they ran:
+
+| Key | Meaning |
+| --- | --- |
+| `stream` | The sound's file, or its class when it was made in code |
+| `node`, `bus`, `volume_db` | The player (the first one, when several played the same sound), its bus and its own volume |
+| `looped` | The stream loops, as music should and a one-shot shouldn't |
+| `tick`, `already`, `times` | The tick of `play` it was first heard at (a sound shorter than a tick: the tick it ended at), or `already` when it was playing before the command began, and how often it started |
+| `silent` | Why nobody hears it: a volume of -60 dB or less, alone or after its buses, or a muted bus |
+| `loud` | Above 0 dB after its buses, where it can clip |
+
+The sound itself isn't played aloud or recorded, and the distance of a 2D or 3D player to the listener isn't counted.
+A player whose bus doesn't exist plays on Master and shows `Master`: `check` finds those in scenes, as `no_bus`.
+
 ## eval
 
 `modot eval '<GDScript>' [--limit TIME]`
@@ -338,6 +354,10 @@ to the slice it ended in, so once runs drop out, only the strong ones are being 
 
 Loads every script and scene, except in `addons/`, and lists the `broken` ones. It finds code that
 doesn't compile and missing files, not mistakes that only happen during play.
+
+`quiet_sounds` lists sound players in scenes that nobody would hear (`silent`: a volume of -60 dB or less) or that
+name a bus that doesn't exist (`no_bus`), and buses that are muted or at -60 dB or less. Sounds a script makes are
+checked while playing, in [`sounds`](#sounds).
 
 The .NET build of Godot complains at every start when .NET is not installed. Those lines are about
 Godot, not the game, so they are left out of `errors`, and `note` says so. GDScript works; C# doesn't.

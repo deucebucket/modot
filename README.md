@@ -226,7 +226,8 @@ short functions to the game: see [Fitting a game](docs/fitting-a-game.md).
   Models are converted on their own only on Linux with bwrap, which keeps sculta to the project; elsewhere
   `modot import --trust-models` converts them.
   `.blend` files need Blender, as in Godot. STEP files can't be read.
-- No sound is played or recorded.
+- No sound is played aloud or recorded. `play`, `do` and `eval` list each sound that played, with its bus and
+  volume, and say when nobody could hear it.
 - `try` changes values in JSON files only, not scripts or scenes.
 - A bot is only as good as you write it, and can't tell you whether a game is fun.
 - modot runs the game's code on your machine, like pressing Play. Only use it on projects you trust.

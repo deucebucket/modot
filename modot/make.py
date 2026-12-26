@@ -34,7 +34,12 @@ EDITS = [  # (pattern, example)
     (rf"(?P<do>paint) (?P<node>{WORD}) (?P<x>-?\d+),(?P<y>-?\d+)(?: to (?P<x2>-?\d+),(?P<y2>-?\d+))?"
      r" with (?:nothing|(?P<tx>\d+),(?P<ty>\d+)(?: source (?P<source>\d+))?)", "paint Map 0,10 to 40,10 with 1,0"),
     (rf"(?P<do>editable) (?P<node>{WORD})", "editable Foe"),
+    (rf"(?P<do>layout) (?P<node>{WORD}) (?P<layout>[A-Za-z][\w -]*)", "layout Menu full rect"),
 ]
+# The editor's anchor menu, in the order of Godot's Control.LayoutPreset: "full rect" is 15.
+LAYOUTS = ["top left", "top right", "bottom left", "bottom right", "center left", "center top", "center right",
+           "center bottom", "center", "left wide", "top wide", "right wide", "bottom wide", "vcenter wide", "hcenter wide",
+           "full rect"]
 SETTINGS = [
     (r"(?P<do>set) (?P<name>[\w./-]+)\s*=\s*(?P<value>.+)", "set display/window/size/viewport_width = 640"),
     (r"(?P<do>get) (?P<name>[\w./-]+)", "get display/window/size/viewport_width"),
@@ -112,9 +117,21 @@ def edit(project, file, steps, replace):
     if Path(path).suffix not in (".tscn", ".scn", ".tres", ".res"):
         raise ModotError(f"{path} is not a scene (.tscn) or a resource (.tres). Edit other files as text.")
     parsed = [read_step(s, EDITS) for s in steps]
+    for step in parsed:
+        if step["do"] == "layout":
+            step["preset"] = layout_preset(step["layout"])
     if any(s["do"] == "new" for s in parsed[1:]):
         raise ModotError("'new' starts a file, so it must be the first step. To put a node in a scene, use 'add'.")
     return ask_godot(project, {"job": "edit", "file": path, "steps": parsed, "replace": replace})
+
+
+def layout_preset(name):
+    """The number of a layout from the editor's anchor menu, named as there: "full rect", "Center", "top_wide"."""
+    words = " ".join(re.sub(r"[_-]", " ", name).lower().replace("centre", "center").split())
+    words = {"full": "full rect", "v center wide": "vcenter wide", "h center wide": "hcenter wide"}.get(words, words)
+    if words not in LAYOUTS:
+        raise ModotError(f"There is no layout '{name}'.", layouts=LAYOUTS)
+    return LAYOUTS.index(words)
 
 
 def settings(project, steps):

@@ -1578,6 +1578,33 @@ class Making(unittest.TestCase):
             make.settings(self.game, ["set display/window/size/viewport_widht = 640"])
         self.assertIn("display/window/size/viewport_width", caught.exception.extra["alike"])
 
+    def test_layout_as_the_editors_anchor_menu(self):
+        """`layout` places a Control as the editor's anchor menu does, and `set .anchors_preset` does the same. What
+        can't be laid out is refused, not saved as nothing (#121)."""
+        make.settings(self.game, ["set display/window/size/viewport_width = 640", "set display/window/size/viewport_height = 360"])
+        made = make.edit(self.game, "ui.tscn", [
+            "new Control Menu", "layout . full rect", "add ColorRect Bg", "set Bg.anchors_preset = 15",
+            "add VBoxContainer Box", "set Box.custom_minimum_size = Vector2(200, 100)", "layout Box center",
+            "add Label Top", "set Top.text = Score", "layout Top top wide", "add Label Inside in Box"], False)
+        self.assertNotIn("results", made)  # nothing "became" something else
+        before = (self.game / "ui.tscn").read_text()
+        for step, words in (("layout Box/Inside center", "container"), ("set Box/Inside.anchors_preset = 8", "container"),
+                            ("set Bg.anchors_preset = 16", "0 (top left) to 15 (full rect)"), ("layout Bg middle", "no layout"),
+                            ("layout Top.text center", "No node")):
+            with self.assertRaises(ModotError, msg=step) as caught:
+                make.edit(self.game, "ui.tscn", [step], False)
+            self.assertIn(words, str(caught.exception), step)
+        self.assertEqual((self.game / "ui.tscn").read_text(), before)
+        session = Session(self.game, self.game.parent / "session")
+        self.addCleanup(session.stop)
+        session.start(scene="res://ui.tscn", code=True)
+        rect = lambda node: json.loads(session.ask({"cmd": "eval", "ticks": 2, "code": (
+            f'var n = tree.current_scene.get_node("{node}")\n[n.position.x, n.position.y, n.size.x, n.size.y]')})["value"])
+        self.assertEqual(rect("."), [0, 0, 640, 360])
+        self.assertEqual(rect("Bg"), [0, 0, 640, 360])
+        self.assertEqual(rect("Box"), [220, 130, 200, 100])
+        self.assertEqual(rect("Top")[:3], [0, 0, 640])
+
     def test_a_setting_that_is_set_is_written(self):
         """Godot leaves a setting out of project.godot when it equals the default of the Godot that saves it. The
         trimmed Godot's renderer default is gl_compatibility, the standard one's forward_plus, so a game set to

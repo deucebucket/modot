@@ -200,6 +200,17 @@ class Moves(unittest.TestCase):
             self.assertFalse(dotnet_missing(log))
             self.assertEqual(len(read_errors(log)), 1)  # with .NET there, its errors count
 
+    def test_the_exit_notice_is_not_an_error(self):
+        """Godot counts what was still held when it quit. The game had run: that alone makes nothing fail (#118)."""
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "log"
+            log.write_text("ERROR: 1 resources still in use at exit (run with --verbose for details).\n"
+                           "   at: clear (core/io/resource.cpp:810)\n")
+            self.assertEqual(read_errors(log), [])
+            log.write_text("ERROR: Something real.\n   at: f (res://main.gd:3)\n"
+                           "ERROR: 12 resources still in use at exit (run with --verbose for details).\n")
+            self.assertEqual(read_errors(log), ["ERROR: Something real.  [res://main.gd:3]"])
+
 
 class Playing(unittest.TestCase):
     def setUp(self):

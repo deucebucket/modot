@@ -20,6 +20,7 @@ var _base: SceneState  # the scene this one inherits
 var _doubled := []  # connections that must not be saved
 var _buses_changed := false
 var _touched := []  # [object, property] that were set
+var _settings_set := {}  # project settings that a step set
 
 var _path := ""
 var _root: Node  # when a scene is open
@@ -1124,6 +1125,11 @@ func _project(request: Dictionary) -> Dictionary:
 		_save_buses()
 		if _problem:
 			return {}
+	# Godot leaves a setting out of the file when it equals the default of the Godot that saves. Defaults differ
+	# between Godots: the trimmed one's renderer is gl_compatibility, the standard one's forward_plus. So what was
+	# set is written, whatever this Godot's default is. This Godot ends after saving, so nothing else sees the change.
+	for name: String in _settings_set:
+		ProjectSettings.set_initial_value(name, null)
 	var error := ProjectSettings.save()
 	if error != OK:
 		_fail("Could not save project.godot: %s" % error_string(error))
@@ -1165,6 +1171,7 @@ func _project_set(step: Dictionary) -> void:
 			elif info["type"] == TYPE_FLOAT:
 				value = float(value)
 			ProjectSettings.set_setting(name, value)
+			_settings_set[name] = true
 			return
 	if name.get_slice("/", 0) in ["layer_names", "game", "global_group"]:  # free to add to
 		ProjectSettings.set_setting(name, _value(step["value"], {}, null))
@@ -1177,6 +1184,7 @@ func _project_reset(step: Dictionary) -> void:
 		_unknown_setting(step["name"])
 		return
 	ProjectSettings.set_setting(step["name"], ProjectSettings.property_get_revert(step["name"]))
+	_settings_set.erase(step["name"])
 
 
 func _unknown_setting(name: String) -> void:

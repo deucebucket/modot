@@ -33,6 +33,8 @@ python3 -m unittest discover tests
 - Picture tests are skipped where nothing can draw. Set `MODOT_TEST_DRAW` to `window` to run them there.
 - Fix bugs with a test in `tests/test_modot.py` that fails first.
 - When a command changes, update `docs/reference.md`, `skills/modot/SKILL.md` and `llms.txt`.
+- Don't edit CHANGELOG.md: add `changelog.d/<number of the pull request>.md` with the lines for it, so pull requests
+  don't conflict over it. A release gathers them ([changelog.d/README.md](changelog.d/README.md)).
 
 ## Pull requests
 

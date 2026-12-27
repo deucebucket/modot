@@ -8,6 +8,9 @@ What is planned is in the [milestones](https://github.com/deucebucket/modot/mile
 - **A game that ended but is still listed as defunct counts as ended**, so `stop` and `start` no longer say they
   could not end it in a container whose first process doesn't reap children (use `--init` there). Docs: where
   `--replace` goes, how to remove the starter files `modot new` leaves, `curl` and `ca-certificates` on a bare Linux.
+- **`look --marks` on busy levels:** nodes made in code without a name (`@Sprite2D@534`) get no box, and the
+  answer counts them in `unmarked`. `--marks Player,Ghost*,enemies,Area2D` boxes only those names, groups or
+  classes. A node to zoom in on now goes before `--marks`: `look Player --marks`.
 - **Bots in games that start on a menu:** with nothing in the `modot` group, a bot is no longer called with
   `null`; it holds nothing and waits, and `play`, `try` and `curve` say so in `bot_waited`. `try` and `curve` take
   `--scene`, to start in the level. fitting-a-game.md has the ways to get a bot past a menu.

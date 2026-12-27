@@ -967,7 +967,10 @@ func _word(letter: String) -> bool:
 func _eval(request: Dictionary) -> void:
 	var snippet := _compile(request["code"])
 	if snippet == null:
-		_reply({"error": "can't read that as GDScript"})
+		var refused := {"error": "can't read that as GDScript"}
+		if RegEx.create_from_string("(?<![.\\w])(get_tree|get_node|get_viewport|get_parent|add_child)\\s*\\(").search(request["code"]):
+			refused["hint"] = EVAL_NOT_A_NODE
+		_reply(refused)
 		return
 	_busy = true
 	_evaluating = snippet
@@ -976,6 +979,10 @@ func _eval(request: Dictionary) -> void:
 	_hear_start()
 	var value: Variant = await snippet.run(self, current_scene, self)
 	# When the code waits too long, it is stopped, and this is never reached.
+	for _frame in 10:  # a scene change takes effect between frames: answer with the new scene, not with none
+		if current_scene != null or _evaluating == null:
+			break
+		await process_frame
 	_evaluating = null
 	_busy = false
 	_last_command_ms = Time.get_ticks_msec()
@@ -985,6 +992,11 @@ func _eval(request: Dictionary) -> void:
 		answer["sounds"] = _heard.values()
 	_reply(answer)
 	snippet.free()
+
+
+const EVAL_NOT_A_NODE := ("eval's code is not in a node, so it has no get_tree(), get_node() or add_child() of its own. "
+	+ "Use tree for the SceneTree (tree.change_scene_to_file(...)), root for the window, scene for the current scene, "
+	+ "and $Name or node(\"Name\") for a node in it.")
 
 
 ## Freeing the code's object ends its waiting for good: Godot drops a function that waits on an object that is gone.
@@ -1025,13 +1037,24 @@ func _look(request: Dictionary) -> void:
 			return
 		focus = matches[0]["rect"]
 		same = matches.size()
-	var overlay: CanvasLayer = _eye.overlay(found) if request.get("marks", false) else null
+	var marks: Variant = request.get("marks", false)
+	var marked: Array[Dictionary] = []
+	if marks is String or marks == true:
+		marked.assign(found.filter(func(item: Dictionary) -> bool: return _is_marked(item, marks)))
+	var overlay: CanvasLayer = _eye.overlay(marked) if not marked.is_empty() else null
 	await process_frame  # lets new drawing reach the renderer; the game itself is paused
 	await process_frame
 	var image: Image = _eye.shoot()
 	if overlay != null:
 		overlay.queue_free()
 	var result: Dictionary = _eye.report(found, image.get_size())
+	if marks is String or marks == true:
+		result["marked"] = marked.size()
+		var unnamed := found.filter(func(item: Dictionary) -> bool: return _made_unnamed(item) and item not in marked)
+		if marks is String and marked.is_empty():
+			result["note"] = "--marks %s matched nothing: it takes names (Ghost, Ghost*), groups and classes, by commas." % marks
+		elif not marks is String and unnamed:
+			result["unmarked"] = {"count": unnamed.size(), "why": "made in code without a name, like %s. Name them, or mark them by class or group: --marks %s" % [unnamed[0]["name"].get_file(), unnamed[0]["type"]]}
 	if not moved.is_empty():
 		_eye.put_camera_back(moved)
 		result["camera"] = moved["used"]
@@ -1060,6 +1083,31 @@ func _look(request: Dictionary) -> void:
 	_last_command_ms = Time.get_ticks_msec()
 	_busy = false
 	_reply(result)
+
+
+## Which things --marks boxes. Alone: all but the nodes made in code without a name, which a level of hundreds of
+## tiles is full of. With names: what has one of those names (* matches any letters), groups or classes.
+func _is_marked(item: Dictionary, marks: Variant) -> bool:
+	if not marks is String:
+		return not _made_unnamed(item)
+	var name: String = item["name"]
+	var node: Node = current_scene.get_node_or_null(NodePath(name)) if item["type"] != "mark" and current_scene != null else null
+	var script: Variant = node.get_script() if node != null else null
+	for term: String in marks.split(",", false):
+		term = term.strip_edges()
+		if term == "":
+			continue
+		if name == term or name.get_file().match(term):
+			return true
+		if node != null and (node.is_in_group(term) or node.is_class(term)
+				or script is Script and script.get_global_name() == StringName(term)):
+			return true
+	return false
+
+
+## A node added in code without a name gets one like @Sprite2D@534 from Godot.
+func _made_unnamed(item: Dictionary) -> bool:
+	return item["type"] != "mark" and item["name"].get_file().begins_with("@")
 
 
 ## `from` and `at` are [x, y, z] in the game's 3D world; `at` can also be a 3D node. Without `at`, a named node
@@ -1114,6 +1162,8 @@ func _feel(path: String) -> Dictionary:
 	var node := _contract()
 	if node != null and node.has_method("modot_state"):
 		return node.modot_state()
+	if current_scene == null:
+		return {"scene": null, "tree": []}  # between two scenes
 	return {"scene": current_scene.scene_file_path, "tree": _tree(current_scene, 3)}
 
 

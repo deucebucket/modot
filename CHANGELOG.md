@@ -2,27 +2,7 @@
 
 Versions follow [semantic versioning](https://semver.org). Before 1.0, a new minor version may change commands.
 What is planned is in the [milestones](https://github.com/deucebucket/modot/milestones).
-
-## Unreleased
-
-- **`modot build --web`** builds a game for the browser with Godot's single-threaded web template (any plain web
-  server runs it; `--threads` takes the threaded one), a folder and a zip, and loads it in a headless browser to see
-  the first frame. **`modot serve`** serves it with the COOP and COEP headers the threaded build needs.
-- **Bots in games that start on a menu:** with nothing in the `modot` group, a bot is no longer called with
-  `null`; it holds nothing and waits, and `play`, `try` and `curve` say so in `bot_waited`. `try` and `curve` take
-  `--scene`, to start in the level. fitting-a-game.md has the ways to get a bot past a menu.
-- **Hearing the game:** `play`, `film`, `profile`, `do` and `eval` list in `sounds` each sound that played: its
-  stream, bus, volume and whether it loops, and `silent` (muted bus, -60 dB or less) or `loud` (above 0 dB
-  after its buses). `check` lists `quiet_sounds`: players in scenes nobody would hear or whose bus doesn't exist,
-  and muted buses.
-- **UI layout without the editor:** the `edit` step `layout Box center` (or `full rect`, `top wide` and the rest of
-  the editor's anchor menu) places a Control, and `set .anchors_preset = 15` does the same or says why not, never
-  saving a layout of nothing. making.md has a recipe for menus, containers and wrapping text.
-- **Models from scripts, and models Godot can't import**, through [sculta](https://github.com/wrong-nebula/sculta)
-  when it is installed (a separate program, never shipped): `.sculta` scripts and `.stl`, `.3mf`, `.ply`, `.off`,
-  USD, `.amf`, X3D/VRML and `.vox` files become `.glb` files beside them before importing. Without sculta they are
-  listed as `needs_sculta`. Models are converted on their own only inside bwrap on Linux, which keeps sculta to the
-  project; elsewhere `modot import --trust-models` converts them.
+Changes not yet released are in [changelog.d](changelog.d/), one file per pull request.
 
 ## 0.5.0
 

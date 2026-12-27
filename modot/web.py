@@ -62,17 +62,18 @@ def find_template(threads=False, given=None):
                      "the pack.", template=name)
 
 
-def page(html, title, config, threads):
+def page(html, title, config, threads, favicon=False):
     """Godot's page with its placeholders filled the way the exporter fills them (no splash picture, no extra head)."""
     for key, value in (("$GODOT_PROJECT_NAME", re.sub(r"[<>&\"]", "", title)), ("$GODOT_SPLASH_CLASSES", SPLASH_HIDDEN),
                        ("$GODOT_SPLASH", ""), ("$GODOT_URL", config["executable"] + ".js"),
-                       ("$GODOT_THREADS_ENABLED", "true" if threads else "false"), ("$GODOT_HEAD_INCLUDE", ""),
+                       ("$GODOT_THREADS_ENABLED", "true" if threads else "false"),
+                       ("$GODOT_HEAD_INCLUDE", '<link rel="icon" type="image/png" href="favicon.png">' if favicon else ""),
                        ("$GODOT_CONFIG", json.dumps(config))):
         html = html.replace(key, value)
     return html
 
 
-def assemble(name, title, pack, out, threads=False, template=None):
+def assemble(name, title, pack, out, threads=False, template=None, favicon=None):
     """out/<name>-web/ with index.html, <name>.js, .wasm and .pck, and its zip beside it. Returns both."""
     template = find_template(threads, template)
     folder = out / f"{name}-web"
@@ -97,7 +98,9 @@ def assemble(name, title, pack, out, threads=False, template=None):
     sizes = {f"{name}.pck": (folder / f"{name}.pck").stat().st_size, f"{name}.wasm": (folder / f"{name}.wasm").stat().st_size}
     config = {"args": [], "canvasResizePolicy": 2, "ensureCrossOriginIsolationHeaders": threads, "executable": name,
               "experimentalVK": False, "fileSizes": sizes, "focusCanvas": True, "gdextensionLibs": [], "serviceWorker": ""}
-    (folder / "index.html").write_text(page(html, title, config, threads), encoding="utf-8")
+    if favicon:
+        (folder / "favicon.png").write_bytes(favicon)
+    (folder / "index.html").write_text(page(html, title, config, threads, bool(favicon)), encoding="utf-8")
     archive = out / f"{name}-web.zip"
     archive.unlink(missing_ok=True)
     with zipfile.ZipFile(archive, "w", PACKING) as zipped:  # flat, the page first: unpacked, any web server serves it

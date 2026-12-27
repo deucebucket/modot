@@ -7,6 +7,7 @@ import io
 import json
 import os
 import platform
+import plistlib
 import re
 import shutil
 import socket
@@ -22,7 +23,7 @@ import zlib
 from pathlib import Path
 from unittest import mock
 
-from modot import exporting, filing, make, package, ready, trial, web
+from modot import exporting, filing, icons, make, package, ready, trial, web
 from modot.cli import build_parser, camera, differences, film, main, parse_moves, shorten
 from modot.debugging import Debugger, breakpoints
 from modot.doc import doc
@@ -3373,6 +3374,288 @@ class Renderers(unittest.TestCase):
         far = sum(max(abs(a - b) for a, b in zip(one(x, y), other(x, y))) > 24
                   for x in range(0, width, 16) for y in range(0, height, 16))
         self.assertLess(far / ((width // 16 + 1) * (height // 16 + 1)), 0.02, compared)
+
+
+def tiny_program(extra=None):
+    """A Windows program (PE32+) with one section and one resource, a manifest, for tests of the resource writer."""
+    resources = icons._Resources()
+    resources.put(24, 1, 0x409, b"<assembly/>")
+    resources.put(14, "GODOT_ICON", 0x409, b"old icon")
+    resources.put(3, 1, 0x409, b"old picture")
+    rsrc_rva, text_rva = 0x2000, 0x1000
+    body = resources.build(rsrc_rva)
+    headers = bytearray(0x400)
+    headers[:2] = b"MZ"
+    struct.pack_into("<I", headers, 0x3C, 0x80)
+    pe = 0x80
+    headers[pe:pe + 4] = b"PE\0\0"
+    struct.pack_into("<HHIIIHH", headers, pe + 4, 0x8664, 2, 0, 0, 0, 240, 0x22)
+    opt = pe + 24
+    struct.pack_into("<H", headers, opt, 0x20B)
+    struct.pack_into("<II", headers, opt + 32, 0x1000, 0x200)  # section and file alignment
+    struct.pack_into("<I", headers, opt + 56, 0x3000)  # size of image
+    struct.pack_into("<I", headers, opt + 60, 0x400)
+    struct.pack_into("<I", headers, opt + 108, 16)
+    struct.pack_into("<II", headers, opt + 112 + 16, rsrc_rva, len(body))
+    table = opt + 240
+    struct.pack_into("<8sIIIIIIHHI", headers, table, b".text", 0x10, text_rva, 0x200, 0x400, 0, 0, 0, 0, 0x60000020)
+    struct.pack_into("<8sIIIIIIHHI", headers, table + 40, b".rsrc", len(body), rsrc_rva, -(-len(body) // 0x200) * 0x200, 0x600, 0, 0, 0, 0, 0x40000040)
+    text = b"\xc3" + b"\0" * 0x1FF
+    return bytes(headers) + text + body + b"\0" * (-len(body) % 0x200)
+
+
+def version_strings(data):
+    """Reads a version resource the way Windows does, so a wrong length shows: (fixed info, {key: text})."""
+    def node(at, end):
+        length, value_length, kind = struct.unpack_from("<HHH", data, at)
+        assert at + length <= end, ("a block is longer than the one that holds it", at, length, end)
+        key_end = at + 6
+        while data[key_end:key_end + 2] != b"\0\0":
+            key_end += 2
+        key = data[at + 6:key_end].decode("utf-16-le")
+        start = (key_end + 2 + 3) // 4 * 4
+        return key, value_length, kind, start, at + length
+
+    def children(start, end):
+        found = {}
+        at = start
+        while at < end:
+            key, value_length, kind, begin, stop = node(at, end)
+            if kind == 1:
+                found[key] = data[begin:begin + value_length * 2].decode("utf-16-le").rstrip("\0")
+            else:
+                found[key] = children((begin + value_length + 3) // 4 * 4, stop)
+            at = (stop + 3) // 4 * 4
+        return found
+    key, value_length, kind, start, end = node(0, len(data))
+    assert key == "VS_VERSION_INFO" and value_length == 52, (key, value_length)
+    return struct.unpack_from("<13I", data, start), children((start + 52 + 3) // 4 * 4, end)
+
+
+class Looks(unittest.TestCase):
+    """The game's own icon and version in the files of a build."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.temp = Path(temp.name)
+        self.pictures = {size: bytes([(size * 7 + i * 13) % 256 for i in range(size * size * 4)]) for size in icons.SIZES}
+
+    def stub(self, system, program=b"program"):
+        archive = self.temp / f"{system}.zip"
+        with zipfile.ZipFile(archive, "w") as out:
+            out.writestr("game.exe" if system == "windows" else "game", program)
+        return archive
+
+    def assemble(self, system, **look):
+        old = package.PACKING
+        package.PACKING = zipfile.ZIP_STORED
+        self.addCleanup(setattr, package, "PACKING", old)
+        pack = self.temp / "g.pck"
+        pack.write_bytes(b"GDPC")
+        notes = []
+        return package.assemble(system, "My Game", "1.2.3", pack, self.temp / "out", zipped=self.stub(
+            system, tiny_program() if system == "windows" else b"program"), look=look, notes=notes) + (notes,)
+
+    def test_version_numbers(self):
+        self.assertEqual(icons.version_numbers("1.2.3"), (1, 2, 3, 0))
+        self.assertEqual(icons.version_numbers("v2-beta"), (2, 0, 0, 0))
+        self.assertEqual(icons.version_numbers("none"), (0, 0, 0, 0))
+        self.assertEqual(icons.version_numbers("1.2.3.4.5"), (1, 2, 3, 4))
+        self.assertEqual(icons.version_numbers("99999"), (65535, 0, 0, 0))
+
+    def test_an_ico_file_holds_every_size(self):
+        data = icons.ico(self.pictures)
+        reserved, kind, count = struct.unpack_from("<HHH", data)
+        self.assertEqual((reserved, kind, count), (0, 1, 6))  # 16 to 256; 512 is too big for an icon
+        sizes = []
+        for i in range(count):
+            width, height, _, _, planes, bits, size, at = struct.unpack_from("<BBBBHHII", data, 6 + 16 * i)
+            sizes.append(width or 256)
+            picture = data[at:at + size]
+            self.assertEqual(len(picture), size)
+            if width:
+                self.assertEqual(struct.unpack_from("<I", picture)[0], 40)  # a bitmap
+            else:
+                self.assertEqual(picture[:8], b"\x89PNG\r\n\x1a\n")
+        self.assertEqual(sizes, [16, 32, 48, 64, 128, 256])
+
+    def test_a_bitmap_is_upside_down_blue_first_with_a_mask(self):
+        data = icons.dib(2, bytes([255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 9, 9, 9, 0]))
+        header = struct.unpack_from("<IiiHH", data)
+        self.assertEqual(header, (40, 2, 4, 1, 32))  # the height counts the mask too
+        pixels = data[40:40 + 16]
+        self.assertEqual(pixels[:4], bytes([255, 0, 0, 255]))  # the bottom row first: the RGBA pixel (0, 0, 255, 255) as blue, green, red, alpha
+        self.assertEqual(len(data), 40 + 16 + 2 * 4)  # a mask row is 4 bytes
+
+    def test_an_icns_file_holds_pngs_by_size(self):
+        data = icons.icns(self.pictures)
+        self.assertEqual(data[:4], b"icns")
+        self.assertEqual(struct.unpack_from(">I", data, 4)[0], len(data))
+        at, kinds = 8, []
+        while at < len(data):
+            kind, size = struct.unpack_from(">4sI", data, at)
+            self.assertEqual(data[at + 8:at + 16], b"\x89PNG\r\n\x1a\n")
+            kinds.append(kind)
+            at += size
+        self.assertEqual(kinds, [b"icp4", b"icp5", b"icp6", b"ic07", b"ic08", b"ic09"])
+
+    def test_a_png_reads_back(self):
+        picture = self.temp / "p.png"
+        picture.write_bytes(icons.png(16, self.pictures[16]))
+        self.assertEqual(web.colours(picture), len({self.pictures[16][i:i + 4] for i in range(0, 1024, 4)}))
+
+    def test_the_version_resource_is_one_well_formed_block(self):
+        data = icons.version_resource("My Game", "1.2.3", "A game", "My Game.exe")
+        fixed, strings = version_strings(data)
+        self.assertEqual(fixed[0], 0xFEEF04BD)
+        self.assertEqual((fixed[2], fixed[3]), ((1 << 16) | 2, 3 << 16))
+        table = strings["StringFileInfo"]["040904B0"]
+        self.assertEqual(table["ProductName"], "My Game")
+        self.assertEqual(table["FileVersion"], "1.2.3")
+        self.assertEqual(table["FileDescription"], "A game")
+        self.assertEqual(table["OriginalFilename"], "My Game.exe")
+        self.assertIn("Translation", strings["VarFileInfo"])
+
+    def test_a_windows_program_gets_the_icon_and_version_and_keeps_its_manifest(self):
+        program, archive, notes = self.assemble("windows", pictures=self.pictures, description="A game")
+        self.assertEqual(notes, [])
+        data = program.read_bytes()
+        pe = struct.unpack_from("<I", data, 0x3C)[0]
+        opt = pe + 24
+        count = struct.unpack_from("<H", data, pe + 6)[0]
+        self.assertEqual(count, 3)  # a section was added
+        table = opt + 240
+        name, virtual, rva, raw_size, raw = struct.unpack_from("<8sIIII", data, table + 80)
+        self.assertEqual(struct.unpack_from("<II", data, opt + 112 + 16), (rva, virtual))
+        self.assertEqual(struct.unpack_from("<I", data, opt + 56)[0], -(-(rva + virtual) // 0x1000) * 0x1000)
+        resources = icons._Resources()
+        resources.read(data[raw:raw + raw_size], rva)
+        self.assertEqual(resources.tree[24][1][0x409], b"<assembly/>")  # kept
+        self.assertEqual(sorted(resources.tree[3]), [1, 2, 3, 4, 5, 6])
+        self.assertNotIn("GODOT_ICON", resources.tree[14])  # the old icon is gone
+        self.assertEqual(list(resources.tree[14]), [1])
+        group = resources.tree[14][1][0x409]
+        self.assertEqual(struct.unpack_from("<HHH", group), (0, 1, 6))
+        _, strings = version_strings(resources.tree[16][1][0x409])
+        self.assertEqual(strings["StringFileInfo"]["040904B0"]["ProductVersion"], "1.2.3")
+        self.assertEqual(strings["StringFileInfo"]["040904B0"]["OriginalFilename"], "My Game.exe")
+
+    def test_a_windows_program_without_a_picture_keeps_its_icon_and_gets_the_version(self):
+        program, _, notes = self.assemble("windows", pictures=None)
+        data = program.read_bytes()
+        pe = struct.unpack_from("<I", data, 0x3C)[0]
+        opt = pe + 24
+        rva, size = struct.unpack_from("<II", data, opt + 112 + 16)
+        name, virtual, vrva, raw_size, raw = struct.unpack_from("<8sIIII", data, opt + 240 + 80)
+        resources = icons._Resources()
+        resources.read(data[raw:raw + raw_size], vrva)
+        self.assertEqual(resources.tree[3][1][0x409], b"old picture")
+        self.assertIn(16, resources.tree)
+
+    def test_a_program_with_no_room_for_a_section_is_left_alone_and_said_so(self):
+        program = self.temp / "full.exe"
+        data = bytearray(tiny_program())
+        pe = struct.unpack_from("<I", data, 0x3C)[0]
+        struct.pack_into("<I", data, pe + 24 + 240 + 20, pe + 24 + 240 + 90)  # the first section's raw data starts at once
+        program.write_bytes(bytes(data))
+        with self.assertRaisesRegex(ModotError, "no room"):
+            icons.set_resources(program, "g", "1", "", None)
+        self.assertEqual(program.read_bytes(), bytes(data))
+
+    def test_not_a_program_is_refused(self):
+        notprogram = self.temp / "x.exe"
+        notprogram.write_bytes(b"hello")
+        with self.assertRaisesRegex(ModotError, "not a Windows program"):
+            icons.set_resources(notprogram, "g", "1", "", None)
+
+    def test_the_real_windows_template_takes_them_too(self):
+        template = Path.home() / ".local/share/godot/export_templates"
+        found = sorted(template.glob("*/windows_release_x86_64.exe"))
+        if not found:
+            self.skipTest("Godot's Windows export template isn't installed")
+        program = self.temp / "real.exe"
+        shutil.copy(found[-1], program)
+        icons.set_resources(program, "My Game", "1.2.3", "", icons.ico_images(self.pictures))
+        data = program.read_bytes()
+        pe = struct.unpack_from("<I", data, 0x3C)[0]
+        opt = pe + 24
+        count = struct.unpack_from("<H", data, pe + 6)[0]
+        rva, size = struct.unpack_from("<II", data, opt + 112 + 16)
+        sections = [struct.unpack_from("<8sIIII", data, opt + struct.unpack_from("<H", data, pe + 20)[0] + 40 * i) for i in range(count)]
+        name, virtual, vrva, raw_size, raw = sections[-1]
+        self.assertEqual((vrva, virtual), (rva, size))
+        self.assertEqual(sorted(sections, key=lambda s: s[2]), sections)  # in order, and none overlapping
+        resources = icons._Resources()
+        resources.read(data[raw:raw + raw_size], vrva)
+        self.assertEqual(sorted(resources.tree), [3, 14, 16, 24])  # the manifest is still there
+
+    def test_a_mac_app_gets_an_icns_and_names_it(self):
+        program, archive, notes = self.assemble("macos", pictures=self.pictures)
+        contents = program.parents[1]
+        self.assertTrue((contents / "Resources/My Game.icns").read_bytes().startswith(b"icns"))
+        with open(contents / "Info.plist", "rb") as plist:
+            details = plistlib.load(plist)
+        self.assertEqual((details["CFBundleIconFile"], details["CFBundleShortVersionString"]), ("My Game", "1.2.3"))
+
+    def test_a_mac_app_without_a_picture_names_no_icon(self):
+        program, _, _ = self.assemble("macos", pictures=None)
+        with open(program.parents[1] / "Info.plist", "rb") as plist:
+            self.assertNotIn("CFBundleIconFile", plistlib.load(plist))
+
+    def test_a_linux_folder_gets_a_desktop_file_and_the_icon(self):
+        program, archive, _ = self.assemble("linux", pictures=self.pictures, description="A game")
+        folder = program.parent
+        text = (folder / "My Game.desktop").read_text()
+        for line in ("Type=Application", "Name=My Game", "Comment=A game", "Icon=My Game", "Terminal=false"):
+            self.assertIn(line, text)
+        self.assertIn('exec "./My Game"', text)
+        self.assertEqual((folder / "My Game.png").read_bytes()[:8], b"\x89PNG\r\n\x1a\n")
+        with zipfile.ZipFile(archive) as zipped:
+            self.assertTrue(any(n.endswith("My Game.desktop") for n in zipped.namelist()))
+
+    def test_a_linux_folder_without_a_picture_names_no_icon(self):
+        program, _, _ = self.assemble("linux", pictures=None)
+        self.assertNotIn("Icon=", (program.parent / "My Game.desktop").read_text())
+        self.assertFalse((program.parent / "My Game.png").exists())
+
+    def test_a_web_page_names_its_favicon(self):
+        template = self.temp / "web.zip"
+        with zipfile.ZipFile(template, "w") as out:
+            out.writestr("godot.js", "//")
+            out.writestr("godot.wasm", b"\0asm")
+            out.writestr("godot.html", "<head>$GODOT_HEAD_INCLUDE</head>$GODOT_CONFIG$GODOT_URL$GODOT_PROJECT_NAME$GODOT_SPLASH$GODOT_SPLASH_CLASSES$GODOT_THREADS_ENABLED")
+        pack = self.temp / "g.pck"
+        pack.write_bytes(b"GDPC")
+        folder, _ = web.assemble("g", "g", pack, self.temp / "out", template=template, favicon=icons.png(64, self.pictures[64]))
+        self.assertIn('<link rel="icon" type="image/png" href="favicon.png">', (folder / "index.html").read_text())
+        self.assertEqual((folder / "favicon.png").read_bytes()[:8], b"\x89PNG\r\n\x1a\n")
+        folder, _ = web.assemble("g", "g", pack, self.temp / "out2", template=template)
+        self.assertNotIn("favicon", (folder / "index.html").read_text())
+
+    def test_godot_draws_a_png_and_an_svg_at_every_size(self):
+        game = self.temp / "game"
+        shutil.copytree(GAME, game)
+        (game / "icon.png").write_bytes(icons.png(32, self.pictures[32]))
+        (game / "icon.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" width="64" height="32"><rect width="64" height="32" fill="#ff0000"/></svg>')
+        for named in ("icon.png", "icon.svg"):
+            source = icons.icon_file(game, "res://" + named)
+            self.assertEqual(source, (game / named).resolve())
+            drawn = icons.render(game, source)
+            self.assertEqual(sorted(drawn), list(icons.SIZES))
+            for size, rgba in drawn.items():
+                self.assertEqual(len(rgba), size * size * 4)
+        wide = drawn[64]  # the 2:1 svg: red in the middle band, clear above and below
+        self.assertEqual(wide[(32 * 64 + 32) * 4:(32 * 64 + 32) * 4 + 4], bytes([255, 0, 0, 255]))
+        self.assertEqual(wide[3], 0)
+
+    def test_an_icon_outside_the_project_is_not_used(self):
+        game = self.temp / "game"
+        game.mkdir()
+        (self.temp / "outside.png").write_bytes(b"x")
+        self.assertIsNone(icons.icon_file(game, "res://../outside.png"))
+        self.assertIsNone(icons.icon_file(game, ""))
+        self.assertIsNone(icons.icon_file(game, "res://missing.png"))
 
 
 class WebBuilds(unittest.TestCase):

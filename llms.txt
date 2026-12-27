@@ -21,6 +21,7 @@
 - A game runs until `modot stop`. From a script or a test run, use `modot start --end-with-parent` (or `--max-time 5m`) so a run that is broken off leaves no game behind.
 - `modot new mygame` makes a running project. `modot edit x.tscn "add Sprite2D Body" "set Body.position = Vector2(1, 2)"` changes scenes and resources, checked by Godot. `layout Box center` (or `full rect`, `top wide` ...) places a Control as the editor's anchor menu does. Don't write .tscn files by hand.
 - `modot build --for windows,linux,macos` packages the finished game. The player it downloads must match the release's SHA256SUMS.txt.
+- `modot build` puts the project's own icon (application/config/icon) and version into every build: the Windows program's icon and version resource, the macOS .icns and Info.plist, a Linux .desktop file and icon, the web favicon.
 - `modot build --web` makes a browser build (single-threaded, needs Godot's web export template; `--threads` for the threaded one), checks the first frame in a headless browser, and `modot serve builds/<name>-web` serves it with COOP/COEP headers.
 - `modot build --for windows,linux,macos` packages the finished game. It takes a couple of minutes and prints progress lines on stderr; stdout stays one JSON object. The player it downloads must match the release's SHA256SUMS.txt.
 - `modot export [preset] [--scene res://x.tscn]` makes a release build of the project's own export preset with Godot's export templates; `--scene` writes an override.cfg that starts another scene.

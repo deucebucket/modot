@@ -1547,6 +1547,34 @@ class Docs(unittest.TestCase):
         self.assertEqual(names("move and slide")[0], "CharacterBody2D.move_and_slide")
         self.assertIn("StyleBoxFlat.corner_radius_top_left", names("rounded corners"))
 
+    def test_a_release_gathers_the_changelog_files(self):
+        """Pull requests add changelog.d/<number>.md instead of editing CHANGELOG.md, so they don't conflict there."""
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("gather", Path(__file__).parent.parent / "tools/gather_changelog.py")
+        gather = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gather)
+        here = Path(__file__).parent.parent
+        for number, path, text in gather.entries(here / "changelog.d"):  # the files waiting in this repository
+            self.assertTrue(text.startswith("- "), path)
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "changelog.d").mkdir()
+            (root / "CHANGELOG.md").write_text("# Changelog\n\nIntro.\n\n## 0.5.0\n\n- Old.\n")
+            (root / "changelog.d/README.md").write_text("How.\n")
+            (root / "changelog.d/140.md").write_text("- **Later:** two\n  lines.\n")
+            (root / "changelog.d/99.md").write_text("- **Earlier.**\n")
+            self.assertEqual(gather.gather("0.6.0", root), [99, 140])
+            self.assertEqual((root / "CHANGELOG.md").read_text(),
+                             "# Changelog\n\nIntro.\n\n## 0.6.0\n\n- **Earlier.**\n- **Later:** two\n  lines.\n\n"
+                             "## 0.5.0\n\n- Old.\n")
+            self.assertEqual(sorted(p.name for p in (root / "changelog.d").iterdir()), ["README.md"])
+            with self.assertRaises(SystemExit):
+                gather.gather("0.6.1", root)  # nothing left to release
+            (root / "changelog.d/fix.md").write_text("- A fix.\n")
+            with self.assertRaises(SystemExit):
+                gather.gather("0.6.1", root)  # not named after a pull request
+
+
 
 class Making(unittest.TestCase):
     """New projects, and changes to scenes, resources, settings and files."""

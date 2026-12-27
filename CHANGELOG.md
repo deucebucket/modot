@@ -5,6 +5,10 @@ What is planned is in the [milestones](https://github.com/deucebucket/modot/mile
 
 ## Unreleased
 
+- **Icon and version in builds:** `modot build` takes the project's own `application/config/icon` and `version`: the
+  Windows program's icon and version resource (written by modot, no rcedit), the macOS `.icns` and `Info.plist`, a Linux
+  `.desktop` file and icon, and the web page's favicon.
+
 - **`modot build --web`** builds a game for the browser with Godot's single-threaded web template (any plain web
   server runs it; `--threads` takes the threaded one), a folder and a zip, and loads it in a headless browser to see
   the first frame. **`modot serve`** serves it with the COOP and COEP headers the threaded build needs.

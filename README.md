@@ -21,7 +21,7 @@ each do a whole job and report back what happened, as one line of JSON.
 | `doc` | Looks up Godot's classes, methods and properties, offline |
 | `new`, `edit`, `project` | Makes projects, and changes scenes, resources, settings and controls with Godot's own checks |
 | `move`, `uses`, `unused`, `import` | Moves files without breaking what points at them, and changes how art is imported |
-| `build` | Packages the finished game for Linux, Windows and macOS, and (`--web`) for the browser, and checks that it starts |
+| `build` | Packages the finished game for Linux, Windows and macOS, and (`--web`) for the browser, with the project's own icon and version, and checks that it starts |
 | `serve` | Serves a web build on this computer with the headers browsers need |
 | `export` | A release build of the project's own export preset, with Godot's export templates |
 

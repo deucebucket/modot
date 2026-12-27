@@ -513,7 +513,19 @@ Don't stop it while the lines keep coming.
   On Linux and macOS modot drives the browser over pipes (`--remote-debugging-pipe`): it opens no port, so no other
   program can reach it. On Windows a pipe can't be handed to the browser that way, so there it listens for DevTools on
   127.0.0.1 only, with a fresh profile, for the seconds the check runs. It only opens modot's own local server.
-- **Not covered:** GDExtension plugins, custom icons, code signing and phone builds. Use
+- **Icon and version:** the project's own `application/config/icon` (PNG, SVG, WebP or JPG, drawn by Godot at 16 to 512
+  pixels) and `application/config/version` (and `application/config/description`) go into every build, with no extra tools:
+  - Windows: the program's icon and its version resource (what the file's Properties shows: product name, file and
+    product version, description). modot writes the resource section itself, as Godot's exporter does, and keeps the
+    program's other resources such as the manifest. The old resource section is left unused and a new one is added.
+  - macOS: `Resources/<name>.icns` and `CFBundleIconFile` in `Info.plist`.
+  - Linux: `<name>.desktop` and `<name>.png` beside the program. The launcher file finds the program next to itself; to
+    put the game in a menu, copy it to `~/.local/share/applications/` and the `.png` to
+    `~/.local/share/icons/hicolor/256x256/apps/`.
+  - Web: `favicon.png` and the page's `<link rel="icon">`.
+  A game with no icon keeps the player's own, and a version only is still written. If the icon can't be drawn or a program
+  has no room for the new resources, the build goes on and `warnings` says so.
+- **Not covered:** GDExtension plugins, code signing and phone builds. Use
   Godot's export for those. Windows and macOS warn players about
   unsigned games, and macOS games run on Apple's own chips, not Intel Macs.
 

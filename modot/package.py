@@ -20,6 +20,7 @@ from pathlib import Path
 from . import __version__
 from .platform import (MAC, WINDOWS, ModotError, data_folder, engine_folder, find_godot, find_importer,
                        game_environment, uses_3d, card_renderers)
+from . import icons
 from . import web as web_build
 from .ready import copy_project
 from .session import project_renderer, read_errors
@@ -264,8 +265,11 @@ def _zip(folder, archive, program):
                 shutil.copyfileobj(source, target)
 
 
-def assemble(system, name, version, pack, out, three_d=False, unchecked=False, notes=None, zipped=None):
-    """Puts the program and the pack together the way each system expects."""
+def assemble(system, name, version, pack, out, three_d=False, unchecked=False, notes=None, zipped=None, look=None):
+    """Puts the program and the pack together the way each system expects. `look` is the game's icon and version
+    details: {"pictures": {size: RGBA} or None, "description": text}."""
+    look = look or {}
+    pictures = look.get("pictures")
     progress(f"assembling the {system} game")
     folder = out / f"{name}-{system}"
     if folder.exists():
@@ -282,11 +286,14 @@ def assemble(system, name, version, pack, out, three_d=False, unchecked=False, n
         program = contents / "MacOS" / name
         (folder / "game").rename(program)
         shutil.copy(pack, contents / "Resources" / f"{name}.pck")
+        details = {"CFBundleExecutable": name, "CFBundleName": name, "CFBundlePackageType": "APPL",
+                   "CFBundleIdentifier": f"game.{re.sub(r'[^a-z0-9]+', '-', name.lower())}",
+                   "CFBundleShortVersionString": version, "CFBundleVersion": version, "NSHighResolutionCapable": True}
+        if pictures:
+            (contents / "Resources" / f"{name}.icns").write_bytes(icons.icns(pictures))
+            details["CFBundleIconFile"] = name
         with open(contents / "Info.plist", "wb") as plist:
-            plistlib.dump({"CFBundleExecutable": name, "CFBundleName": name, "CFBundlePackageType": "APPL",
-                           "CFBundleIdentifier": f"game.{re.sub(r'[^a-z0-9]+', '-', name.lower())}",
-                           "CFBundleShortVersionString": version, "CFBundleVersion": version,
-                           "NSHighResolutionCapable": True}, plist)
+            plistlib.dump(details, plist)
         if MAC:
             signed = subprocess.run(["codesign", "--force", "--deep", "-s", "-", str(folder / f"{name}.app")],
                                     capture_output=True, text=True)
@@ -297,6 +304,16 @@ def assemble(system, name, version, pack, out, three_d=False, unchecked=False, n
         program = folder / (name + suffix)
         (folder / f"game{suffix}").rename(program)
         shutil.copy(pack, folder / f"{name}.pck")
+        if system == "windows":
+            try:
+                icons.set_resources(program, name, version, look.get("description"), icons.ico_images(pictures) if pictures else None)
+            except ModotError as error:
+                if notes is not None:
+                    notes.append(f"The program's icon and version details were not set: {error}")
+        else:
+            (folder / f"{name}.desktop").write_text(icons.desktop_file(name, look.get("description"), bool(pictures)), encoding="utf-8")
+            if pictures:
+                (folder / f"{name}.png").write_bytes(icons.png(256, pictures[256]))
     archive = out / f"{name}-{system}.zip"
     archive.unlink(missing_ok=True)
     _zip(folder, archive, program)
@@ -354,8 +371,16 @@ def build(project, systems, out, unchecked=False, web=None):
         if opengl and renderer != "gl_compatibility":
             result["note"] = (f"This game is set to the {renderer} renderer. The built game uses gl_compatibility, "
                               "which can look different. Set the project to it as well, so you see what players see.")
+        look = {"pictures": None, "description": _setting(project, "config/description")}
+        source = icons.icon_file(project, _setting(project, "config/icon"))
+        if source:
+            progress("drawing the icon")
+            try:
+                look["pictures"] = icons.render(project, source)
+            except ModotError as error:
+                notes.append(f"The icon {source.name} was not used: {error}")
         for system in systems:
-            program, archive = assemble(system, name, version, pack, out, three_d, unchecked, notes, programs[system])
+            program, archive = assemble(system, name, version, pack, out, three_d, unchecked, notes, programs[system], look)
             entry = result["built"][system] = {
                 "program": str(program), "zip": str(archive), "megabytes": round(archive.stat().st_size / 1e6, 1)}
             if system == this_system():
@@ -373,7 +398,8 @@ def build(project, systems, out, unchecked=False, web=None):
                 entry["starts"] = "not tried: this computer can't run it"
         if web is not None:
             progress("assembling the web game")
-            folder, archive = web_build.assemble(name, title, pack, out, web.get("threads", False), web.get("template"))
+            folder, archive = web_build.assemble(name, title, pack, out, web.get("threads", False), web.get("template"),
+                                                favicon=icons.png(64, look['pictures'][64]) if look['pictures'] else None)
             entry = result["built"]["web"] = {"folder": str(folder), "page": str(folder / "index.html"), "zip": str(archive),
                                               "megabytes": round(archive.stat().st_size / 1e6, 1),
                                               "threads": bool(web.get("threads")), "serve": f"modot serve {folder}"}

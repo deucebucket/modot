@@ -542,6 +542,42 @@ class Playing(unittest.TestCase):
         self.assertIn("act(state)", str(caught["res://no_act_bot.gd"].exception))
         self.assertEqual(self.session.ask({"cmd": "play", "ticks": 2})["ticks"], 2)  # the game still plays
 
+    def test_sounds_that_played_are_heard(self):
+        """Nothing said what played, so a muted bus or a volume of -80 passed every check."""
+        wav = ("func wav(seconds: float, loops: bool) -> AudioStreamWAV:\n\tvar stream := AudioStreamWAV.new()\n"
+               "\tstream.format = AudioStreamWAV.FORMAT_16_BITS\n\tstream.mix_rate = 22050\n\tvar data := PackedByteArray()\n"
+               "\tdata.resize(int(22050 * seconds) * 2)\n\tstream.data = data\n\tif loops:\n"
+               "\t\tstream.loop_mode = AudioStreamWAV.LOOP_FORWARD\n\t\tstream.loop_end = int(22050 * seconds)\n\treturn stream\n")
+        (self.game / "sounds.gd").write_text(
+            "extends Node2D\n\nvar ticks := 0\n\nfunc _ready() -> void:\n\tAudioServer.add_bus(1)\n"
+            "\tAudioServer.set_bus_name(1, \"Sfx\")\n\tAudioServer.set_bus_mute(1, true)\n"
+            "\tvar music := AudioStreamPlayer.new()\n\tmusic.stream = wav(1.0, true)\n\tmusic.volume_db = -8\n"
+            "\tadd_child(music)\n\tmusic.play()\n\n"
+            "func _physics_process(_delta: float) -> void:\n\tticks += 1\n\tif ticks == 30:\n\t\tmodot_beep()\n\n"
+            "func modot_beep(bus := \"Master\") -> void:\n\tvar beep := AudioStreamPlayer.new()\n"
+            "\tbeep.stream = wav(0.2, false)\n\tbeep.bus = bus\n\tadd_child(beep)\n\tbeep.play()\n\n" + wav)
+        (self.game / "sounds.tscn").write_text('[gd_scene format=3]\n\n[ext_resource type="Script" path="res://sounds.gd" id="1"]\n\n'
+                                               '[node name="Sounds" type="Node2D"]\nscript = ExtResource("1")\n')
+        self.session.start(scene="res://sounds.tscn")
+        heard = self.session.ask({"cmd": "play", "ticks": 60})["sounds"]
+        music = next(s for s in heard if s["looped"])
+        self.assertEqual((music["volume_db"], music["bus"], music["already"]), (-8, "Master", True))
+        beep = next(s for s in heard if not s["looped"])
+        self.assertEqual((beep["bus"], beep["times"]), ("Master", 1))
+        self.assertIn(beep["tick"], range(29, 33))
+        self.assertNotIn("silent", beep)
+        muted = next(s for s in self.session.ask({"cmd": "do", "name": "beep", "args": ["Sfx"]})["sounds"] if s["bus"] == "Sfx")
+        self.assertEqual(muted["silent"], "the bus Sfx is muted")
+        self.session.stop()
+
+        self.assertNotIn("quiet_sounds", check(self.game))
+        (self.game / "quiet.tscn").write_text('[gd_scene format=3]\n\n[node name="Quiet" type="Node"]\n\n'
+                                              '[node name="Theme" type="AudioStreamPlayer" parent="."]\nvolume_db = -80.0\n\n'
+                                              '[node name="Steps" type="AudioStreamPlayer2D" parent="."]\nbus = &"Footsteps"\n')
+        quiet = check(self.game)["quiet_sounds"]
+        self.assertIn({"scene": "res://quiet.tscn", "node": "Theme", "silent": "its volume_db is -80.0"}, quiet)
+        self.assertIn({"scene": "res://quiet.tscn", "node": "Steps", "no_bus": "there is no bus 'Footsteps', so it plays on Master"}, quiet)
+
     def test_actions_of_a_scene_started_by_name(self):
         (self.game / "other.gd").write_text("extends Node2D\nvar shots := 0\n\nfunc modot_shot(n: int) -> int:\n\tshots += n\n\treturn shots\n")
         (self.game / "other.tscn").write_text('[gd_scene load_steps=2 format=3]\n[ext_resource type="Script" path="res://other.gd" id="1"]\n'
@@ -1978,6 +2014,28 @@ class Building(unittest.TestCase):
         self.assertFalse((self.game / "export_presets.cfg").exists())
         shutil.rmtree(self.game)  # the finished game must not need the project
         self.assertEqual(package.try_out(Path(built["program"])), (0, []))
+
+    def test_progress_goes_to_stderr_and_stdout_stays_one_json_object(self):
+        """A build takes minutes: each stage says so on stderr, and the answer on stdout is still one object."""
+        printed, said = io.StringIO(), io.StringIO()
+        printed.reconfigure = lambda **_: None
+        with mock.patch("sys.stdout", printed), mock.patch("sys.stderr", said), \
+                mock.patch("sys.argv", ["modot", "build", "-p", str(self.game), "--out", str(self.temp / "out")]), \
+                self.assertRaises(SystemExit):
+            main()
+        answer = json.loads(printed.getvalue())  # one JSON object and nothing else
+        self.assertIs(answer["built"][package.this_system()]["starts"], True, answer)
+        lines = said.getvalue().splitlines()
+        for stage in ("packing", "assembling", "trying"):
+            self.assertTrue(any(stage in line for line in lines), (stage, lines))
+
+    def test_a_download_says_which_file_and_how_big(self):
+        source = self.temp / "modot-template-x.zip"
+        source.write_bytes(b"x" * 3_000_000)
+        said = io.StringIO()
+        with mock.patch("sys.stderr", said):
+            package._fetch(source.as_uri(), self.temp / "kept.part")
+        self.assertIn("downloading modot-template-x.zip (3.0 MB)", said.getvalue())
 
     def test_games_for_other_renderers_still_draw(self):
         """The test game sets no renderer, which means Forward+, and the small players don't have it."""

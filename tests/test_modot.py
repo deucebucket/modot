@@ -318,6 +318,26 @@ class Playing(unittest.TestCase):
         state = self.session.ask({"cmd": "play", "ticks": 60})["state"]
         self.assertEqual((state["pads"], state["hidden"]), (0, True))
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "a zombie is read from /proc, which only Linux has")
+    def test_a_process_nobody_waited_for_counts_as_ended(self):
+        """In a container whose first process doesn't reap children, a stopped game stays listed as defunct."""
+        script = ("import subprocess, sys, time\n"
+                  "child = subprocess.Popen([sys.executable, '-c', 'pass'])\n"
+                  "print(child.pid, flush=True)\n"
+                  "time.sleep(60)\n")  # the parent never waits for its child
+        parent = subprocess.Popen([sys.executable, "-c", script], stdout=subprocess.PIPE, text=True)
+        try:
+            child = int(parent.stdout.readline())
+            for _ in range(100):  # until the child has ended
+                if Path(f"/proc/{child}/stat").read_text().rpartition(")")[2].split()[0] == "Z":
+                    break
+                time.sleep(0.05)
+            self.assertTrue(Path(f"/proc/{child}").exists())  # still listed
+            self.assertTrue(gone(child, 1))
+        finally:
+            parent.kill()
+            parent.wait()
+
     @unittest.skipUnless(sys.platform.startswith("linux"), "reads the command line from /proc, which only Linux has")
     def test_the_token_is_not_on_the_command_line(self):
         self.session.start()
@@ -543,6 +563,17 @@ class Playing(unittest.TestCase):
         self.assertIn("act(state)", str(caught["res://no_act_bot.gd"].exception))
         self.assertEqual(self.session.ask({"cmd": "play", "ticks": 2})["ticks"], 2)  # the game still plays
 
+    def test_eval_says_how_to_reach_the_tree(self):
+        """get_tree() in eval failed without a word on what to use, and a scene change left a confusing error."""
+        for name in ("menu", "win"):
+            (self.game / f"{name}.tscn").write_text(f'[gd_scene format=3]\n\n[node name="{name.title()}" type="Control"]\n')
+        self.session.start(scene="res://menu.tscn", code=True)
+        with self.assertRaises(ModotError) as caught:
+            self.session.ask({"cmd": "eval", "code": 'get_tree().change_scene_to_file("res://win.tscn")'})
+        self.assertIn("tree.change_scene_to_file", caught.exception.extra["hint"])
+        changed = self.session.ask({"cmd": "eval", "code": 'tree.change_scene_to_file("res://win.tscn")'})
+        self.assertNotIn("errors", changed)
+        self.assertEqual(changed["state"]["scene"], "res://win.tscn")
     def test_a_bot_on_a_menu_waits_quietly(self):
         """On a menu nothing is in the modot group. The bot used to get null and fail on every tick."""
         (self.game / "menu.tscn").write_text('[gd_scene format=3]\n\n[node name="Menu" type="Control"]\n')
@@ -1517,6 +1548,34 @@ class Docs(unittest.TestCase):
         self.assertEqual(names("move and slide")[0], "CharacterBody2D.move_and_slide")
         self.assertIn("StyleBoxFlat.corner_radius_top_left", names("rounded corners"))
 
+    def test_a_release_gathers_the_changelog_files(self):
+        """Pull requests add changelog.d/<number>.md instead of editing CHANGELOG.md, so they don't conflict there."""
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("gather", Path(__file__).parent.parent / "tools/gather_changelog.py")
+        gather = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gather)
+        here = Path(__file__).parent.parent
+        for number, path, text in gather.entries(here / "changelog.d"):  # the files waiting in this repository
+            self.assertTrue(text.startswith("- "), path)
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "changelog.d").mkdir()
+            (root / "CHANGELOG.md").write_text("# Changelog\n\nIntro.\n\n## 0.5.0\n\n- Old.\n")
+            (root / "changelog.d/README.md").write_text("How.\n")
+            (root / "changelog.d/140.md").write_text("- **Later:** two\n  lines.\n")
+            (root / "changelog.d/99.md").write_text("- **Earlier.**\n")
+            self.assertEqual(gather.gather("0.6.0", root), [99, 140])
+            self.assertEqual((root / "CHANGELOG.md").read_text(),
+                             "# Changelog\n\nIntro.\n\n## 0.6.0\n\n- **Earlier.**\n- **Later:** two\n  lines.\n\n"
+                             "## 0.5.0\n\n- Old.\n")
+            self.assertEqual(sorted(p.name for p in (root / "changelog.d").iterdir()), ["README.md"])
+            with self.assertRaises(SystemExit):
+                gather.gather("0.6.1", root)  # nothing left to release
+            (root / "changelog.d/fix.md").write_text("- A fix.\n")
+            with self.assertRaises(SystemExit):
+                gather.gather("0.6.1", root)  # not named after a pull request
+
+
 
 class Making(unittest.TestCase):
     """New projects, and changes to scenes, resources, settings and files."""
@@ -2443,6 +2502,36 @@ class Pictures(unittest.TestCase):
         self.assertEqual(pixel(x + 2, y + 2), (255, 0, 0))
         for outside in ((x - 3, y + h // 2), (x + w + 3, y + h // 2), (x + w // 2, y - 3)):
             self.assertNotEqual(pixel(*outside), (255, 0, 0))
+
+    def test_marks_leave_out_unnamed_nodes_and_take_a_filter(self):
+        """A level of tiles made in code was covered in boxes named like @ColorRect@534."""
+        (self.game / "tiles.gd").write_text("extends Node2D\n\nfunc _ready() -> void:\n\tfor i in 20:\n"
+                                            "\t\tvar tile := ColorRect.new()\n\t\ttile.position = Vector2(20 + i * 24, 100)\n"
+                                            "\t\ttile.size = Vector2(16, 16)\n\t\ttile.color = Color.BLUE\n\t\tadd_child(tile)\n")
+        (self.game / "tiles.tscn").write_text('[gd_scene format=3]\n\n[ext_resource type="Script" path="res://tiles.gd" id="1"]\n\n'
+                                              '[node name="Tiles" type="Node2D"]\nscript = ExtResource("1")\n\n'
+                                              '[node name="Player" type="ColorRect" parent="." groups=["heroes"]]\n'
+                                              'offset_left = 200.0\noffset_top = 200.0\noffset_right = 216.0\noffset_bottom = 216.0\n')
+        self.session.start(draw=DRAW, scene="res://tiles.tscn")
+        plain = self.look()
+        self.assertNotIn("marked", plain)
+        tile = next(item for item in plain["seen"] if item["name"].startswith("@ColorRect@"))
+        x, y, w, h = tile["rect"]
+        beside_tile = read_png(plain["image"])[2](x - 2, y + h // 2)
+
+        everything = self.look(marks=True)
+        self.assertEqual(everything["marked"], 1)  # the player, not the tiles
+        self.assertEqual(everything["unmarked"]["count"], 20)
+        self.assertIn("--marks ColorRect", everything["unmarked"]["why"])
+        self.assertEqual(read_png(everything["image"])[2](x - 2, y + h // 2), beside_tile)  # no box drawn there
+        for names, count in (("Player", 1), ("Pla*", 1), ("heroes", 1), ("ColorRect", 21), ("heroes, ColorRect", 21)):
+            result = self.look(marks=names)
+            self.assertEqual(result["marked"], count, names)
+            self.assertNotIn("unmarked", result)
+        self.assertNotEqual(read_png(self.look(marks="ColorRect")["image"])[2](x - 2, y + h // 2), beside_tile)
+        nothing = self.look(marks="Nope")
+        self.assertEqual(nothing["marked"], 0)
+        self.assertIn("matched nothing", nothing["note"])
 
     def test_the_mouse_moves_only_as_told(self):
         """Moving the pointer of the display itself would add movements of the system's own, at times nobody chose."""

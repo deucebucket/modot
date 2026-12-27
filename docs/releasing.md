@@ -1,7 +1,9 @@
 # Making a release
 
 1. The version goes in `modot/__init__.py` (pyproject.toml reads it from there), and `CHANGELOG.md` gets its section,
-   in one pull request.
+   in one pull request. The section is made from the files in `changelog.d/`, which each pull request added:
+   `python3 tools/gather_changelog.py X.Y.Z` writes `## X.Y.Z` above the last release, in the order of the pull
+   requests, and deletes the files it took. Read it through and edit it there before committing.
 2. After it is merged, push the tag `vX.Y.Z` on main. The engine workflow compiles every part from source (a tag never
    reuses a cache or an earlier release), tests the standalone version on every system, writes `SHA256SUMS.txt`,
    attests every file with `actions/attest-build-provenance`, and makes the release.

@@ -143,8 +143,15 @@ modot eval - < check.gd
 
 The code is the body of a function. `$Player`, `$"Name with spaces"` and `%Unique` start from the scene's first
 node, as in a script on it. `game` is the node in the `modot` group, `scene` the current scene, `root` the window
-and `tree` the SceneTree. Tabs or spaces both work. A last line without a value, such as a loop or a call that
-returns nothing, gives `null`. `-` reads the code from standard input.
+and `tree` the SceneTree. The code is not in a node, so `get_tree()` and `get_node()` don't exist there: use `tree`,
+`root`, `scene` and `$Name`, and `hint` says so when they are tried. Tabs or spaces both work. A last line without a
+value, such as a loop or a call that returns nothing, gives `null`. `-` reads the code from standard input.
+
+Godot's complaints about the code, whether it doesn't compile or fails while running, come back in `errors`. After
+`tree.change_scene_to_file(...)` the answer waits for the new scene, so `state` already shows it.
+
+To run a tool script of the project's own, such as one that draws art or writes sounds, load it and call it:
+`modot eval 'load("res://tools/gen.gd").new().run()'`. See [Art and sound from code](making.md#art-and-sound-from-code).
 
 Code may `await`. It waits in game time, at most `--limit` (default 10s), and is then stopped with an `error`.
 Code that never lets go of the game, such as `while true: pass`, can't be stopped from inside it: 5 seconds of real
@@ -179,7 +186,7 @@ or name: its position, script variables and children. Long lists are shown as a 
 
 ## look
 
-`modot look [node] [--marks] [--beside PICTURE] [--from X,Y,Z] [--at X,Y,Z|NODE] [--out FILE.png] [--quiet]`
+`modot look [node] [--marks [NAMES]] [--beside PICTURE] [--from X,Y,Z] [--at X,Y,Z|NODE] [--out FILE.png] [--quiet]`
 
 Saves a picture of this exact moment and returns its path as `image`. The game doesn't advance.
 `--quiet` answers with the files only (`image`, and `beside`'s picture), plus `note`, `errors` and
@@ -194,10 +201,13 @@ the warnings that a picture isn't what players see.
 | `crop`, `zoom` | With a node: the part shown, and how much it was enlarged |
 | `beside` | With `--beside`: `image`, the shot with that picture to its right, and light numbers for the `shot` and the `reference` |
 | `camera` | With `--from`: where the camera stood, `from`, and the point it looked at, `at` |
+| `marked`, `unmarked` | With `--marks`: how many boxes were drawn, and how many nodes made in code without a name were left out |
 | `not_as_players_see`, `potato` | Said when the picture isn't drawn the way players see the game. See [Pictures](#pictures) |
 
 Positions are pixels in the full picture, from the top left, the same pixels clicks use. Black bars around the game are not part of the picture, and a game drawn small and enlarged (stretch mode `viewport`) gives the small picture. `--marks` draws a named box around
-everything listed. Naming a node, by name or path, zooms in on it. `seen` covers sprites, UI,
+everything listed, except nodes made in code without a name (Godot calls them `@Sprite2D@534`), which on a level of
+tiles would cover the picture. `--marks Player,Ghost*,enemies,Area2D` boxes only what has one of those names (`*` for
+any letters), groups or classes, the unnamed ones too. A node to zoom in on goes before it: `look Player --marks`. Naming a node, by name or path, zooms in on it. `seen` covers sprites, UI,
 2D hitboxes, 3D things (meshes, sprites, labels, particles: the box around them as the camera sees it, `cut_off`
 when part is behind the camera) and the game's own [marks](fitting-a-game.md#marks). It reports where things are,
 not whether something covers them: check the picture for that.
@@ -262,7 +272,7 @@ renderer) drawn by the processor, which works everywhere but is slow and looks d
 `project` always keeps the game's own; `compatibility` always uses OpenGL. Standalone modot plays 3D
 games with its second, larger Godot, picked by itself when a scene, script or model of the game uses 3D. That one
 has Forward+ and Mobile too, through Vulkan (on macOS only where MoltenVK or another Vulkan loader is installed); its small one for 2D games has OpenGL only, and so
-did the 3D one before 0.6. When the renderer used isn't the game's, the answer says which it is and why. `drawing` in the answer of `start` names the `adapter`, and `software: true` means the
+did the 3D one before the release after 0.5. When the renderer used isn't the game's, the answer says which it is and why. `drawing` in the answer of `start` names the `adapter`, and `software: true` means the
 processor draws.
 
 **When a picture isn't what the player sees,** `look` and `film` say so in their own answer:
@@ -488,7 +498,7 @@ Don't stop it while the lines keep coming.
   again if it changed.
 - 3D games keep their own renderer (Forward+ or Mobile, through Vulkan) when every system's
   player has it; on a computer without Vulkan, the finished game falls back to OpenGL by itself. 2D games, and 3D
-  games built with players from before 0.6, use Godot's Compatibility renderer (OpenGL), and a `note` says so if
+  games built with players from before the release after 0.5, use Godot's Compatibility renderer (OpenGL), and a `note` says so if
   the game is set to another. `renderer` in the answer names the one the built game uses.
 - `modot/`, `tests/` and `test/` are left out. JSON, text, CSV and config files are included. If the project
   has an `export_presets.cfg`, the first preset's own include and exclude filters are used as well.
@@ -591,6 +601,9 @@ Closes the game, or the one named by `--session`. It also closes itself after 15
 A game that doesn't answer, even one stuck in an endless loop, is ended by the system, and killed if need be: only
 that game's own process, never others by name, and only once it is sure the number is still that game's.
 `stopped` is false when no game was running.
+
+A game that has ended but is still listed as `<defunct>` counts as ended. That happens in a container whose first process
+doesn't reap its children, so start containers with `podman run --init` or `docker run --init`.
 
 ## Troubleshooting
 

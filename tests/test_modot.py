@@ -553,6 +553,23 @@ class Playing(unittest.TestCase):
         changed = self.session.ask({"cmd": "eval", "code": 'tree.change_scene_to_file("res://win.tscn")'})
         self.assertNotIn("errors", changed)
         self.assertEqual(changed["state"]["scene"], "res://win.tscn")
+    def test_a_bot_on_a_menu_waits_quietly(self):
+        """On a menu nothing is in the modot group. The bot used to get null and fail on every tick."""
+        (self.game / "menu.tscn").write_text('[gd_scene format=3]\n\n[node name="Menu" type="Control"]\n')
+        (self.game / "modot/reader.gd").write_text("extends RefCounted\n\nfunc act(game: Node) -> Dictionary:\n"
+                                                    "\treturn {\"ui_right\": \"x\" in game.get_meta(\"keys\")}\n")
+        self.session.start(scene="res://menu.tscn")
+        result = self.session.ask({"cmd": "play", "ticks": 60, "bot": "res://modot/reader.gd"})
+        self.assertNotIn("errors", result)
+        self.assertEqual(result["bot_waited"], 60)
+        self.assertIn("--scene", result["bot_note"])
+        self.assertNotIn("bot_waited", self.session.ask({"cmd": "play", "ticks": 5}))  # without a bot, nothing to say
+        report = trial.curve(self.game, ["res://modot/bot.gd"], [1], 120, 60, ["x"], 1, scene="res://menu.tscn")
+        self.assertNotIn("errors", report)
+        self.assertEqual(report["bot_waited"], {"runs": 1, "most_ticks": 120})
+        played = trial.curve(self.game, ["res://modot/bot.gd"], [1], 120, 60, ["x"], 1, scene="res://main.tscn")
+        self.assertNotIn("bot_waited", played)
+        self.assertEqual(played["bots"]["bot"]["x"], [120, 240])
     def test_sounds_that_played_are_heard(self):
         """Nothing said what played, so a muted bus or a volume of -80 passed every check."""
         wav = ("func wav(seconds: float, loops: bool) -> AudioStreamWAV:\n\tvar stream := AudioStreamWAV.new()\n"

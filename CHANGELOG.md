@@ -8,6 +8,9 @@ What is planned is in the [milestones](https://github.com/deucebucket/modot/mile
 - **Art and sound from code:** making.md has a recipe: a tool script that draws a PNG and writes WAVs, run with
   `eval`, and music set to loop through `modot import`. `eval` with `get_tree()` or `get_node()` says in `hint` to
   use `tree`, `root` and `$Name`, and after a scene change it answers with the new scene, without a stray error.
+- **Bots in games that start on a menu:** with nothing in the `modot` group, a bot is no longer called with
+  `null`; it holds nothing and waits, and `play`, `try` and `curve` say so in `bot_waited`. `try` and `curve` take
+  `--scene`, to start in the level. fitting-a-game.md has the ways to get a bot past a menu.
 - **Hearing the game:** `play`, `film`, `profile`, `do` and `eval` list in `sounds` each sound that played: its
   stream, bus, volume and whether it loops, and `silent` (muted bus, -60 dB or less) or `loud` (above 0 dB
   after its buses). `check` lists `quiet_sounds`: players in scenes nobody would hear or whose bus doesn't exist,

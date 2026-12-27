@@ -50,6 +50,11 @@ var _code_allowed := false  # eval, debug and play --until run any code, so they
 var _evaluating: Object  # eval's code, while it waits
 var _eval_frames := 0
 var _eval_limit := 0
+var _sound_players := {}  # every audio player that joined the tree, by its id, to hear what plays
+var _sound_players_found := false
+var _playbacks := {}  # player id -> its playback last seen: play() makes a new one, so each start counts once
+var _unheard_ends := {}  # player id -> true while its sound plays and has been noted: one that ends unnoted is noted then
+var _heard := {}  # while a command runs: each kind of sound that played
 
 
 func _initialize() -> void:
@@ -69,6 +74,7 @@ func _initialize() -> void:
 	if _args.has("token-file"):
 		_token = FileAccess.get_file_as_string(_args["token-file"]).strip_edges()
 		DirAccess.remove_absolute(_args["token-file"])
+	node_added.connect(_noticed)
 	if DisplayServer.get_name() == "headless":
 		_size_window()
 	if _args.has("draw"):
@@ -307,6 +313,7 @@ func _play(request: Dictionary) -> void:
 	if request.get("functions", false):
 		EngineDebugger.profiler_enable("scripts", true)
 		_profiling = true
+	_hear_start()
 	_running = true
 	paused = false
 	_advance()
@@ -322,6 +329,7 @@ func _advance() -> void:
 	if _profile and _ticks_done > 0:
 		_profile_sample()
 	# The condition comes first, so that it counts on the very last tick too.
+	_hear(_ticks_done)
 	_until_met = _until != null and _until.run(self, current_scene, self)
 	if _until_met or _ticks_done >= _ticks_wanted or _is_over():
 		_finish()
@@ -372,6 +380,8 @@ func _finish() -> void:
 	}
 	if _meant:
 		result["used"] = _meant
+	if _heard:
+		result["sounds"] = _heard.values()
 	if _profile:
 		result["profile"] = _profile_end()
 		_profile = {}
@@ -947,12 +957,17 @@ func _eval(request: Dictionary) -> void:
 	_evaluating = snippet
 	_eval_frames = 0
 	_eval_limit = int(request.get("ticks", 600))
+	_hear_start()
 	var value: Variant = await snippet.run(self, current_scene, self)
 	# When the code waits too long, it is stopped, and this is never reached.
 	_evaluating = null
 	_busy = false
 	_last_command_ms = Time.get_ticks_msec()
-	_reply({"value": _describe(value) if value is Node else _plain(value), "state": _feel("")})
+	var answer := {"value": _describe(value) if value is Node else _plain(value), "state": _feel("")}
+	_hear(null)
+	if _heard:
+		answer["sounds"] = _heard.values()
+	_reply(answer)
 	snippet.free()
 
 
@@ -1152,7 +1167,112 @@ func _do(action: String, args: Array) -> Dictionary:
 			if args.size() < least or args.size() > most:
 				return {"error": "'%s' takes %s, not %d" % [action, "%d arguments" % most if least == most else "%d to %d arguments" % [least, most], args.size()],
 					"arguments": entry["args"].map(func(a: Dictionary) -> String: return a["name"])}
-	return {"result": _plain(node.callv(method, args)), "state": _feel("")}
+	_hear_start()
+	var answer := {"result": _plain(node.callv(method, args)), "state": _feel("")}
+	_hear(null)
+	if _heard:
+		answer["sounds"] = _heard.values()
+	return answer
+
+
+# --- hearing ---
+
+const SILENT_DB := -60.0  # quieter than this, nobody hears it over a game
+
+
+func _noticed(node: Node) -> void:
+	if not (node.is_class("AudioStreamPlayer") or node.is_class("AudioStreamPlayer2D") or node.is_class("AudioStreamPlayer3D")):
+		return
+	if not _sound_players.has(node.get_instance_id()):
+		_sound_players[node.get_instance_id()] = node
+		# A short sound can start and end between two looks, when a tick takes longer than the sound itself.
+		node.connect("finished", _sound_ended.bind(node.get_instance_id()))
+
+
+func _sound_ended(id: int) -> void:
+	if not _unheard_ends.erase(id) and is_instance_id_valid(id) and (_running or _busy):
+		_note_sound(instance_from_id(id), _ticks_done if _running else null)
+
+
+## Begins a command's list of sounds with those already playing, such as music started before it.
+func _hear_start() -> void:
+	if not _sound_players_found:  # autoloads join before modot listens
+		_sound_players_found = true
+		for type: String in ["AudioStreamPlayer", "AudioStreamPlayer2D", "AudioStreamPlayer3D"]:
+			for player: Node in root.find_children("*", type, true, false):
+				_noticed(player)
+	_heard = {}
+	_playbacks = {}
+	_unheard_ends = {}
+	_hear("before")
+
+
+## Notes each sound that began since the last time: `tick` is the tick of play it was first heard at.
+func _hear(tick: Variant) -> void:
+	for id: int in _sound_players.keys():
+		if not is_instance_id_valid(id):  # a one-shot's player is often freed when it ends
+			_sound_players.erase(id)
+			_playbacks.erase(id)
+			continue
+		var player: Node = _sound_players[id]
+		if player.stream == null or not player.has_stream_playback():
+			_playbacks.erase(id)
+			_unheard_ends.erase(id)
+			continue
+		var playback: AudioStreamPlayback = player.get_stream_playback()
+		if _playbacks.get(id, 0) == playback.get_instance_id():
+			continue
+		_playbacks[id] = playback.get_instance_id()
+		_unheard_ends[id] = true
+		if tick is String and not playback.is_playing():
+			continue  # it ended, and the paused game hasn't let go of it yet
+		_note_sound(player, tick)
+
+
+func _note_sound(player: Node, tick: Variant) -> void:
+	var stream: AudioStream = player.stream
+	var name := stream.resource_path if stream.resource_path != "" else stream.get_class()
+	var key := "%s|%s|%s" % [name, player.bus, player.volume_db]
+	if _heard.has(key):
+		_heard[key]["times"] += 1
+		return
+	var sound := {"stream": name, "node": str(root.get_path_to(player)), "bus": str(player.bus),
+		"volume_db": snappedf(player.volume_db, 0.1), "looped": _loops(stream), "times": 1}
+	if tick is String:
+		sound["already"] = true
+	elif tick != null:
+		sound["tick"] = tick
+	var level: Variant = _level_db(player)
+	if level is String:
+		sound["silent"] = level
+	elif level > 0.0:
+		sound["loud"] = "%+.1f dB after its buses: above 0 dB it can clip" % level
+	_heard[key] = sound
+
+
+func _loops(stream: AudioStream) -> bool:
+	if stream.is_class("AudioStreamWAV"):
+		return int(stream.get("loop_mode")) != 0
+	return bool(stream.get("loop")) if "loop" in stream else false
+
+
+## How loud a player is after its buses, in dB, or why it can't be heard at all. stream_paused can't tell: Godot sets
+## it for every player while modot holds the game paused between commands.
+func _level_db(player: Node) -> Variant:
+	if player.volume_db <= SILENT_DB:
+		return "its volume_db is %.1f" % player.volume_db
+	var level: float = player.volume_db
+	var bus := maxi(AudioServer.get_bus_index(player.bus), 0)
+	for _hop in AudioServer.bus_count:
+		if AudioServer.is_bus_mute(bus):
+			return "the bus %s is muted" % AudioServer.get_bus_name(bus)
+		level += AudioServer.get_bus_volume_db(bus)
+		if bus == 0:
+			break
+		bus = maxi(AudioServer.get_bus_index(AudioServer.get_bus_send(bus)), 0)
+	if level <= SILENT_DB:
+		return "%.1f dB after its buses" % level
+	return level
 
 
 # --- check ---
@@ -1181,13 +1301,44 @@ func _hush() -> void:
 func _check_scripts() -> void:
 	var bad := []
 	var total := 0
+	var quiet := []
 	for path in _files("res://"):
 		total += 1
 		var resource := load(path)
 		if resource == null or (resource is GDScript and not resource.can_instantiate()):
 			bad.append(path)
+		elif resource is PackedScene:
+			quiet.append_array(_quiet_players(path, resource.get_state()))
+	for bus in AudioServer.bus_count:
+		var why := "muted" if AudioServer.is_bus_mute(bus) else "at %.1f dB" % AudioServer.get_bus_volume_db(bus) \
+				if AudioServer.get_bus_volume_db(bus) <= SILENT_DB else ""
+		if why != "":
+			quiet.append({"bus": AudioServer.get_bus_name(bus), "silent": "the bus is %s in the bus layout" % why})
+	var report := {"checked": total, "broken": bad}
+	if quiet:
+		report["quiet_sounds"] = quiet
 	var out := FileAccess.open(_args["check"], FileAccess.WRITE)
-	out.store_string(JSON.stringify({"checked": total, "broken": bad}))
+	out.store_string(JSON.stringify(report))
+
+
+## Sound players in a scene file that nobody would hear, or that play on a bus that doesn't exist.
+func _quiet_players(path: String, state: SceneState) -> Array:
+	var found := []
+	for i in state.get_node_count():
+		if state.get_node_type(i) not in [&"AudioStreamPlayer", &"AudioStreamPlayer2D", &"AudioStreamPlayer3D"]:
+			continue
+		var values := {"volume_db": 0.0, "bus": &"Master"}
+		for j in state.get_node_property_count(i):
+			values[state.get_node_property_name(i, j)] = state.get_node_property_value(i, j)
+		var entry := {"scene": path, "node": str(state.get_node_path(i)).trim_prefix("./")}
+		if float(values["volume_db"]) <= SILENT_DB:
+			entry["silent"] = "its volume_db is %.1f" % values["volume_db"]
+		elif AudioServer.get_bus_index(values["bus"]) == -1:
+			entry["no_bus"] = "there is no bus '%s', so it plays on Master" % values["bus"]
+		else:
+			continue
+		found.append(entry)
+	return found
 
 
 func _files(dir: String) -> Array:

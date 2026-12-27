@@ -9,6 +9,7 @@ import re
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 import urllib.error
 import urllib.request
@@ -60,6 +61,11 @@ UNCHECKED = ("This release has no SHA256SUMS.txt, so the download could not be c
              "It was used because of --allow-unchecked.")
 
 
+def progress(text):
+    """One short line on stderr, so a slow build can be told from a hang. stdout stays the one JSON answer."""
+    print(f"modot build: {text}", file=sys.stderr, flush=True)
+
+
 def _sum_of(name):
     """The SHA-256 the release lists for one of its files, or None when the release lists none at all."""
     try:
@@ -93,6 +99,8 @@ def _fetch(url, partial):
     """Downloads to `partial` and returns its SHA-256."""
     made = hashlib.sha256()
     with urllib.request.urlopen(url, timeout=60) as reply, open(partial, "wb") as out:
+        size = reply.headers.get("Content-Length")
+        progress(f"downloading {url.rsplit('/', 1)[-1]}" + (f" ({int(size) / 1e6:.1f} MB)" if size and size.isdigit() else ""))
         while chunk := reply.read(1 << 20):
             made.update(chunk)
             out.write(chunk)
@@ -218,6 +226,7 @@ def make_pack(project, pack, opengl=True):
         _leave_out(copy, exclude)
         (copy / "export_presets.cfg").write_text(
             PRESET.format(include=json.dumps(include), exclude=json.dumps(exclude)), encoding="utf-8")
+        progress("packing the game")
         with open(log, "w") as out:
             try:
                 subprocess.run([find_importer(), "--headless", "--path", str(copy), "--export-pack", "modot", str(pack)],
@@ -257,6 +266,7 @@ def _zip(folder, archive, program):
 
 def assemble(system, name, version, pack, out, three_d=False, unchecked=False, notes=None, zipped=None):
     """Puts the program and the pack together the way each system expects."""
+    progress(f"assembling the {system} game")
     folder = out / f"{name}-{system}"
     if folder.exists():
         if not (folder / MADE_HERE).is_file():
@@ -295,6 +305,7 @@ def assemble(system, name, version, pack, out, three_d=False, unchecked=False, n
 
 def try_out(program, *options):
     """Starts the finished game without drawing for two seconds of play, away from the project."""
+    progress(f"trying {Path(program).name}")
     with tempfile.TemporaryDirectory(prefix="modot-build-") as temp:
         log = Path(temp) / "log"
         with open(log, "w") as out:
@@ -361,10 +372,13 @@ def build(project, systems, out, unchecked=False, web=None):
             else:
                 entry["starts"] = "not tried: this computer can't run it"
         if web is not None:
+            progress("assembling the web game")
             folder, archive = web_build.assemble(name, title, pack, out, web.get("threads", False), web.get("template"))
             entry = result["built"]["web"] = {"folder": str(folder), "page": str(folder / "index.html"), "zip": str(archive),
                                               "megabytes": round(archive.stat().st_size / 1e6, 1),
                                               "threads": bool(web.get("threads")), "serve": f"modot serve {folder}"}
+            if web.get("check", True):
+                progress("trying it in a browser")
             entry.update(web_build.check(folder) if web.get("check", True) else {"starts": "not tried: --no-check"})
             if entry["starts"] is False:
                 result["ok"] = False

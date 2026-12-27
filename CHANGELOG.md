@@ -8,7 +8,10 @@ What is planned is in the [milestones](https://github.com/deucebucket/modot/mile
 - **`modot build --web`** builds a game for the browser with Godot's single-threaded web template (any plain web
   server runs it; `--threads` takes the threaded one), a folder and a zip, and loads it in a headless browser to see
   the first frame. **`modot serve`** serves it with the COOP and COEP headers the threaded build needs.
-
+- **Hearing the game:** `play`, `film`, `profile`, `do` and `eval` list in `sounds` each sound that played: its
+  stream, bus, volume and whether it loops, and `silent` (muted bus, -60 dB or less) or `loud` (above 0 dB
+  after its buses). `check` lists `quiet_sounds`: players in scenes nobody would hear or whose bus doesn't exist,
+  and muted buses.
 - **UI layout without the editor:** the `edit` step `layout Box center` (or `full rect`, `top wide` and the rest of
   the editor's anchor menu) places a Control, and `set .anchors_preset = 15` does the same or says why not, never
   saving a layout of nothing. making.md has a recipe for menus, containers and wrapping text.

@@ -52,6 +52,8 @@ exit code is still 0. `error` (singular, exit code 1) means the command itself f
 | `curve --bots idle,bot --seeds 1,2,3,4 --show time,level` | How whole runs unfold |
 | `test [name]` | Run the game's own tests in `res://tests`. Headless: check what is drawn with `start`, `eval` and `look` instead. A slow test sets its own limit with a line `# modot: limit 15m`; `# modot: not a test` keeps a helper script out |
 | `build [--for linux,windows,macos]` | Package the finished game. Check `starts` in the result. A download that doesn't match its checksum is refused |
+| `build --web` | Browser build: `builds/<name>-web/` and a zip; needs Godot's web export template; `starts` is checked in a headless browser (`--no-check` skips); `--threads` for the threaded player |
+| `serve builds/<name>-web` | Serve a web build with COOP/COEP headers (long-running) |
 | `export [preset] [--scene res://x.tscn]` | Release build of the project's own export preset (needs Godot's export templates) |
 | `log [--lines 40]` | The last lines the game printed, also after it ended |
 | `stop` | Close the game |

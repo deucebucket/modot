@@ -19,6 +19,7 @@ from pathlib import Path
 from . import __version__
 from .platform import (MAC, WINDOWS, ModotError, data_folder, engine_folder, find_godot, find_importer,
                        game_environment, uses_3d, card_renderers)
+from . import web as web_build
 from .ready import copy_project
 from .session import project_renderer, read_errors
 
@@ -308,7 +309,11 @@ def try_out(program, *options):
         return code, read_errors(log)
 
 
-def build(project, systems, out, unchecked=False):
+def build(project, systems, out, unchecked=False, web=None):
+    """`web` is None, or what `--web` asked for: {"threads": bool, "template": path or None, "check": bool}. 'web' among
+    the `systems` asks for it with the defaults."""
+    if "web" in systems:
+        systems, web = [s for s in systems if s != "web"], web or {}
     unknown = [s for s in systems if s not in SYSTEMS]
     if unknown:
         raise ModotError(f"Can't build for {', '.join(unknown)}.", options=list(SYSTEMS))
@@ -332,7 +337,7 @@ def build(project, systems, out, unchecked=False):
         # The 3D templates draw with the game's own renderer, falling back to OpenGL on computers without Vulkan
         # (or Metal). The 2D ones, and 3D ones before 0.6, have OpenGL only: every system gets the same pack.
         programs = {system: template(system, three_d, unchecked, notes) for system in systems}
-        opengl = not all(card_renderers(program) for program in programs.values())
+        opengl = web is not None or not all(card_renderers(program) for program in programs.values())  # the web has OpenGL only
         renderer = make_pack(project, pack, opengl)
         result["renderer"] = "gl_compatibility" if opengl else renderer
         if opengl and renderer != "gl_compatibility":
@@ -355,6 +360,14 @@ def build(project, systems, out, unchecked=False):
                     result["ok"] = False
             else:
                 entry["starts"] = "not tried: this computer can't run it"
+        if web is not None:
+            folder, archive = web_build.assemble(name, title, pack, out, web.get("threads", False), web.get("template"))
+            entry = result["built"]["web"] = {"folder": str(folder), "page": str(folder / "index.html"), "zip": str(archive),
+                                              "megabytes": round(archive.stat().st_size / 1e6, 1),
+                                              "threads": bool(web.get("threads")), "serve": f"modot serve {folder}"}
+            entry.update(web_build.check(folder) if web.get("check", True) else {"starts": "not tried: --no-check"})
+            if entry["starts"] is False:
+                result["ok"] = False
     if notes:
         result["warnings"] = list(dict.fromkeys(notes))
     return result

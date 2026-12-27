@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 
 from . import __version__, trial
-from . import exporting, filing, make
+from . import exporting, filing, make, web
 from .doc import doc
 from .debugging import Debugger, breakpoints, slowest
 from .package import SYSTEMS, build, this_system
@@ -418,6 +418,8 @@ def run(args):
         return make.new(args.folder, args.name)
     if args.command == "doc":
         return doc(args.words, args.all)
+    if args.command == "serve":
+        return web.serve(args.folder, args.port, args.host)
     project = find_project(args.project)
     session = Session.for_project(project, args.session)
     import_now_asked = args.command == "import" and not args.words  # it imports itself, and says what failed
@@ -468,8 +470,13 @@ def perform(args, project, session):
         broken = check(project)
         if broken["broken"]:
             raise ModotError("Not built: these files are broken.", broken=broken["broken"], errors=broken.get("errors", []))
-        return build(project, args.systems or [this_system() or "macos"], Path(args.out).resolve() if args.out else None,
-                     args.allow_unchecked)
+        systems = list(args.systems or [])
+        wants_web = args.web or "web" in systems
+        if (args.threads or args.web_template or args.no_check) and not wants_web:
+            raise ModotError("--threads, --web-template and --no-check are for the web build: add --web.")
+        web_options = {"threads": args.threads, "template": args.web_template, "check": not args.no_check} if wants_web else None
+        systems = [s for s in systems if s != "web"] or ([] if wants_web else [this_system() or "macos"])
+        return build(project, systems, Path(args.out).resolve() if args.out else None, args.allow_unchecked, web_options)
     if args.command == "export":
         broken = check(project)
         if broken["broken"]:
@@ -738,10 +745,20 @@ def build_parser():
     out.add_argument("--scene", help="start this scene instead of the main one: writes an override.cfg beside the program")
 
     package = commands.add_parser("build", help="package the finished game for people to play")
-    package.add_argument("--for", dest="systems", type=lambda s: s.split(","), help=f"any of {','.join(SYSTEMS)} (default: this one)")
+    package.add_argument("--for", dest="systems", type=lambda s: s.split(","), help=f"any of {','.join(SYSTEMS)}, web (default: this one)")
     package.add_argument("--out", help="folder for the results (default: builds/ in the project)")
     package.add_argument("--allow-unchecked", action="store_true",
                          help="use a downloaded template even when its release has no SHA256SUMS.txt to check it against")
+
+    package.add_argument("--web", action="store_true", help="also (or, without --for, only) a build for the browser: a folder with index.html and a zip")
+    package.add_argument("--threads", action="store_true",
+                         help="with --web: the threaded player, which needs the page served with COOP and COEP headers (modot serve sets them)")
+    package.add_argument("--web-template", help="with --web: Godot's web template zip to use (default: the one in the export templates folder)")
+    package.add_argument("--no-check", action="store_true", help="with --web: don't load the build in a headless browser")
+    serving = commands.add_parser("serve", help="serve a web build on this computer with the headers browsers need")
+    serving.add_argument("folder", help="the build's folder: the <name>-web folder `modot build --web` made")
+    serving.add_argument("--port", type=int, default=8060, help="default 8060; 0 picks a free one")
+    serving.add_argument("--host", default="127.0.0.1", help="default 127.0.0.1: only this computer")
 
     for command in (start, attempt, many, own, stop_at):
         command.add_argument("--arg", action="append", default=[], help="extra game argument, e.g. --arg=--meta=2")

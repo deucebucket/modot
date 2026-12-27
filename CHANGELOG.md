@@ -5,6 +5,10 @@ What is planned is in the [milestones](https://github.com/deucebucket/modot/mile
 
 ## Unreleased
 
+- **`modot build --web`** builds a game for the browser with Godot's single-threaded web template (any plain web
+  server runs it; `--threads` takes the threaded one), a folder and a zip, and loads it in a headless browser to see
+  the first frame. **`modot serve`** serves it with the COOP and COEP headers the threaded build needs.
+
 - **UI layout without the editor:** the `edit` step `layout Box center` (or `full rect`, `top wide` and the rest of
   the editor's anchor menu) places a Control, and `set .anchors_preset = 15` does the same or says why not, never
   saving a layout of nothing. making.md has a recipe for menus, containers and wrapping text.

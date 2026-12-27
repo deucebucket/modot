@@ -554,3 +554,22 @@ def detached():
     if WINDOWS:
         return {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW}
     return {"start_new_session": True}
+
+
+def find_browser():
+    """A Chromium-based browser that can run headless, or None: MODOT_BROWSER, a known name on PATH, a Playwright
+    download, or the usual place of Chrome or Edge on macOS and Windows."""
+    found = [os.environ.get("MODOT_BROWSER")]
+    found += [shutil.which(name) for name in ("chromium", "chromium-browser", "google-chrome", "google-chrome-stable",
+                                              "chrome", "msedge", "microsoft-edge")]
+    cache = os.environ.get("PLAYWRIGHT_BROWSERS_PATH") or (
+        Path.home() / ("Library/Caches" if MAC else "AppData/Local" if WINDOWS else ".cache") / "ms-playwright")
+    found += [str(p) for pattern in ("chromium-*/chrome-linux*/chrome", "chromium-*/chrome-mac*/Chromium.app/Contents/MacOS/Chromium",
+                                     "chromium-*/chrome-win*/chrome.exe") for p in sorted(Path(cache).glob(pattern), reverse=True)]
+    if MAC:
+        found += ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Chromium.app/Contents/MacOS/Chromium"]
+    if WINDOWS:
+        for root in (os.environ.get("PROGRAMFILES"), os.environ.get("PROGRAMFILES(X86)"), os.environ.get("LOCALAPPDATA")):
+            if root:
+                found += [str(Path(root) / "Google/Chrome/Application/chrome.exe"), str(Path(root) / "Microsoft/Edge/Application/msedge.exe")]
+    return next((c for c in found if c and runnable(c)), None)

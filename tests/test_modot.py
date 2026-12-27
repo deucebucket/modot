@@ -22,7 +22,7 @@ import zlib
 from pathlib import Path
 from unittest import mock
 
-from modot import exporting, filing, make, package, ready, trial
+from modot import exporting, filing, make, package, ready, trial, web
 from modot.cli import build_parser, camera, differences, film, main, parse_moves, shorten
 from modot.debugging import Debugger, breakpoints
 from modot.doc import doc
@@ -3209,6 +3209,144 @@ class Renderers(unittest.TestCase):
         far = sum(max(abs(a - b) for a, b in zip(one(x, y), other(x, y))) > 24
                   for x in range(0, width, 16) for y in range(0, height, 16))
         self.assertLess(far / ((width // 16 + 1) * (height // 16 + 1)), 0.02, compared)
+
+
+class WebBuilds(unittest.TestCase):
+    """`modot build --web`. The page and the files are checked with a stand-in for Godot's template; the first frame in a
+    browser only where a browser and Godot's real web template are here."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.temp = Path(temp.name)
+        self.game = self.temp / "game"
+        shutil.copytree(GAME, self.game)
+        self.template = self.temp / "web_nothreads_release.zip"
+        with zipfile.ZipFile(self.template, "w") as out:
+            out.writestr("godot.js", "// engine")
+            out.writestr("godot.wasm", b"\0asm\1\0\0\0")
+            out.writestr("godot.audio.worklet.js", "// worklet")
+            out.writestr("godot.html", "<title>$GODOT_PROJECT_NAME</title><script src=\"$GODOT_URL\"></script>"
+                                      "<script>const GODOT_CONFIG = $GODOT_CONFIG; const T = $GODOT_THREADS_ENABLED;</script>"
+                                      "<img class=\"$GODOT_SPLASH_CLASSES\" src=\"$GODOT_SPLASH\">$GODOT_HEAD_INCLUDE")
+        self.pack = self.temp / "game.pck"
+        self.pack.write_bytes(b"GDPC" + b"x" * 100)
+
+    def test_assembles_the_page_and_the_files(self):
+        folder, archive = web.assemble("My Game", 'My <"Game"> & co', self.pack, self.temp / "out", template=self.template)
+        self.assertEqual(sorted(p.name for p in folder.iterdir()), sorted(
+            [".modot-build", "index.html", "My Game.js", "My Game.wasm", "My Game.pck", "My Game.audio.worklet.js"]))
+        html = (folder / "index.html").read_text()
+        self.assertNotIn("$GODOT", html)
+        self.assertIn("<title>My Game  co</title>", html)  # nothing in a title can open a tag
+        config = json.loads(re.search(r"GODOT_CONFIG = (\{.*?\});", html)[1])
+        self.assertEqual(config["executable"], "My Game")
+        self.assertEqual(config["fileSizes"], {"My Game.pck": 104, "My Game.wasm": 8})
+        self.assertIs(config["ensureCrossOriginIsolationHeaders"], False)
+        self.assertIn("T = false", html)
+        with zipfile.ZipFile(archive) as zipped:
+            self.assertEqual(zipped.namelist()[0], "index.html")  # flat, the page first
+            self.assertNotIn(".modot-build", zipped.namelist())
+            self.assertEqual(zipped.read("My Game.pck"), self.pack.read_bytes())
+
+    def test_threads_ask_for_the_isolation_headers(self):
+        folder, _ = web.assemble("g", "g", self.pack, self.temp / "out", threads=True, template=self.template)
+        html = (folder / "index.html").read_text()
+        self.assertIn("T = true", html)
+        self.assertTrue(json.loads(re.search(r"GODOT_CONFIG = (\{.*?\});", html)[1])["ensureCrossOriginIsolationHeaders"])
+
+    def test_a_template_that_is_not_one_is_refused(self):
+        bad = self.temp / "bad.zip"
+        with zipfile.ZipFile(bad, "w") as out:
+            out.writestr("readme.txt", "no")
+        with self.assertRaisesRegex(ModotError, "not a Godot web template"):
+            web.assemble("g", "g", self.pack, self.temp / "out", template=bad)
+
+    def test_a_missing_template_says_where_to_put_it(self):
+        with mock.patch.dict(os.environ, {"MODOT_WEB_TEMPLATE": ""}), \
+                mock.patch.object(web, "engine_folder", return_value=None), \
+                mock.patch.object(web, "find_importer", side_effect=ModotError("no Godot")):
+            with self.assertRaises(ModotError) as caught:
+                web.find_template()
+        self.assertIn("web_nothreads_release.zip", str(caught.exception))
+        self.assertIn("--web-template", str(caught.exception))
+        with self.assertRaisesRegex(ModotError, "is not a file"):
+            web.find_template(given=self.temp / "nope.zip")
+
+    def test_the_pack_does_not_replace_a_folder_modot_did_not_make(self):
+        (self.temp / "out/g-web").mkdir(parents=True)
+        with self.assertRaisesRegex(ModotError, "didn't make it"):
+            web.assemble("g", "g", self.pack, self.temp / "out", template=self.template)
+
+    def test_serve_sets_the_headers_and_the_wasm_type(self):
+        import threading
+        import urllib.request
+        folder, _ = web.assemble("g", "g", self.pack, self.temp / "out", template=self.template)
+        httpd = web.server(folder)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        self.addCleanup(httpd.server_close)
+        self.addCleanup(httpd.shutdown)
+        base = f"http://127.0.0.1:{httpd.server_address[1]}/"
+        for name, kind in (("", "text/html"), ("g.wasm", "application/wasm"), ("g.js", "text/javascript")):
+            with urllib.request.urlopen(base + name) as reply:
+                self.assertTrue(reply.headers["Content-Type"].startswith(kind), (name, reply.headers["Content-Type"]))
+                self.assertEqual(reply.headers["Cross-Origin-Opener-Policy"], "same-origin")
+                self.assertEqual(reply.headers["Cross-Origin-Embedder-Policy"], "require-corp")
+                self.assertEqual(reply.headers["Cache-Control"], "no-store")
+        with self.assertRaises(ModotError):
+            web.server(self.temp)  # no index.html there
+
+    def test_colours_are_counted_in_a_png(self):
+        def png(rows, kind):
+            def chunk(tag, body):
+                return struct.pack(">I", len(body)) + tag + body + struct.pack(">I", zlib.crc32(tag + body))
+            width, step = len(rows[0]), 3 if kind == 2 else 4
+            raw = b"".join(bytes([0]) + bytes(sum(([a & 255 for a in px] for px in row), [])) for row in rows)
+            return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, len(rows), 8, kind, 0, 0, 0)) \
+                + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+        flat = self.temp / "flat.png"
+        flat.write_bytes(png([[(0, 0, 0)] * 4] * 3, 2))
+        self.assertEqual(web.colours(flat), 1)
+        self.assertEqual(web.colours(self.temp / "game/project.godot"), 0)  # not a PNG
+
+    def test_the_words_are_checked(self):
+        def modot(*words):
+            done = subprocess.run([sys.executable, "-m", "modot", *words], capture_output=True, text=True, encoding="utf-8",
+                                  cwd=GAME.parent.parent)
+            return done.returncode, json.loads(done.stdout)
+        code, answer = modot("build", "--threads", "-p", str(self.game))
+        self.assertEqual(code, 1)
+        self.assertIn("add --web", answer["error"])
+        code, answer = modot("serve", str(self.temp))
+        self.assertEqual(code, 1)
+        self.assertIn("index.html", answer["error"])
+
+    def test_a_build_with_web_alone_makes_only_the_web_build(self):
+        with mock.patch.object(web, "check", return_value={"starts": True}) as looked, \
+                mock.patch.object(package, "make_pack", side_effect=lambda project, pack, opengl: (pack.write_bytes(b"GDPC"), "forward_plus")[1]) as packed:
+            result = package.build(self.game, ["web"], self.temp / "out", web={"template": self.template})
+        self.assertEqual(list(result["built"]), ["web"])
+        self.assertEqual(packed.call_args.args[2], True)  # the web has OpenGL only
+        entry = result["built"]["web"]
+        self.assertTrue(Path(entry["page"]).is_file() and Path(entry["zip"]).is_file())
+        self.assertEqual(entry["serve"], f"modot serve {entry['folder']}")
+        self.assertTrue(looked.called)
+        self.assertEqual(result["renderer"], "gl_compatibility")
+
+    def test_the_first_frame_is_seen_in_a_browser(self):
+        """The real thing: Godot's own template and a browser, where both are here."""
+        from modot.platform import find_browser
+        if not find_browser():
+            self.skipTest("no Chromium-based browser here (set MODOT_BROWSER)")
+        try:
+            real = web.find_template()
+        except ModotError:
+            self.skipTest("Godot's web export template isn't installed for this Godot (or set MODOT_WEB_TEMPLATE)")
+        result = package.build(self.game, ["web"], self.temp / "out", web={"template": real})
+        entry = result["built"]["web"]
+        self.assertIs(entry["starts"], True, entry)
+        self.assertGreater(entry["colours"], 1)
+        self.assertIn("Godot Engine", entry["console"][0])
 
 
 if __name__ == "__main__":

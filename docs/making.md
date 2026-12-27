@@ -132,6 +132,22 @@ A layout's size and place count in the window the game is shown in (`display/win
 | `modot import "art/*.png"` | Shows import settings |
 | `modot import "art/*.png" mipmaps/generate=true` | Changes them and imports again |
 
+### Games for the browser
+
+`modot build --web` makes `builds/<name>-web/` and `builds/<name>-web.zip` (the page, `.js`, `.wasm` and `.pck`),
+and loads the page in a headless browser to check that the game's first frame appears. Put the folder (or the unpacked
+zip) on any web server, or try it here:
+
+```
+modot build --web
+modot serve builds/mygame-web
+```
+
+It needs Godot's web export template, `web_nothreads_release.zip` for the Godot that makes the pack: install the export
+templates in the editor, or unpack that one file into `~/.local/share/godot/export_templates/<version>/` (see the
+[command reference](reference.md#build) for other places and for `--threads`). The default player is single-threaded, so
+no special headers are needed on the server.
+
 ### Models from scripts
 
 With [sculta](https://github.com/wrong-nebula/sculta) installed (a separate program, GPL-3.0), a model can be written

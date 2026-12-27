@@ -21,7 +21,8 @@ each do a whole job and report back what happened, as one line of JSON.
 | `doc` | Looks up Godot's classes, methods and properties, offline |
 | `new`, `edit`, `project` | Makes projects, and changes scenes, resources, settings and controls with Godot's own checks |
 | `move`, `uses`, `unused`, `import` | Moves files without breaking what points at them, and changes how art is imported |
-| `build` | Packages the finished game for Linux, Windows and macOS, and checks that it starts |
+| `build` | Packages the finished game for Linux, Windows and macOS, and (`--web`) for the browser, and checks that it starts |
+| `serve` | Serves a web build on this computer with the headers browsers need |
 | `export` | A release build of the project's own export preset, with Godot's export templates |
 
 The game keeps running but stays frozen between commands, so an agent never loses its place. Time
@@ -217,7 +218,7 @@ short functions to the game: see [Fitting a game](docs/fitting-a-game.md).
   add-on, or point `MODOT_GODOT` at a full Godot.
 - modot never opens an editor. An agent writes the game's files; modot runs, shows, tests,
   balances and packages them.
-- `build` covers games for desktop. For web, phones, icons and signing, use `modot export` with a preset and Godot's export templates.
+- `build` covers games for desktop, and with `--web` for the browser (the single-threaded player, so any web server works; `modot serve` is one that also sets the headers the threaded one needs). For phones, icons and signing, use `modot export` with a preset and Godot's export templates.
 - Invisible drawing uses OpenGL in software. Forward+ and Mobile games can look different from what
   players see, and 3D is slow. `--draw window` uses the real renderer and graphics card.
 - `look` finds nodes by itself. Things a game draws in code need [marks](docs/fitting-a-game.md#marks).

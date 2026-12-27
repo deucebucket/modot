@@ -436,7 +436,7 @@ See [Making a game from the command line](making.md).
 
 ## build
 
-`modot build [--for linux,linux-arm,windows,macos] [--out FOLDER] [--allow-unchecked]`
+`modot build [--for linux,linux-arm,windows,macos,web] [--web] [--threads] [--web-template ZIP] [--no-check] [--out FOLDER] [--allow-unchecked]`
 
 Packages the finished game for people to play. Without `--for`, it builds for this computer's system.
 Results go to `builds/` in the project, or to `--out`, replacing only folders modot made: for each system, a folder and a `.zip` of it.
@@ -461,9 +461,35 @@ You don't need export presets or Godot's export templates.
   the game is set to another. `renderer` in the answer names the one the built game uses.
 - `modot/`, `tests/` and `test/` are left out. JSON, text, CSV and config files are included. If the project
   has an `export_presets.cfg`, the first preset's own include and exclude filters are used as well.
-- **Not covered:** GDExtension plugins, custom icons, code signing and web or phone builds. Use
+- **`--web`** (or `--for web`) builds for the browser: `<name>-web/` with `index.html`, `<name>.js`, `<name>.wasm` and
+  `<name>.pck`, and `<name>-web.zip` holding the same files flat. Without `--for`, `--web` builds only that; add
+  `--for linux,windows` for both. The game is packed for the Compatibility renderer (OpenGL, which is all browsers
+  give). The player is Godot's own web export template, which modot renames and fills in as Godot's exporter does;
+  no editor and no export preset are needed. It is the **single-threaded** template (`web_nothreads_release.zip`),
+  which runs from any plain web server, with no COOP/COEP headers; `--threads` takes the threaded one
+  (`web_release.zip`), which only runs on a page served with `Cross-Origin-Opener-Policy: same-origin` and
+  `Cross-Origin-Embedder-Policy: require-corp` (and over https, or localhost).
+  The template is found in `--web-template`, then `MODOT_WEB_TEMPLATE`, then next to standalone modot, then in
+  Godot's export templates folder for the Godot that makes the pack (the editor's Manage Export Templates fills it;
+  or unpack `templates/web_nothreads_release.zip` from the export templates download there). Its version must be
+  that Godot's, or the pack won't load. Without it the error says where it looked.
+  The answer's `built.web` has `folder`, `page`, `zip`, `megabytes`, `threads`, `serve` and `starts`. `starts` is
+  checked by loading the page in a headless Chromium-based browser (`MODOT_BROWSER`, or Chrome, Chromium, Edge or
+  a Playwright download that modot finds) and seeing the engine's first console line and a first frame that isn't
+  one flat colour; `console`, `colours` and `errors` say what it saw. With no browser it says `not tried`;
+  `--no-check` skips it.
+- **Not covered:** GDExtension plugins, custom icons, code signing and phone builds. Use
   Godot's export for those. Windows and macOS warn players about
   unsigned games, and macOS games run on Apple's own chips, not Intel Macs.
+
+## serve
+
+`modot serve FOLDER [--port 8060] [--host 127.0.0.1]`
+
+Serves a web build (the `<name>-web` folder `modot build --web` made) until you stop it with Ctrl-C. It prints one
+JSON line first: `serving` (the address), `folder` and the `headers` it sets. It sets the COOP, COEP and CORP headers
+the threaded build needs, serves `.wasm` as `application/wasm`, and turns caching off so a new build shows at once.
+It needs no project. `--port 0` picks a free port. Only this computer can reach it unless `--host` says otherwise.
 
 ## export
 

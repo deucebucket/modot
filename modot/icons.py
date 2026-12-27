@@ -30,8 +30,12 @@ func _init() -> void:
 		return
 	var svg := source.get_extension().to_lower() == "svg"
 	var base := Image.new()
-	var error := base.load_svg_from_buffer(data, 1.0) if svg else base.load_from_buffer_any(data)
-	if error != OK or base.is_empty():
+	var error: int = OK
+	if svg:
+		error = base.load_svg_from_buffer(data, 1.0)
+	else:
+		base = Image.load_from_file(source)
+	if error != OK or base == null or base.is_empty():
 		push_error("cannot read the picture " + source)
 		quit(3)
 		return

@@ -542,6 +542,17 @@ class Playing(unittest.TestCase):
         self.assertIn("act(state)", str(caught["res://no_act_bot.gd"].exception))
         self.assertEqual(self.session.ask({"cmd": "play", "ticks": 2})["ticks"], 2)  # the game still plays
 
+    def test_eval_says_how_to_reach_the_tree(self):
+        """get_tree() in eval failed without a word on what to use, and a scene change left a confusing error."""
+        for name in ("menu", "win"):
+            (self.game / f"{name}.tscn").write_text(f'[gd_scene format=3]\n\n[node name="{name.title()}" type="Control"]\n')
+        self.session.start(scene="res://menu.tscn", code=True)
+        with self.assertRaises(ModotError) as caught:
+            self.session.ask({"cmd": "eval", "code": 'get_tree().change_scene_to_file("res://win.tscn")'})
+        self.assertIn("tree.change_scene_to_file", caught.exception.extra["hint"])
+        changed = self.session.ask({"cmd": "eval", "code": 'tree.change_scene_to_file("res://win.tscn")'})
+        self.assertNotIn("errors", changed)
+        self.assertEqual(changed["state"]["scene"], "res://win.tscn")
     def test_a_bot_on_a_menu_waits_quietly(self):
         """On a menu nothing is in the modot group. The bot used to get null and fail on every tick."""
         (self.game / "menu.tscn").write_text('[gd_scene format=3]\n\n[node name="Menu" type="Control"]\n')

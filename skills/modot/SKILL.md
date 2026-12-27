@@ -52,6 +52,9 @@ exit code is still 0. `error` (singular, exit code 1) means the command itself f
 | `try "data/x.json:id.field*=1.2" --for 3m` | Compare a data change on the same seeds. Leaves files alone |
 | `curve --bots idle,bot --seeds 1,2,3,4 --show time,level` | How whole runs unfold. A game that starts on a menu: add `--scene res://level.tscn` |
 | `test [name]` | Run the game's own tests in `res://tests`. Headless: check what is drawn with `start`, `eval` and `look` instead. A slow test sets its own limit with a line `# modot: limit 15m`; `# modot: not a test` keeps a helper script out |
+| `build [--for linux,windows,macos]` | Package the finished game. Check `starts` in the result. A download that doesn't match its checksum is refused |
+| `build --web` | Browser build: `builds/<name>-web/` and a zip; needs Godot's web export template; `starts` is checked in a headless browser (`--no-check` skips); `--threads` for the threaded player |
+| `serve builds/<name>-web` | Serve a web build with COOP/COEP headers (long-running) |
 | `build [--for linux,windows,macos]` | Package the finished game. Takes about 2 minutes (more the first time, for the download); progress lines go to stderr, stdout stays the one JSON object. Check `starts` in the result. A download that doesn't match its checksum is refused |
 | `export [preset] [--scene res://x.tscn]` | Release build of the project's own export preset (needs Godot's export templates) |
 | `log [--lines 40]` | The last lines the game printed, also after it ended |

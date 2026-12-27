@@ -479,11 +479,11 @@ def perform(args, project, session):
         return run_tests(project, args.tests, seconds(args.limit), args.jobs, args.arg, chosen_user_data(args))
     if args.command == "try":
         return trial.compare(project, args.change, args.seeds, round(seconds(args.time) * TICKS),
-                             args.bot, args.jobs, args.arg)
+                             args.bot, args.jobs, args.arg, args.scene)
     if args.command == "curve":
         bots = [b if b.startswith("res://") else f"res://modot/{b}.gd" for b in args.bots.split(",")]
         return trial.curve(project, bots, args.seeds, round(seconds(args.time) * TICKS),
-                           round(seconds(args.slice) * TICKS), args.show, args.jobs, args.arg)
+                           round(seconds(args.slice) * TICKS), args.show, args.jobs, args.arg, args.scene)
     if args.command == "debug":
         refuse_broken(project, session.folder, args.scene)
         return debug(args, project)
@@ -688,6 +688,7 @@ def build_parser():
     attempt.add_argument("--for", dest="time", default="3m")
     attempt.add_argument("--bot", default=DEFAULT_BOT)
     attempt.add_argument("--jobs", type=int, default=2, help="games to run at once")
+    attempt.add_argument("--scene", help="res:// path of the scene to play, such as the level when the game starts on a menu")
 
     many = commands.add_parser("curve", help="play many runs with different bots and show how they unfold")
     many.add_argument("--bots", default="bot", help="names in res://modot/, e.g. idle,sloppy,bot")
@@ -696,6 +697,7 @@ def build_parser():
     many.add_argument("--slice", default="30s")
     many.add_argument("--show", type=lambda s: s.split(","), default=[], help="only these metrics")
     many.add_argument("--jobs", type=int, default=2, help="games to run at once")
+    many.add_argument("--scene", help="res:// path of the scene to play, such as the level when the game starts on a menu")
 
     own = commands.add_parser("test", help="run the game's own test scripts in res://tests")
     own.add_argument("tests", nargs="*", help="only these, e.g. rules (default: all)")

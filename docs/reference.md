@@ -500,10 +500,14 @@ Don't stop it while the lines keep coming.
   or unpack `templates/web_nothreads_release.zip` from the export templates download there). Its version must be
   that Godot's, or the pack won't load. Without it the error says where it looked.
   The answer's `built.web` has `folder`, `page`, `zip`, `megabytes`, `threads`, `serve` and `starts`. `starts` is
-  checked by loading the page in a headless Chromium-based browser (`MODOT_BROWSER`, or Chrome, Chromium, Edge or
-  a Playwright download that modot finds) and seeing the engine's first console line and a first frame that isn't
-  one flat colour; `console`, `colours` and `errors` say what it saw. With no browser it says `not tried`;
-  `--no-check` skips it.
+  checked by loading the page in a headless Chromium-based browser and seeing the engine's first console line and a
+  first frame that isn't one flat colour; `console`, `colours` and `errors` say what it saw. With no browser it says
+  `not tried`; `--no-check` skips it. The browser is `MODOT_BROWSER` (a full path), or Chrome, Chromium or Edge found on
+  PATH as modot finds its other programs (one in the current folder or in the project is never used, so a game can't
+  bring its own), in a Playwright download, or in the usual place on macOS and Windows.
+  On Linux and macOS modot drives the browser over pipes (`--remote-debugging-pipe`): it opens no port, so no other
+  program can reach it. On Windows a pipe can't be handed to the browser that way, so there it listens for DevTools on
+  127.0.0.1 only, with a fresh profile, for the seconds the check runs. It only opens modot's own local server.
 - **Not covered:** GDExtension plugins, custom icons, code signing and phone builds. Use
   Godot's export for those. Windows and macOS warn players about
   unsigned games, and macOS games run on Apple's own chips, not Intel Macs.

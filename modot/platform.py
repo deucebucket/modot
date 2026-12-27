@@ -556,20 +556,31 @@ def detached():
     return {"start_new_session": True}
 
 
-def find_browser():
-    """A Chromium-based browser that can run headless, or None: MODOT_BROWSER, a known name on PATH, a Playwright
-    download, or the usual place of Chrome or Edge on macOS and Windows."""
-    found = [os.environ.get("MODOT_BROWSER")]
-    found += [shutil.which(name) for name in ("chromium", "chromium-browser", "google-chrome", "google-chrome-stable",
-                                              "chrome", "msedge", "microsoft-edge")]
+def find_browser(project=None):
+    """A Chromium-based browser that can run headless, as a full path, or None: MODOT_BROWSER (a full path), then a known
+    name on PATH, a Playwright download, or the usual place of Chrome or Edge on macOS and Windows. PATH is searched as
+    for the other programs (find_program): a browser in the current folder or in the project is passed over, so a game
+    can't bring its own."""
+    chosen = os.environ.get("MODOT_BROWSER")
+    if chosen:
+        if not os.path.isabs(chosen):
+            raise ModotError(f"MODOT_BROWSER must be a full path to the program, not {chosen}.")
+        if not runnable(chosen):
+            raise ModotError(f"MODOT_BROWSER is set to {chosen}, which is not a program that can be run.")
+        return chosen
     cache = os.environ.get("PLAYWRIGHT_BROWSERS_PATH") or (
         Path.home() / ("Library/Caches" if MAC else "AppData/Local" if WINDOWS else ".cache") / "ms-playwright")
-    found += [str(p) for pattern in ("chromium-*/chrome-linux*/chrome", "chromium-*/chrome-mac*/Chromium.app/Contents/MacOS/Chromium",
-                                     "chromium-*/chrome-win*/chrome.exe") for p in sorted(Path(cache).glob(pattern), reverse=True)]
+    also = [str(p) for pattern in ("chromium-*/chrome-linux*/chrome", "chromium-*/chrome-mac*/Chromium.app/Contents/MacOS/Chromium",
+                                   "chromium-*/chrome-win*/chrome.exe") for p in sorted(Path(cache).glob(pattern), reverse=True)]
     if MAC:
-        found += ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Chromium.app/Contents/MacOS/Chromium"]
+        also += ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Chromium.app/Contents/MacOS/Chromium"]
     if WINDOWS:
         for root in (os.environ.get("PROGRAMFILES"), os.environ.get("PROGRAMFILES(X86)"), os.environ.get("LOCALAPPDATA")):
             if root:
-                found += [str(Path(root) / "Google/Chrome/Application/chrome.exe"), str(Path(root) / "Microsoft/Edge/Application/msedge.exe")]
-    return next((c for c in found if c and runnable(c)), None)
+                also += [str(Path(root) / "Google/Chrome/Application/chrome.exe"), str(Path(root) / "Microsoft/Edge/Application/msedge.exe")]
+    names = ("chromium", "chromium-browser", "google-chrome", "google-chrome-stable", "chrome", "msedge", "microsoft-edge")
+    for name in names[:-1]:
+        found = find_program(name, project)
+        if found:
+            return found
+    return find_program(names[-1], project, also=also)

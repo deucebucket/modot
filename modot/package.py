@@ -379,7 +379,7 @@ def build(project, systems, out, unchecked=False, web=None):
                                               "threads": bool(web.get("threads")), "serve": f"modot serve {folder}"}
             if web.get("check", True):
                 progress("trying it in a browser")
-            entry.update(web_build.check(folder) if web.get("check", True) else {"starts": "not tried: --no-check"})
+            entry.update(web_build.check(folder, project=project) if web.get("check", True) else {"starts": "not tried: --no-check"})
             if entry["starts"] is False:
                 result["ok"] = False
     if notes:

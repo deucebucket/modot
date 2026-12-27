@@ -20,7 +20,7 @@ from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from .platform import ModotError, engine_folder, find_browser, find_importer, game_environment
+from .platform import WINDOWS, ModotError, engine_folder, find_browser, find_importer, game_environment
 
 # Headers that make a page cross-origin isolated, which the threaded template needs (SharedArrayBuffer). The default
 # single-threaded template needs none of them, so it runs behind any plain web server; serving with them costs nothing.
@@ -188,8 +188,66 @@ def colours(png):
     return len(seen)
 
 
-class Socket:
-    """The little of a WebSocket (RFC 6455) that talking to a browser's DevTools needs: text messages, no extensions."""
+class Link:
+    """What talking to a browser over the DevTools protocol needs: commands with an id, events that come between."""
+    session = None  # set when the link is to the whole browser, and a page is reached through a session
+    next_id = 0
+
+    def call(self, method, params=None, seen=None, wait=30):
+        """Sends one command and returns its result; events that come before it go to the list `seen`."""
+        self.next_id += 1
+        message = {"id": self.next_id, "method": method, "params": params or {}}
+        if self.session:
+            message["sessionId"] = self.session
+        self.send(json.dumps(message))
+        give_up = time.monotonic() + wait
+        while True:
+            reply = json.loads(self.receive(max(0.1, give_up - time.monotonic())))
+            if reply.get("id") == self.next_id:
+                if "error" in reply:
+                    raise ModotError(f"The browser refused {method}: {reply['error'].get('message')}")
+                return reply.get("result", {})
+            if seen is not None:
+                seen.append(reply)
+
+
+class Pipe(Link):
+    """DevTools over two pipes, which the browser reads and writes as its file descriptors 3 and 4 (null-terminated JSON).
+    No port is opened, so no other program can reach the browser while it runs."""
+
+    def __init__(self, to_browser, from_browser):
+        self.out, self.into = from_browser, to_browser
+        self.buffer = b""
+
+    def send(self, text):
+        os.write(self.into, text.encode() + b"\0")
+
+    def receive(self, wait):
+        import select
+        give_up = time.monotonic() + wait
+        while b"\0" not in self.buffer:
+            left = give_up - time.monotonic()
+            if left <= 0 or not select.select([self.out], [], [], left)[0]:
+                raise TimeoutError("no answer from the browser")
+            chunk = os.read(self.out, 1 << 16)
+            if not chunk:
+                raise ModotError("The browser closed the DevTools connection.")
+            self.buffer += chunk
+        message, self.buffer = self.buffer.split(b"\0", 1)
+        return message.decode("utf-8", errors="replace")
+
+    def close(self):
+        for fd in (self.out, self.into):
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+
+class Socket(Link):
+    """The little of a WebSocket (RFC 6455) that DevTools needs: text messages, no extensions. Only where a pipe can't be
+    given to the browser (Windows): the browser then listens on 127.0.0.1 for as long as the check runs, with a profile
+    made for it alone."""
 
     def __init__(self, port, path, timeout=10):
         self.sock = socket.create_connection(("127.0.0.1", port), timeout=timeout)
@@ -205,7 +263,6 @@ class Socket:
         if b" 101 " not in head.split(b"\r\n")[0]:
             raise ModotError("The browser refused the DevTools connection.", said=head[:200].decode("latin-1"))
         self.rest = head.split(b"\r\n\r\n", 1)[1]
-        self.next_id = 0
 
     def _read(self, count):
         while len(self.rest) < count:
@@ -224,8 +281,8 @@ class Socket:
                                 if size < 65536 else bytes([0x80 | 127]) + struct.pack(">Q", size))
         self.sock.sendall(head + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(data)))
 
-    def receive(self):
-        """The next message, as text. Raises TimeoutError when none comes within the socket's timeout."""
+    def receive(self, wait):
+        self.sock.settimeout(wait)
         message = b""
         while True:
             first, second = self._read(2)
@@ -242,20 +299,6 @@ class Socket:
                 if first & 128:
                     return message.decode("utf-8", errors="replace")
 
-    def call(self, method, params=None, seen=None, wait=30):
-        """Sends one command and returns its result; events that come before it go to the list `seen`."""
-        self.next_id += 1
-        self.send(json.dumps({"id": self.next_id, "method": method, "params": params or {}}))
-        self.sock.settimeout(wait)
-        while True:
-            reply = json.loads(self.receive())
-            if reply.get("id") == self.next_id:
-                if "error" in reply:
-                    raise ModotError(f"The browser refused {method}: {reply['error'].get('message')}")
-                return reply.get("result", {})
-            if seen is not None:
-                seen.append(reply)
-
     def close(self):
         try:
             self.sock.close()
@@ -263,45 +306,83 @@ class Socket:
             pass
 
 
+def launch(command, temp):
+    """Starts the browser with DevTools. On Linux and macOS it speaks over pipes (--remote-debugging-pipe, descriptors 3
+    and 4), so there is no port. On Windows a pipe can't be handed over that way, so it listens on 127.0.0.1 only, with the
+    fresh profile in `temp`. Returns the process and the way to reach it once it is up (a function returning a Link)."""
+    if WINDOWS:
+        started = subprocess.Popen([command[0], "--remote-debugging-port=0", "--remote-debugging-address=127.0.0.1", *command[1:]],
+                                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=game_environment())
+
+        def connect():
+            port_file, give_up = Path(temp) / "profile/DevToolsActivePort", time.monotonic() + 30
+            while time.monotonic() < give_up and not (port_file.is_file() and len(port_file.read_text().split()) >= 2):
+                if started.poll() is not None:
+                    raise ModotError("the browser stopped at once")
+                time.sleep(0.2)
+            if not port_file.is_file():
+                raise ModotError("the browser did not open its DevTools port")
+            port = int(port_file.read_text().split()[0])
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list", timeout=10) as reply:
+                tab = next(t for t in json.load(reply) if t.get("type") == "page")
+            return Socket(port, tab["webSocketDebuggerUrl"].split(str(port), 1)[1])
+        return started, connect
+    import fcntl
+    commands_read, commands_write = os.pipe()
+    answers_read, answers_write = os.pipe()
+    high = [fcntl.fcntl(fd, fcntl.F_DUPFD, 10) for fd in (commands_read, answers_write)]  # clear of 3 and 4, which the shell sets up
+    for fd in (commands_read, answers_write):
+        os.close(fd)
+    try:
+        started = subprocess.Popen(["/bin/sh", "-c", 'exec "$@" 3<&10 4>&11 10<&- 11<&-', "sh", command[0],
+                                    "--remote-debugging-pipe", *command[1:]], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                   stderr=subprocess.DEVNULL, env=game_environment(), pass_fds=high)
+    finally:
+        for fd in high:
+            os.close(fd)
+    os.set_inheritable(commands_write, False)
+    os.set_inheritable(answers_read, False)
+
+    def connect():
+        link = Pipe(commands_write, answers_read)
+        target = link.call("Target.createTarget", {"url": "about:blank"})["targetId"]
+        link.session = link.call("Target.attachToTarget", {"targetId": target, "flatten": True})["sessionId"]
+        return link
+    return started, connect
+
+
 LOADED = "document.getElementById('status') === null"  # Godot's page removes its loading overlay once the game runs
 
 
-def check(folder, wait=90, size=(640, 384)):
+def check(folder, wait=90, size=(640, 384), project=None):
     """Loads the build in a headless Chromium-based browser, behind modot's own server, and sees the first frame: the
     page says the game is running (Godot's loading bar is gone), the engine printed its banner, and a picture of the
-    page is more than one flat colour. `wait` is seconds to give a slow computer. Returns what it saw, or why not."""
-    browser = find_browser()
+    page is more than one flat colour. `wait` is seconds to give a slow computer. Returns what it saw, or why not.
+    `project` is where the browser must not be found (a game can't bring its own)."""
+    browser = find_browser(project)
     if not browser:
-        return {"starts": "not tried: no browser found. Install Chrome or Chromium, or set MODOT_BROWSER to it."}
+        return {"starts": "not tried: no browser found. Install Chrome or Chromium, or set MODOT_BROWSER to it (a full path)."}
     httpd = server(folder)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    seen, banner, errors, shot = [], [], [], None
+    seen, banner, errors, shot, loaded = [], [], [], None, False
     try:
         with tempfile.TemporaryDirectory(prefix="modot-web-", ignore_cleanup_errors=True) as temp:
-            command = [browser, "--headless=new", "--remote-debugging-port=0", f"--user-data-dir={temp}/profile",
+            command = [browser, "--headless=new", f"--user-data-dir={temp}/profile",
                        "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist", "--mute-audio",
                        "--autoplay-policy=no-user-gesture-required", "--no-first-run", "--disable-extensions",
                        "--hide-scrollbars", f"--window-size={size[0]},{size[1]}", "about:blank"]
             if hasattr(os, "geteuid") and os.geteuid() == 0:
                 command.insert(1, "--no-sandbox")  # Chrome refuses to start as root otherwise
-            started = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                       env=game_environment())
+            started, connect = launch(command, temp)
             link = None
             try:
-                port_file, give_up = Path(temp) / "profile/DevToolsActivePort", time.monotonic() + 30
-                while time.monotonic() < give_up and not (port_file.is_file() and len(port_file.read_text().split()) >= 2):
-                    if started.poll() is not None:
-                        return {"starts": False, "error": "the browser stopped at once"}
-                    time.sleep(0.2)
-                if not port_file.is_file():
-                    return {"starts": False, "error": "the browser did not open its DevTools port"}
-                port = int(port_file.read_text().split()[0])
-                with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list", timeout=10) as reply:
-                    tab = next(t for t in json.load(reply) if t.get("type") == "page")
-                link = Socket(port, tab["webSocketDebuggerUrl"].split(str(port), 1)[1])
+                try:
+                    link = connect()
+                except ModotError as error:
+                    return {"starts": False, "error": str(error)}
                 link.call("Runtime.enable", seen=seen)
                 link.call("Page.navigate", {"url": f"http://127.0.0.1:{httpd.server_address[1]}/"}, seen)
-                loaded, give_up = False, time.monotonic() + wait
+                give_up = time.monotonic() + wait
                 while time.monotonic() < give_up and not loaded:
                     time.sleep(1)
                     try:  # while the engine starts, the page's thread is busy and may not answer for a while

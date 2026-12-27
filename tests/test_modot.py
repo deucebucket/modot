@@ -3400,11 +3400,88 @@ class WebBuilds(unittest.TestCase):
             real = web.find_template()
         except ModotError:
             self.skipTest("Godot's web export template isn't installed for this Godot (or set MODOT_WEB_TEMPLATE)")
-        result = package.build(self.game, ["web"], self.temp / "out", web={"template": real})
+        listening, started = [], []
+        real_launch, real_colours = web.launch, web.colours
+
+        def launch(*words):
+            process, connect = real_launch(*words)
+            started.append(process.pid)
+            return process, connect
+
+        def colours(png):  # the browser is still running here
+            listening.extend(self.browser_listening(started[0]))
+            return real_colours(png)
+        with mock.patch.object(web, "launch", launch), mock.patch.object(web, "colours", colours):
+            result = package.build(self.game, ["web"], self.temp / "out", web={"template": real})
         entry = result["built"]["web"]
         self.assertIs(entry["starts"], True, entry)
         self.assertGreater(entry["colours"], 1)
         self.assertIn("Godot Engine", entry["console"][0])
+        self.assertEqual(listening, [], "the browser listened on a port, which another program could use to drive it")
+
+    @staticmethod
+    def browser_listening(pid):
+        """Listening TCP sockets held by the browser and its children (Linux only; nothing elsewhere)."""
+        proc = Path("/proc")
+        if not (proc / "net/tcp").is_file():
+            return []
+        inodes = set()
+        for table in ("net/tcp", "net/tcp6"):
+            if (proc / table).is_file():
+                for line in (proc / table).read_text().splitlines()[1:]:
+                    fields = line.split()
+                    if fields[3] == "0A":
+                        inodes.add(fields[9])
+        tree, parents = {pid}, {}
+        for entry in proc.iterdir():
+            if entry.name.isdigit():
+                try:
+                    parents[int(entry.name)] = int((entry / "stat").read_text().rsplit(")", 1)[1].split()[1])
+                except (OSError, ValueError, IndexError):
+                    pass
+        grew = True
+        while grew:
+            grew = False
+            for child, parent in parents.items():
+                if parent in tree and child not in tree:
+                    tree.add(child)
+                    grew = True
+        held = []
+        for member in tree:
+            try:
+                for fd in (proc / str(member) / "fd").iterdir():
+                    target = os.readlink(fd)
+                    if target.startswith("socket:[") and target[8:-1] in inodes:
+                        held.append(target)
+            except OSError:
+                pass
+        return held
+
+    def test_a_browser_in_the_project_is_not_used(self):
+        """A game can't bring its own browser: not on PATH inside the project, not in the current folder."""
+        from modot.platform import find_browser
+        fake = self.game / "bin"
+        fake.mkdir()
+        name = "chromium.bat" if sys.platform == "win32" else "chromium"
+        (fake / name).write_text("#!/bin/sh\nexit 0\n")
+        (fake / name).chmod(0o755)
+        empty = self.temp / "home"
+        empty.mkdir()
+        with mock.patch.dict(os.environ, {"PATH": str(fake) + os.pathsep + str(self.temp / "nothing"), "MODOT_BROWSER": "",
+                                          "PLAYWRIGHT_BROWSERS_PATH": str(empty), "PROGRAMFILES": "", "PROGRAMFILES(X86)": "",
+                                          "LOCALAPPDATA": ""}), \
+                mock.patch("pathlib.Path.home", return_value=empty), mock.patch("modot.platform.MAC", False):
+            self.assertIsNone(find_browser(self.game))
+            self.assertTrue(web.check(self.temp, project=self.game)["starts"].startswith("not tried"))
+
+    def test_the_browser_variable_must_be_a_full_path(self):
+        from modot.platform import find_browser
+        with mock.patch.dict(os.environ, {"MODOT_BROWSER": "chromium"}):
+            with self.assertRaisesRegex(ModotError, "full path"):
+                find_browser()
+        with mock.patch.dict(os.environ, {"MODOT_BROWSER": str(self.temp / "nope")}):
+            with self.assertRaisesRegex(ModotError, "not a program"):
+                find_browser()
 
 
 if __name__ == "__main__":

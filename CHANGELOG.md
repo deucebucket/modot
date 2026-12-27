@@ -8,6 +8,9 @@ What is planned is in the [milestones](https://github.com/deucebucket/modot/mile
 - **Art and sound from code:** making.md has a recipe: a tool script that draws a PNG and writes WAVs, run with
   `eval`, and music set to loop through `modot import`. `eval` with `get_tree()` or `get_node()` says in `hint` to
   use `tree`, `root` and `$Name`, and after a scene change it answers with the new scene, without a stray error.
+- **`look --marks` on busy levels:** nodes made in code without a name (`@Sprite2D@534`) get no box, and the
+  answer counts them in `unmarked`. `--marks Player,Ghost*,enemies,Area2D` boxes only those names, groups or
+  classes. A node to zoom in on now goes before `--marks`: `look Player --marks`.
 - **Bots in games that start on a menu:** with nothing in the `modot` group, a bot is no longer called with
   `null`; it holds nothing and waits, and `play`, `try` and `curve` say so in `bot_waited`. `try` and `curve` take
   `--scene`, to start in the level. fitting-a-game.md has the ways to get a bot past a menu.

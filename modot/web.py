@@ -330,11 +330,11 @@ def launch(command, temp):
     import fcntl
     commands_read, commands_write = os.pipe()
     answers_read, answers_write = os.pipe()
-    high = [fcntl.fcntl(fd, fcntl.F_DUPFD, 10) for fd in (commands_read, answers_write)]  # clear of 3 and 4, which the shell sets up
+    high = [fcntl.fcntl(fd, fcntl.F_DUPFD, 10) for fd in (commands_read, answers_write)]  # clear of 3 and 4, which the shell sets up; the shell is told which numbers they got
     for fd in (commands_read, answers_write):
         os.close(fd)
     try:
-        started = subprocess.Popen(["/bin/sh", "-c", 'exec "$@" 3<&10 4>&11 10<&- 11<&-', "sh", command[0],
+        started = subprocess.Popen(["/bin/sh", "-c", 'exec "$@" 3<&%d 4>&%d %d<&- %d<&-' % (high[0], high[1], high[0], high[1]), "sh", command[0],
                                     "--remote-debugging-pipe", *command[1:]], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                    stderr=subprocess.DEVNULL, env=game_environment(), pass_fds=high)
     finally:

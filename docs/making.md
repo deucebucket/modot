@@ -134,7 +134,7 @@ A layout's size and place count in the window the game is shown in (`display/win
 
 ### Icon and version
 
-Set them in the project, and every `modot build` uses them: `modot project set application/config/icon res://icon.png`,
+Set them in the project, and every `modot build` uses them: `modot project "set application/config/icon = \"res://icon.png\""`,
 `application/config/version` and, for the file properties on Windows, `application/config/description`. The icon becomes
 the Windows program's icon, the macOS app's icon, a `.desktop` file with an icon on Linux, and the web page's favicon;
 the version shows in Windows file properties and in the macOS app. See the [command reference](reference.md#build).

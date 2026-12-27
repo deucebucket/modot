@@ -8,6 +8,9 @@ What is planned is in the [milestones](https://github.com/deucebucket/modot/mile
 - **`modot build --web`** builds a game for the browser with Godot's single-threaded web template (any plain web
   server runs it; `--threads` takes the threaded one), a folder and a zip, and loads it in a headless browser to see
   the first frame. **`modot serve`** serves it with the COOP and COEP headers the threaded build needs.
+- **Bots in games that start on a menu:** with nothing in the `modot` group, a bot is no longer called with
+  `null`; it holds nothing and waits, and `play`, `try` and `curve` say so in `bot_waited`. `try` and `curve` take
+  `--scene`, to start in the level. fitting-a-game.md has the ways to get a bot past a menu.
 - **Hearing the game:** `play`, `film`, `profile`, `do` and `eval` list in `sounds` each sound that played: its
   stream, bus, volume and whether it loops, and `silent` (muted bus, -60 dB or less) or `loud` (above 0 dB
   after its buses). `check` lists `quiet_sounds`: players in scenes nobody would hear or whose bus doesn't exist,

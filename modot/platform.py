@@ -449,9 +449,25 @@ def gone(pid, seconds=5):
             return True
         except PermissionError:
             return False  # someone else's process now has that number
+        if _zombie(pid):
+            return True  # ended, but nobody has waited for it (a container whose first process doesn't)
         if time.monotonic() > deadline:
             return False
         time.sleep(0.05)
+
+
+def _zombie(pid):
+    """True if the process has ended but is still listed because its parent hasn't waited for it."""
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text()
+        return stat.rpartition(")")[2].split()[0] == "Z"  # the name in front may hold spaces and brackets
+    except (OSError, IndexError):
+        pass
+    try:
+        listed = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True)
+    except OSError:
+        return False
+    return listed.returncode == 0 and listed.stdout.strip().startswith("Z")
 
 
 def _open_process(pid, access):

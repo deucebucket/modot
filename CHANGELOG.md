@@ -5,6 +5,9 @@ What is planned is in the [milestones](https://github.com/deucebucket/modot/mile
 
 ## Unreleased
 
+- **A game that ended but is still listed as defunct counts as ended**, so `stop` and `start` no longer say they
+  could not end it in a container whose first process doesn't reap children (use `--init` there). Docs: where
+  `--replace` goes, how to remove the starter files `modot new` leaves, `curl` and `ca-certificates` on a bare Linux.
 - **Art and sound from code:** making.md has a recipe: a tool script that draws a PNG and writes WAVs, run with
   `eval`, and music set to loop through `modot import`. `eval` with `get_tree()` or `get_node()` says in `hint` to
   use `tree`, `root` and `$Name`, and after a scene change it answers with the new scene, without a stray error.

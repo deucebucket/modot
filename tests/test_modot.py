@@ -317,6 +317,26 @@ class Playing(unittest.TestCase):
         state = self.session.ask({"cmd": "play", "ticks": 60})["state"]
         self.assertEqual((state["pads"], state["hidden"]), (0, True))
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "a zombie is read from /proc, which only Linux has")
+    def test_a_process_nobody_waited_for_counts_as_ended(self):
+        """In a container whose first process doesn't reap children, a stopped game stays listed as defunct."""
+        script = ("import subprocess, sys, time\n"
+                  "child = subprocess.Popen([sys.executable, '-c', 'pass'])\n"
+                  "print(child.pid, flush=True)\n"
+                  "time.sleep(60)\n")  # the parent never waits for its child
+        parent = subprocess.Popen([sys.executable, "-c", script], stdout=subprocess.PIPE, text=True)
+        try:
+            child = int(parent.stdout.readline())
+            for _ in range(100):  # until the child has ended
+                if Path(f"/proc/{child}/stat").read_text().rpartition(")")[2].split()[0] == "Z":
+                    break
+                time.sleep(0.05)
+            self.assertTrue(Path(f"/proc/{child}").exists())  # still listed
+            self.assertTrue(gone(child, 1))
+        finally:
+            parent.kill()
+            parent.wait()
+
     @unittest.skipUnless(sys.platform.startswith("linux"), "reads the command line from /proc, which only Linux has")
     def test_the_token_is_not_on_the_command_line(self):
         self.session.start()

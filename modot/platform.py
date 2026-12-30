@@ -52,6 +52,16 @@ def picture_folder():
     return Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "modot"
 
 
+def editor_config_dir():
+    """Where Godot keeps editor_settings-*.tres. On Linux that is the XDG config directory, separate from
+    export templates. On macOS and Windows it is the same folder as the templates."""
+    if WINDOWS:
+        return Path(os.environ.get("APPDATA") or Path.home() / "AppData/Roaming") / "Godot"
+    if MAC:
+        return Path.home() / "Library/Application Support/Godot"
+    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "godot"
+
+
 def session_folder(project):
     """A private folder for one project's running game, which holds the token that commands it."""
     digest = hashlib.sha256(str(project).encode()).hexdigest()[:8]

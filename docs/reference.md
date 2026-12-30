@@ -555,6 +555,12 @@ and needs a full Godot with Godot's export templates; standalone modot's players
 - For Linux, Windows and macOS presets, modot looks for the template first. When it is missing, the error names the
   file and the folder Godot looks in. Install them from the editor (Editor > Manage Export Templates), or unpack
   the export templates download there. A preset's own custom template is used as it is.
+- An Android preset needs `android_release.apk` or `android_source.zip` in that same templates folder. When the
+  editor has no JDK or Android SDK path saved, the export uses `JAVA_HOME` (or `javac` on PATH) and `ANDROID_HOME`
+  (or `ANDROID_SDK_ROOT`) for that run only, and leaves the saved settings as they were. Install a JDK and the
+  Android SDK, and set those, when the paths can't be found.
+- A release keystore is read from `GODOT_ANDROID_KEYSTORE_RELEASE_PATH`, `GODOT_ANDROID_KEYSTORE_RELEASE_USER` and
+  `GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD`. modot does not make one.
 - A release build takes no scene on its command line. `--scene` writes an `override.cfg` beside the program that
   sets the main scene, so the same build starts another scene. Not for macOS apps.
 - `build` is the other way: no presets and no templates, modot's small players, and it checks that the game starts.

@@ -2426,6 +2426,212 @@ class Building(unittest.TestCase):
         self.assertIn("windows", caught.exception.extra["options"])
 
 
+class AndroidExport(unittest.TestCase):
+    """Android presets: the template, and JDK and SDK paths, without launching Godot or touching real editor settings."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.temp = Path(temp.name)
+        self._guard_real_editor_settings()
+
+    def _guard_real_editor_settings(self):
+        """Put back the developer machine's editor settings if a test touches them. Tests use a temp config."""
+        if sys.platform == "win32":
+            folder = Path(os.environ.get("APPDATA") or Path.home() / "AppData/Roaming") / "Godot"
+        elif sys.platform == "darwin":
+            folder = Path.home() / "Library/Application Support/Godot"
+        else:
+            folder = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "godot"
+        before = {path: path.read_bytes() for path in folder.glob("editor_settings-*.tres")} if folder.is_dir() else {}
+
+        def restore():
+            if not folder.exists():
+                return
+            for path, data in before.items():
+                path.write_bytes(data)
+            for path in folder.glob("editor_settings-*.tres"):
+                if path not in before:
+                    path.unlink()
+
+        self.addCleanup(restore)
+
+    def project(self):
+        game = self.temp / "tiny"
+        game.mkdir()
+        (game / "project.godot").write_text('config_version=5\n\n[application]\n\nconfig/name="Tiny"\n'
+                                            'run/main_scene="res://a.tscn"\n')
+        (game / "export_presets.cfg").write_text(
+            '[preset.0]\n\nname="Phone"\nplatform="Android"\nrunnable=true\nexport_filter="all_resources"\n'
+            'include_filter=""\nexclude_filter=""\nexport_path=""\n\n[preset.0.options]\n\n'
+            'custom_template/release=""\n')
+        return game
+
+    def godot(self):
+        program = self.temp / "godot-bin"
+        program.write_text("")
+        program.chmod(0o755)
+        return program
+
+    def roots(self):
+        """Temp config and data directories, and the environment that points Godot at them."""
+        if sys.platform == "win32":
+            root = self.temp / "appdata"
+            return root, root, {"APPDATA": str(root)}
+        if sys.platform == "darwin":
+            root = self.temp / "home"
+            return root, root, {"HOME": str(root)}
+        config, data = self.temp / "config", self.temp / "data"
+        return config, data, {"XDG_CONFIG_HOME": str(config), "XDG_DATA_HOME": str(data)}
+
+    def template_dir(self, data):
+        if sys.platform == "win32":
+            folder = data / "Godot" / "export_templates" / "4.8.stable"
+        elif sys.platform == "darwin":
+            folder = data / "Library" / "Application Support" / "Godot" / "export_templates" / "4.8.stable"
+        else:
+            folder = data / "godot" / "export_templates" / "4.8.stable"
+        folder.mkdir(parents=True, exist_ok=True)
+        return folder
+
+    def settings_file(self, config):
+        if sys.platform == "win32":
+            folder = config / "Godot"
+        elif sys.platform == "darwin":
+            folder = config / "Library" / "Application Support" / "Godot"
+        else:
+            folder = config / "godot"
+        return folder / "editor_settings-4.8.tres"
+
+    def settings_godot_reads(self, env):
+        if sys.platform == "win32":
+            return self.settings_file(Path(env["APPDATA"]))
+        if sys.platform == "darwin":
+            return self.settings_file(Path(env["HOME"]))
+        return self.settings_file(Path(env["XDG_CONFIG_HOME"]))
+
+    def jdk_and_sdk(self):
+        jdk, sdk = self.temp / "jdk", self.temp / "sdk"
+        (jdk / "bin").mkdir(parents=True)
+        (jdk / "bin" / "javac").write_text("")
+        sdk.mkdir()
+        return jdk, sdk
+
+    def fake_run(self, seen, export=True):
+        def fake_run(args, **kwargs):
+            args = [str(part) for part in args]
+            if "--version" in args:
+                return subprocess.CompletedProcess(args, 0, stdout="4.8.stable.official\n")
+            if not export:
+                raise AssertionError(args)
+            run_env = kwargs.get("env") or {}
+            seen["env"] = run_env
+            seen["text"] = self.settings_godot_reads(run_env).read_text(encoding="utf-8")
+            return subprocess.CompletedProcess(args, 1, stdout="")
+
+        return fake_run
+
+    def test_android_export_says_when_the_template_is_missing(self):
+        game = self.project()
+        _config, data, roots = self.roots()
+        env = {"MODOT_GODOT": str(self.godot()), **roots}
+        with mock.patch.dict(os.environ, env), mock.patch("modot.exporting.subprocess.run", side_effect=self.fake_run({}, export=False)):
+            with self.assertRaises(ModotError) as caught:
+                exporting.export(game, "Phone")
+        self.assertIn("android_release.apk", str(caught.exception))
+        self.assertIn("android_source.zip", str(caught.exception))
+        self.assertIn(str(data), str(caught.exception))
+
+    def test_android_export_fills_blank_sdk_paths_from_the_environment(self):
+        game = self.project()
+        config, data, roots = self.roots()
+        (self.template_dir(data) / "android_release.apk").write_bytes(b"apk")
+        jdk, sdk = self.jdk_and_sdk()
+        settings = self.settings_file(config)
+        original = ('[gd_resource type="EditorSettings" format=3]\n\n[resource]\n'
+                    'interface/theme/base_color = Color(0, 0, 0, 1)\n'
+                    'export/android/java_sdk_path = ""\n'
+                    'export/android/android_sdk_path = ""\n')
+        settings.parent.mkdir(parents=True, exist_ok=True)
+        settings.write_text(original, encoding="utf-8")
+        before = settings.read_bytes()
+        seen = {}
+        env = {"MODOT_GODOT": str(self.godot()), "JAVA_HOME": str(jdk), "ANDROID_HOME": str(sdk), **roots}
+
+        def fake_run(args, **kwargs):
+            args = [str(part) for part in args]
+            if "--version" in args:
+                return subprocess.CompletedProcess(args, 0, stdout="4.8.stable.official\n")
+            run_env = kwargs.get("env") or {}
+            seen["env"] = run_env
+            seen["text"] = self.settings_godot_reads(run_env).read_text(encoding="utf-8")
+            seen["user_during"] = settings.read_bytes()
+            return subprocess.CompletedProcess(args, 1, stdout="")
+
+        with mock.patch.dict(os.environ, env), mock.patch("modot.exporting.subprocess.run", side_effect=fake_run):
+            with self.assertRaises(ModotError):
+                exporting.export(game, "Phone")
+        self.assertEqual(settings.read_bytes(), before)
+        text = seen["text"]
+        self.assertIn(f"export/android/java_sdk_path = {exporting._godot_string(jdk)}", text)
+        self.assertIn(f"export/android/android_sdk_path = {exporting._godot_string(sdk)}", text)
+        self.assertIn("interface/theme/base_color = Color(0, 0, 0, 1)", text)
+        if sys.platform in ("win32", "darwin"):
+            key = "APPDATA" if sys.platform == "win32" else "HOME"
+            self.assertEqual(seen["env"].get(key), env[key])
+        else:
+            self.assertNotEqual(seen["env"].get("XDG_CONFIG_HOME"), env["XDG_CONFIG_HOME"])
+            self.assertEqual(seen["env"].get("HOME"), os.environ.get("HOME"))
+            self.assertEqual(seen["user_during"], before)
+            self.assertNotEqual(self.settings_godot_reads(seen["env"]), settings)
+
+    def test_android_export_keeps_sdk_paths_already_saved(self):
+        game = self.project()
+        config, data, roots = self.roots()
+        (self.template_dir(data) / "android_release.apk").write_bytes(b"apk")
+        jdk, sdk = self.jdk_and_sdk()
+        settings = self.settings_file(config)
+        original = ('[gd_resource type="EditorSettings" format=3]\n\n[resource]\n'
+                    'export/android/java_sdk_path = "/already/jdk"\n'
+                    'export/android/android_sdk_path = "/already/sdk"\n'
+                    'export/android/debug_keystore_pass = "android"\n')
+        settings.parent.mkdir(parents=True, exist_ok=True)
+        settings.write_text(original, encoding="utf-8")
+        before = settings.read_bytes()
+        seen = {}
+        env = {"MODOT_GODOT": str(self.godot()), "JAVA_HOME": str(jdk), "ANDROID_HOME": str(sdk), **roots}
+        with mock.patch.dict(os.environ, env), mock.patch("modot.exporting.subprocess.run", side_effect=self.fake_run(seen)):
+            with self.assertRaises(ModotError):
+                exporting.export(game, "Phone")
+        self.assertEqual(settings.read_bytes(), before)
+        self.assertIn('export/android/java_sdk_path = "/already/jdk"', seen["text"])
+        self.assertIn('export/android/android_sdk_path = "/already/sdk"', seen["text"])
+        self.assertIn('export/android/debug_keystore_pass = "android"', seen["text"])
+        self.assertNotIn(str(jdk), seen["text"])
+        self.assertNotIn(str(sdk), seen["text"])
+
+    def test_android_export_says_when_the_jdk_is_missing(self):
+        game = self.project()
+        config, data, roots = self.roots()
+        (self.template_dir(data) / "android_release.apk").write_bytes(b"apk")
+        _jdk, sdk = self.jdk_and_sdk()
+        missing = self.temp / "not-a-jdk"
+        missing.mkdir()
+        empty = self.temp / "empty-path"
+        empty.mkdir()
+        settings = self.settings_file(config)
+        seen = {}
+        env = {"MODOT_GODOT": str(self.godot()), "JAVA_HOME": str(missing), "ANDROID_HOME": str(sdk),
+               "PATH": str(empty), **roots}
+        with mock.patch.dict(os.environ, env), mock.patch("modot.exporting.subprocess.run", side_effect=self.fake_run(seen)):
+            with self.assertRaises(ModotError) as caught:
+                exporting.export(game, "Phone")
+        self.assertIn("JAVA_HOME", str(caught.exception))
+        self.assertIn("JDK", str(caught.exception))
+        self.assertNotIn("text", seen)  # Godot was not asked to export
+        self.assertFalse(settings.exists())
+
+
 class Places(unittest.TestCase):
     """Clicks land where `look` says things are, however the game stretches its picture into the window."""
     setUp = Playing.setUp

@@ -56,7 +56,7 @@ exit code is still 0. `error` (singular, exit code 1) means the command itself f
 | `build --web` | Browser build: `builds/<name>-web/` and a zip; needs Godot's web export template; `starts` is checked in a headless browser (`--no-check` skips); `--threads` for the threaded player |
 | `serve builds/<name>-web` | Serve a web build with COOP/COEP headers (long-running) |
 | `build [--for linux,windows,macos]` | Package the finished game. Takes about 2 minutes (more the first time, for the download); progress lines go to stderr, stdout stays the one JSON object. Check `starts` in the result. A download that doesn't match its checksum is refused |
-| `export [preset] [--scene res://x.tscn]` | Release build of the project's own export preset (needs Godot's export templates) |
+| `export [preset] [--scene res://x.tscn]` | Release build of the project's own export preset (needs Godot's export templates). Android uses `JAVA_HOME` and `ANDROID_HOME` when no SDK path is saved; signing reads `GODOT_ANDROID_KEYSTORE_RELEASE_PATH`, `GODOT_ANDROID_KEYSTORE_RELEASE_USER` and `GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD` |
 | `log [--lines 40]` | The last lines the game printed, also after it ended |
 | `stop` | Close the game |
 
